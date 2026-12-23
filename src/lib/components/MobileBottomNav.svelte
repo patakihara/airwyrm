@@ -3,6 +3,7 @@
     import { mobileSearchOpen, isWideMobile, isTV } from "$lib/stores/mobile";
     import {
         currentView,
+        goToAuralis,
         goToHome,
         goToLibraryAll,
         goToTracks,
@@ -18,7 +19,7 @@
     import { onMount } from "svelte";
     import Icon from "$lib/components/Icon.svelte";
 
-    type MobileTab = "home" | "library" | "discover" | "plugins";
+    type MobileTab = "listen" | "home" | "library" | "discover" | "plugins";
 
     let pluginSlot: HTMLDivElement;
 
@@ -41,9 +42,10 @@
 
     // Derive active tab from current state
     $: activeTab = deriveActiveTab($currentView.type);
-    $: activeTabIndex = activeTab === "home" ? 0 : activeTab === "library" ? 1 : activeTab === "discover" ? 2 : activeTab === "plugins" ? 3 : -1;
+    $: activeTabIndex = activeTab === null ? -1 : ["listen", "home", "library", "discover", "plugins"].indexOf(activeTab);
 
     function deriveActiveTab(viewType: string): MobileTab | null {
+        if (viewType === "auralis" || viewType === "auralis-item") return "listen";
         if (viewType === "home") return "home";
         if (viewType === "discover") return "discover";
         if (viewType === "plugins") return "plugins";
@@ -74,6 +76,9 @@
         clearSearch();
 
         switch (tab) {
+            case "listen":
+                goToAuralis();
+                break;
             case "home":
                 goToHome();
                 break;
@@ -136,6 +141,16 @@
     {#if activeTabIndex >= 0}
         <div class="active-pill-slider" aria-hidden="true"></div>
     {/if}
+    <button
+        type="button"
+        class="nav-item"
+        class:active={activeTab === "listen"}
+        on:click={() => handleTabClick("listen")}
+    >
+        <Icon name="headphones" size={24} className="nav-icon" />
+        <span>{$_('sidebar.listen', { default: 'Listen' })}</span>
+    </button>
+
     <button
         type="button"
         class="nav-item"
@@ -216,7 +231,7 @@
         position: absolute;
         top: 8px;
         left: var(--tv-overscan-x, var(--safe-area-left, 0px));
-        width: calc((100% - var(--tv-overscan-x, var(--safe-area-left, 0px)) - var(--tv-overscan-x, var(--safe-area-right, 0px))) / 4);
+        width: calc((100% - var(--tv-overscan-x, var(--safe-area-left, 0px)) - var(--tv-overscan-x, var(--safe-area-right, 0px))) / 5);
         height: 28px;
         display: flex;
         justify-content: center;

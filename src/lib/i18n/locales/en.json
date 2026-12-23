@@ -264,6 +264,7 @@
     "unknownArtist": "Unknown Artist"
   },
   "sidebar": {
+    "listen": "Listen",
     "subsonic": "Subsonic",
     "library": "Library",
     "home": "Home",

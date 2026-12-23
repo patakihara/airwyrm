@@ -25,6 +25,7 @@
         goToLikedSongs,
         goToListenBrainz,
         goToDiscover,
+        goToAuralis,
         goToSubsonic,
     } from "$lib/stores/view";
     import { subsonicConnected } from "$lib/stores/subsonic";
@@ -817,6 +818,17 @@
                         </button>
                     </li>
                 {/if}
+                <li>
+                    <button
+                        class="nav-item"
+                        class:active={isActive("auralis") || isActive("auralis-item")}
+                        title={$_('sidebar.listen', { default: 'Listen' })}
+                        on:click={() => navigateAndClose(goToAuralis)}
+                    >
+                        <Icon name="headphones" size={24} />
+                        <span>{$_('sidebar.listen', { default: 'Listen' })}</span>
+                    </button>
+                </li>
                 {#if $subsonicConnected}
                     <li>
                         <button

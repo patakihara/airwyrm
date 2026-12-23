@@ -451,12 +451,14 @@ impl Tracker {
             return;
         };
         let mut heard = 0.0;
+        let mut reported = Instant::now();
         let mut changed = true;
         if let Some(mut now) = self.now.take() {
             if now.item == item {
                 changed = now.url != url || now.since.is_some() != playing;
                 now.settle();
                 heard = now.heard;
+                reported = now.reported;
                 if !changed {
                     self.now = Some(Now { position, since: playing.then(Instant::now), ..now });
                     return;
@@ -473,7 +475,7 @@ impl Tracker {
             position,
             since: playing.then(Instant::now),
             heard,
-            reported: Instant::now(),
+            reported,
         };
         if changed && !playing {
             now.report(jobs);

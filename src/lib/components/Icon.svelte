@@ -99,7 +99,9 @@
     BookmarkPlus,
     Save,
     File,
-    Activity
+    Activity,
+    RotateCcw,
+    RotateCw
   } from 'lucide-svelte';
   import Github from './icons/Github.svelte';
   import Notch from './icons/Notch.svelte';
@@ -116,6 +118,8 @@
     | 'arrow-down'
     | 'play'
     | 'pause'
+    | 'rotate-ccw'
+    | 'rotate-cw'
     | 'skip-back'
     | 'skip-forward'
     | 'shuffle'
@@ -238,6 +242,8 @@
   const iconMap: Record<string, any> = {
     play: Play,
     pause: Pause,
+    'rotate-ccw': RotateCcw,
+    'rotate-cw': RotateCw,
     'skip-back': SkipBack,
     'skip-forward': SkipForward,
     shuffle: Shuffle,

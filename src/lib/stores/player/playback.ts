@@ -100,6 +100,13 @@ function _withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promis
 let _sleepTimerCheck: (() => boolean) | null = null;
 let _sleepTimerExpire: (() => Promise<void>) | null = null;
 
+/** What Auralis changes: Next and Back move by chapter in a book, and it says what follows a finished item. */
+let _itemHooks: { step(direction: 1 | -1): boolean; ended(): boolean } | null = null;
+
+export function registerItemHooks(hooks: NonNullable<typeof _itemHooks>): void {
+    _itemHooks = hooks;
+}
+
 export function registerSleepTimerHooks(check: () => boolean, expire: () => Promise<void>): void {
     _sleepTimerCheck = check;
     _sleepTimerExpire = expire;
@@ -655,7 +662,7 @@ async function _resolveCatalogStream(track: Track, audioPath: string | null | un
     // Local files and offline caches MUST ALWAYS take priority: never hijack local audio
     if (track.local_src) return null;
     if (!track.source_type || track.source_type === 'local') return null;
-    if (track.source_type === 'server' || track.source_type === 'subsonic') return null;
+    if (track.source_type === 'server' || track.source_type === 'subsonic' || track.source_type === 'auralis') return null;
     if (track.source_type === 'radio') return null;
     if (!isStreaming(track)) return null;
     if (audioPath && classifyAudioPath(audioPath) === 'local') return null;
@@ -1353,7 +1360,8 @@ export async function playTrackById(trackId: number): Promise<void> {
 export function playTracks(
     tracks: Track[],
     startIndex: number = 0,
-    context?: PlaybackContext
+    context?: PlaybackContext,
+    startTime: number = 0,
 ): void {
     const currentQueue = get(queue);
 
@@ -1400,7 +1408,7 @@ export function playTracks(
     syncPlayerQueue();
 
     if (tracks.length > 0 && startIndex < tracks.length) {
-        playTrack(tracks[startIndex]);
+        playTrack(tracks[startIndex], false, startTime);
     }
 }
 
@@ -1532,6 +1540,8 @@ export function nextTrack(): void {
         return;
     }
 
+    if (_itemHooks?.step(1)) return;
+
     const q = get(queue);
     const settings = get(appSettings);
 
@@ -1563,6 +1573,10 @@ export function nextTrack(): void {
 }
 
 function playRandomFromLibrary(): void {
+    if (_itemHooks?.ended()) {
+        _stopAtQueueEnd();
+        return;
+    }
     const allTracks = get(libraryTracks);
     if (allTracks.length === 0) {
         isPlaying.set(false);
@@ -1595,6 +1609,8 @@ export async function previousTrack(): Promise<void> {
         }
         return;
     }
+
+    if (_itemHooks?.step(-1)) return;
 
     const q = get(queue);
     if (q.length === 0) return;
