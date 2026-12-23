@@ -312,34 +312,8 @@ impl OpusSource {
         })
     }
 
-    /// WebM can answer a seek into its last cluster with the end of the file. So where a seek finds nothing,
-    /// it lands earlier instead, and what comes before `pos` is decoded and dropped.
     pub fn seek(&mut self, pos: Duration) {
         self.seek_flushed = true;
-        for back in [0u64, 5, 10, 20, 40] {
-            let from = pos.saturating_sub(Duration::from_secs(back));
-            self.seek_to(from);
-            if self.done {
-                return;
-            }
-            let mut skip = (pos - from).as_secs() as usize
-                * self.sample_rate.get() as usize
-                * self.channels.get() as usize;
-            while self.refill() {
-                if skip < self.sample_buf.len() {
-                    self.sample_pos = skip;
-                    return;
-                }
-                skip -= self.sample_buf.len();
-            }
-            self.sample_buf.clear();
-            if from.is_zero() {
-                return;
-            }
-        }
-    }
-
-    fn seek_to(&mut self, pos: Duration) {
         let secs = pos.as_secs_f64();
         let Some(time) = symphonia::core::units::Time::try_from_secs_f64(secs) else {
             tracing::warn!("[AUDIO] opus seek: invalid position {:?}", pos);

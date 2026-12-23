@@ -56,7 +56,9 @@ Steps 1 to 4 are built; Sofia approved 1 to 3 beforehand. Each later step waits 
   counts the requests that wait for a choice.
 - **Spotify playlists** can be imported only on Auralis's website.
 - **Change to Audion's engine:** it knew Opus only by a file's extension, which an Auralis address lacks. Now it also
-  tries Opus when the codec is refused. A jump into an Opus stream's last seconds no longer ends the song.
+  tries Opus when the codec is refused.
+- **Known fault:** a jump into the last few seconds of a streamed song ends it. The engine's WebM reader stops there
+  after such a jump, though playing through to the end works.
 
 To try a change on a Linux computer without Rust, run "Fork desktop test build", then its program next to
 `npm run dev`, against `pnpm --filter @auralis/server e2e:serve` in the Auralis repo.
