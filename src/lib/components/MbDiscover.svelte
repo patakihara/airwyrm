@@ -1338,7 +1338,7 @@
                     <Icon name="alert-circle" size={48} />
                     <p>{$_("discover.searchFailedTitle")}</p>
                     <span class="hint">{errorMsg}</span>
-                    <button type="button" class="discover-action-btn" on:click={executeSearch}>
+                    <button type="button" class="discover-action-btn" on:click={() => executeSearch()}>
                         {$_("common.retry", { default: "Retry" })}
                     </button>
                 </div>

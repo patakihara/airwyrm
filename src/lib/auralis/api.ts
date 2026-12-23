@@ -183,6 +183,7 @@ export interface FoundSong {
     title: string;
     artists: string[];
     album: string | null;
+    duration: number;
     art: string | null;
     availability: { kind: string; status?: RequestStatus; progress?: number };
 }

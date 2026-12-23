@@ -29,7 +29,7 @@ export function songTrack(song: FoundSong): Track {
         artists: song.artists,
         album: song.album,
         track_number: null,
-        duration: null,
+        duration: song.duration,
         album_id: null,
         format: null,
         bitrate: null,
