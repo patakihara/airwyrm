@@ -13,6 +13,8 @@
   export let isNowPlaying = false;
   export let isPaused = false;
   export let playTooltip = "Play";
+  /** What the button on the cover shows: a card may ask for a thing rather than play it. */
+  export let playIcon = "play";
   export let resumeTooltip = "Resume";
   export let pauseTooltip = "Pause";
   export let ariaLabel = "";
@@ -142,7 +144,7 @@
           aria-label={isPaused ? resumeTooltip : playTooltip}
           on:click|stopPropagation={() => dispatch("play")}
         >
-          <Icon name="play" size={24} />
+          <Icon name={playIcon} size={24} />
         </button>
       {/if}
     </div>

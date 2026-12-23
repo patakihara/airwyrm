@@ -210,6 +210,19 @@ async function send<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: u
         : `The server answered ${answer.status}`);
 }
 
+export interface Why { title: string; heard: boolean }
+
+/** A shelf of what the library lacks. Only `lucky` holds more than one kind. */
+export interface PickShelf {
+    id: 'quick-picks' | 'because' | 'books' | 'podcasts' | 'lucky';
+    because: Why | null;
+    songs: (FoundSong & { because: Why })[];
+    books: (FoundBook & { because: Why })[];
+    shows: (FoundShow & { because: Why })[];
+}
+
+export const recommended = async () => (await read<{ shelves: PickShelf[] }>('/api/feed/shelves')).shelves;
+
 /** `quiet` leaves no recent search on the server; `songs` asks for songs alone. */
 export const search = (q: string, { quiet = false, songs = false } = {}) =>
     read<SearchAnswer>(`/api/search?q=${encodeURIComponent(q)}${songs ? '&kinds=track' : ''}${quiet ? '&remember=no' : ''}`);

@@ -9,6 +9,7 @@
     import {
         playTracks,
         currentAlbumId,
+        currentTrack,
         currentTrackId,
         currentPlaylistId,
         isPlaying,
@@ -62,6 +63,7 @@
     import { refKey, session, startSignIn, type Card } from "$lib/auralis/api";
     import { playingKey } from "$lib/auralis/play";
     import { books, following, itemMenu, playCard, podcasts, underWay } from "$lib/auralis/spoken";
+    import { actionIcon, actionWords, isSection, loadPicks, picks, shelfTitle, whyWords, type Shelf } from '$lib/auralis/picks';
     import Cover from "$lib/auralis/Cover.svelte";
     import { goToAudiobooks, goToItem, goToPodcasts } from "$lib/stores/view";
 
@@ -83,6 +85,7 @@
     let loadingCharts = true;
 
     onMount(async () => {
+        void loadPicks();
         loadActivityData();
         const saved = getScroll("home");
         if (saved > 0 && homeEl) {
@@ -324,6 +327,43 @@
             </div>
         </section>
     {/if}
+{/snippet}
+
+<!-- What the library lacks: a song plays, a book or a podcast is asked for -->
+{#snippet pickShelf(shelf: Shelf)}
+    <section class="home-section">
+        <h2 class="section-title">{shelfTitle(shelf, $_)}</h2>
+        <div class="carousel-row">
+            {#each shelf.picks as pick (pick.key)}
+                {@const here = $currentTrack?.external_id === pick.key}
+                <div class="carousel-card-wrapper" role="listitem">
+                    <MediaCard
+                        isNowPlaying={here && playing}
+                        isPaused={here && !playing}
+                        playIcon={actionIcon(pick)}
+                        playTooltip={actionWords(pick, $_)}
+                        resumeTooltip={$_('common.resume')}
+                        pauseTooltip={$_('common.pause')}
+                        primaryText={pick.title}
+                        secondaryText={pick.sub}
+                        ariaLabel={pick.title}
+                        on:play={() => void (here ? togglePlay() : pick.go())}
+                        on:pause={togglePlay}
+                        on:click={() => pick.open()}
+                    >
+                        <svelte:fragment slot="cover"><Cover art={pick.art} kind={pick.kind} /></svelte:fragment>
+                        <svelte:fragment slot="extra-info">
+                            {#if pick.status}
+                                <span class="pick-note status" role="status">{pick.status}</span>
+                            {:else if !shelf.because}
+                                <span class="pick-note" title={whyWords(pick.why, $_)}>{whyWords(pick.why, $_)}</span>
+                            {/if}
+                        </svelte:fragment>
+                    </MediaCard>
+                </div>
+            {/each}
+        </div>
+    </section>
 {/snippet}
 
 <div
@@ -631,6 +671,10 @@
                 {/if}
             {:else if section.id === 'upNext'}
                 {@render cardShelf($_('auralis.upNext'), $following)}
+            {:else if isSection(section.id)}
+                {#each $picks.filter((shelf) => shelf.section === section.id) as shelf}
+                    {@render pickShelf(shelf)}
+                {/each}
             {:else if section.id === 'audiobooks'}
                 {@render cardShelf($_('auralis.audiobooks'), $books ?? [], goToAudiobooks)}
             {:else if section.id === 'podcasts'}
@@ -816,6 +860,22 @@
 
     .section-title-row .section-title {
         margin: 0;
+    }
+
+    .pick-note {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        overflow: hidden;
+        margin-top: 4px;
+        color: var(--text-subdued);
+        font-size: var(--font-size-xs);
+        line-height: 1.3;
+    }
+
+    .pick-note.status {
+        color: var(--accent-primary);
     }
 
     .section-link {

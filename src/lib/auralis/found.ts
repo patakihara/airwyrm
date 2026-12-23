@@ -9,6 +9,7 @@ import {
     type FoundAlbum, type FoundBook, type FoundShow, type Request, type RequestMedium, type RequestRef, type SearchAnswer,
 } from './api';
 import { ask, requests, requestFor } from './requests';
+import { loadSpoken } from './spoken';
 
 export const found = writable<SearchAnswer | null>(null);
 export const foundError = writable('');
@@ -65,7 +66,7 @@ export async function request(row: string, act: () => Promise<Request | null>): 
     if (!got) return;
     made.update((m) => ({ ...m, [row]: got.id }));
     // One that is done by the time it is answered, as a podcast can be, never shows on the list.
-    if (got.status === 'inLibrary') await again();
+    if (got.status === 'inLibrary') await Promise.all([again(), loadSpoken('podcasts')]);
 }
 
 export const rowOf = (ref: RequestRef) => JSON.stringify(ref.target.ids);

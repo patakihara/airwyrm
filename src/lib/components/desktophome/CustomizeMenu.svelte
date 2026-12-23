@@ -41,6 +41,11 @@
             case 'recent': return $_('home.sections.recent');
             case 'continue': return $_('home.sections.continue');
             case 'upNext': return $_('home.sections.upNext');
+            case 'quickPicks': return $_('home.sections.quickPicks');
+            case 'because': return $_('home.sections.because');
+            case 'moreBooks': return $_('home.sections.moreBooks');
+            case 'morePodcasts': return $_('home.sections.morePodcasts');
+            case 'lucky': return $_('home.sections.lucky');
             case 'audiobooks': return $_('home.sections.audiobooks');
             case 'podcasts': return $_('home.sections.podcasts');
             case 'added': return $_('home.sections.added');

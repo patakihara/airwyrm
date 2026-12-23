@@ -21,6 +21,7 @@
     import {
         playTracks,
         currentAlbumId,
+        currentTrack,
         currentTrackId,
         currentPlaylistId,
         isPlaying,
@@ -76,6 +77,7 @@
     import { refKey, session, startSignIn, type Card } from "$lib/auralis/api";
     import { playingKey } from "$lib/auralis/play";
     import { books, following, itemMenu, playCard, podcasts, underWay } from "$lib/auralis/spoken";
+    import { actionIcon, actionWords, isSection, loadPicks, picks, shelfTitle, whyWords, type Shelf } from "$lib/auralis/picks";
     import Cover from "$lib/auralis/Cover.svelte";
     import Icon from "$lib/components/Icon.svelte";
     import { _, locale } from "svelte-i18n";
@@ -89,6 +91,7 @@
     let expandedCharts: Record<string, boolean> = {};
 
     onMount(async () => {
+        void loadPicks();
         loadActivityData();
         try {
             charts = await getCachedCharts();
@@ -377,6 +380,46 @@
             </div>
         </section>
     {/if}
+{/snippet}
+
+<!-- What the library lacks: a song plays, a book or a podcast is asked for -->
+{#snippet pickShelf(shelf: Shelf)}
+    <section class="carousel-section">
+        <h2 class="section-title">{shelfTitle(shelf, $_)}</h2>
+        <div class="carousel-container">
+            {#each shelf.picks as pick (pick.key)}
+                {@const here = $currentTrack?.external_id === pick.key}
+                <div
+                    class="spotify-card"
+                    role="button"
+                    tabindex="0"
+                    aria-label={pick.title}
+                    on:click={(e) => handleContainerClick(e, () => pick.open())}
+                    on:keydown={(e) => handleKeydown(e, () => pick.open())}
+                >
+                    <div class="card-art">
+                        <Cover art={pick.art} kind={pick.kind} />
+                        <button
+                            type="button"
+                            class="card-play-btn"
+                            class:active={here}
+                            aria-label={here && playing ? $_("common.pause") : actionWords(pick, $_)}
+                            on:click|stopPropagation={() => void (here ? togglePlay() : pick.go())}
+                        >
+                            <Icon name={here && playing ? "pause" : actionIcon(pick)} size={18} />
+                        </button>
+                    </div>
+                    <span class="card-title truncate-text" class:accent={here}>{pick.title}</span>
+                    <span class="card-subtitle truncate-text">{pick.sub}</span>
+                    {#if pick.status}
+                        <span class="card-note accent" role="status">{pick.status}</span>
+                    {:else if !shelf.because}
+                        <span class="card-note">{whyWords(pick.why, $_)}</span>
+                    {/if}
+                </div>
+            {/each}
+        </div>
+    </section>
 {/snippet}
 
 <div class="mobile-home" use:syncTvArtistTabindex={$isTV}>
@@ -759,6 +802,10 @@
                     {/if}
                 {:else if section.id === "upNext"}
                     {@render cardShelf($_("auralis.upNext"), $following)}
+                {:else if isSection(section.id)}
+                    {#each $picks.filter((shelf) => shelf.section === section.id) as shelf}
+                        {@render pickShelf(shelf)}
+                    {/each}
                 {:else if section.id === "audiobooks"}
                     {@render cardShelf($_("auralis.audiobooks"), $books ?? [], goToAudiobooks)}
                 {:else if section.id === "podcasts"}
@@ -1391,6 +1438,18 @@
         display: block;
         font-size: var(--font-size-xs);
         color: var(--text-secondary);
+    }
+
+    .card-note {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        overflow: hidden;
+        margin-top: 4px;
+        font-size: var(--font-size-xs);
+        line-height: 1.3;
+        color: var(--text-subdued);
     }
 
     .truncate-text {
