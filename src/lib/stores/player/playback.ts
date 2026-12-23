@@ -1879,7 +1879,8 @@ export function cycleRepeat(): void {
     updateSmtcPlaybackState(get(isPlaying) ? 'playing' : 'paused', { repeatMode });
 }
 
-export function playFromQueue(index: number, startTime = 0): void {
+/** Settles once the track plays, or something else was started instead. */
+export async function playFromQueue(index: number, startTime = 0): Promise<void> {
     const q = get(queue);
     const currentIdx = get(queueIndex);
     const userCount = get(userQueueCount);
@@ -1894,7 +1895,7 @@ export function playFromQueue(index: number, startTime = 0): void {
         }
 
         queueIndex.set(index);
-        playTrack(q[index], false, startTime);
+        const started = playTrack(q[index], false, startTime);
 
         if (get(shuffle)) {
             const ptr = get(shuffledIndices).indexOf(index);
@@ -1904,6 +1905,7 @@ export function playFromQueue(index: number, startTime = 0): void {
         }
 
         syncPlayerQueue();
+        await started;
     }
 }
 

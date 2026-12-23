@@ -116,6 +116,9 @@ function filesOf(key: string) {
     });
 }
 
+let jumps = 0;
+let staysPaused = false;
+
 /** Moves to `time` in the whole item playing, in another of its files if need be. */
 export async function seekItem(time: number): Promise<void> {
     const key = get(playingKey);
@@ -128,28 +131,13 @@ export async function seekItem(time: number): Promise<void> {
     if (within >= 0 && within < length && !get(isTrackLoading)) return seek(within / length);
     const file = filesOf(key).find((f) => time < f.end);
     if (!file) return playItem(key, { at: Math.max(0, time) });
-    if (pausing || (!get(isPlaying) && !get(isTrackLoading))) pauseOnceStarted();
-    playFromQueue(file.index, Math.max(0, time - file.start));
-}
-
-let pausing = false;
-
-/** Another file starts by playing. One moved to while paused stays paused, and the engine opens it so. */
-function pauseOnceStarted(): void {
-    if (pausing) return;
-    pausing = true;
-    const key = get(playingKey);
-    let first = true;
-    const stop = isPlaying.subscribe((playing) => {
-        if (first || !playing) return;
-        queueMicrotask(async () => {
-            stop();
-            // another thing chosen meanwhile plays
-            if (get(playingKey) === key) await pause();
-            pausing = false;
-        });
-    });
-    first = false;
+    // A file starts by playing. One moved to while paused is paused again, however many skips it took.
+    staysPaused ||= !get(isPlaying) && !get(isTrackLoading);
+    const jump = ++jumps;
+    await playFromQueue(file.index, Math.max(0, time - file.start));
+    if (jump !== jumps) return;
+    if (staysPaused && get(playingKey) === key) await pause();
+    staysPaused = false;
 }
 
 /** Skips by time through the whole item, and no further than its ends. */
