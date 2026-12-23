@@ -4,6 +4,7 @@
 
   export let art: string | null;
   export let kind: string;
+  export let size = 32;
 
   let failed = false;
   $: src = artUrl(art);
@@ -14,7 +15,7 @@
   {#if src && !failed}
     <img {src} alt="" loading="lazy" decoding="async" on:error={() => (failed = true)} />
   {:else}
-    <Icon name={kind === 'album' ? 'music' : 'headphones'} size={32} />
+    <Icon name={kind === 'album' ? 'music' : 'headphones'} {size} />
   {/if}
 </div>
 

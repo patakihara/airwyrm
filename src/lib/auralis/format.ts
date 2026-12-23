@@ -21,3 +21,14 @@ export const day = (ms: number | null) =>
 /** A description's words, without the HTML that feeds put in it. */
 export const words = (html: string | null | undefined) =>
     html ? (new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '').trim() : '';
+
+/** `734003200` as `700 MB`. */
+export function bytes(n: number): string {
+    const units = ['B', 'kB', 'MB', 'GB', 'TB'];
+    let i = 0;
+    while (n >= 1000 && i < units.length - 1) {
+        n /= 1000;
+        i++;
+    }
+    return `${n < 10 && i > 2 ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
+}

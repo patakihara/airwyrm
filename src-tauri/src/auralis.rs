@@ -654,13 +654,19 @@ async fn plain(stream: &mut TcpStream, status: &str) -> std::io::Result<()> {
     stream.write_all(head.as_bytes()).await
 }
 
+/// Audio and covers. Search has covers of its own, for what the library lacks.
+fn is_media(path: &str) -> bool {
+    let bare = path.split('?').next().unwrap_or(path);
+    bare.starts_with("/api/media/") || (bare.starts_with("/api/search/") && bare.ends_with("/art"))
+}
+
 async fn answer(me: &Auralis, mut stream: TcpStream) -> std::io::Result<()> {
     let Some(head) = read_head(&mut stream).await? else { return Ok(()) };
     let mut lines = head.split("\r\n");
     let mut first = lines.next().unwrap_or_default().split(' ');
     let (method, target) = (first.next().unwrap_or_default(), first.next().unwrap_or_default());
     let saved = me.saved();
-    let Some(path) = target.strip_prefix(&format!("/{}", saved.secret)).filter(|p| p.starts_with("/api/media/")) else {
+    let Some(path) = target.strip_prefix(&format!("/{}", saved.secret)).filter(|p| is_media(p)) else {
         return plain(&mut stream, "404 Not Found").await;
     };
     if path.contains("..") || path.contains('\\') {

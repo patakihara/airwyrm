@@ -111,10 +111,113 @@ export const item = (key: string) => read<Item>(`/api/items/${encodeURIComponent
 export const upNext = async () =>
     (await read<{ shelves: { id: string; items: Card[] }[] }>('/api/feed')).shelves.flatMap((s) => s.items);
 
-export const plan = (key: string) => invoke<Plan>('auralis_play', { item: key });
+/** Why the server would not play a song from outside the library. */
+const REFUSED: Record<string, string> = {
+    song_live: 'This song is a live stream, so it can’t play here',
+    song_premiere: 'This song hasn’t premiered yet',
+    song_no_length: 'This song has no set length, so it can’t play here',
+    song_region_blocked: 'This song isn’t available in this country',
+    song_members_only: 'This song is only for a channel’s members',
+    not_found: 'This is no longer there',
+    unsupported_format: 'This is in a format that can’t play here',
+    streaming_unavailable: 'Streaming is unavailable. Your own music still plays',
+};
+
+export const plan = (key: string) =>
+    invoke<Plan>('auralis_play', { item: key }).catch((e) => {
+        throw new Error(REFUSED[String(e).split(': ').pop() ?? ''] ?? String(e));
+    });
 
 /** An address an `<img>` or the notification can load `art` from. */
 export function artUrl(art: string | null | undefined): string | null {
     const base = get(session).media_base;
     return art && base ? `${base}${art}` : null;
 }
+
+// ── Search and requests ─────────────────────────────────────────────────────
+
+export type RequestMedium = 'book' | 'album' | 'song' | 'podcast';
+export type RequestStatus =
+    | 'requested' | 'searching' | 'needsChoice' | 'queued' | 'downloading' | 'importing' | 'inLibrary' | 'failed';
+
+/** What a request asks for, sent back just as a search gave it. */
+export interface RequestRef { medium: RequestMedium; target: { title: string; creator: string | null; ids: Record<string, string> } }
+
+export interface Request {
+    id: string;
+    medium: RequestMedium;
+    title: string;
+    creator: string | null;
+    art: string | null;
+    source: string | null;
+    size: number | null;
+    status: RequestStatus;
+    progress: number | null;
+    reason: string | null;
+    verbs: ('retry' | 'cancel' | 'choose' | 'pickAnother')[];
+    candidates: { id: string; title: string; source: string; size: number | null }[];
+}
+
+export interface Found {
+    ref: MediaRef;
+    kind: 'track' | 'album' | 'artist' | 'book' | 'author' | 'series' | 'show' | 'episode';
+    title: string;
+    creators: string[];
+    parent: { ref: MediaRef; title: string } | null;
+    art: string | null;
+}
+
+export interface Suggestion { kind: Found['kind'] | 'recent'; text: string; ref: MediaRef | null }
+
+interface Outside { ref: RequestRef; title: string; art: string | null; status: RequestStatus | null; item: MediaRef | null }
+export interface FoundBook extends Outside { author: string | null; year: number | null; progress: number | null }
+export interface FoundAlbum extends Outside { artist: string | null; year: number | null; type: string | null; progress: number | null }
+export interface FoundShow extends Outside { host: string | null; episodes: number | null; following: boolean }
+export interface FoundSong {
+    ref: MediaRef;
+    title: string;
+    artists: string[];
+    album: string | null;
+    art: string | null;
+    availability: { kind: string; status?: RequestStatus; progress?: number };
+}
+
+export interface SearchAnswer {
+    query: string;
+    results: Found[];
+    books: FoundBook[];
+    albums: FoundAlbum[];
+    podcasts: FoundShow[];
+    songs: FoundSong[];
+    playlists: { name: string }[];
+    streaming: 'ok' | 'unavailable';
+}
+
+async function send<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
+    const answer = await invoke<{ status: number; body: T & { error?: string } }>('auralis_request', { method, path, body });
+    if (answer.status >= 200 && answer.status < 300) return answer.body;
+    if (answer.body?.error === 'too_many_requests') {
+        throw new Error('Too many requests are under way. Cancel one, or wait for one to finish');
+    }
+    throw new Error(answer.status === 404 || answer.status === 409
+        ? 'It has changed on the server meanwhile'
+        : `The server answered ${answer.status}`);
+}
+
+export const search = (q: string) => read<SearchAnswer>(`/api/search?q=${encodeURIComponent(q)}`);
+export const suggest = async (q: string) =>
+    (await read<{ suggestions: Suggestion[] }>(`/api/search/suggest?q=${encodeURIComponent(q)}`)).suggestions;
+
+export const listRequests = () => read<{ inFlight: Request[]; needsChoice: Request[] }>('/api/requests');
+export const makeRequest = (ref: RequestRef) => send<Request>('POST', '/api/requests', { ref });
+/** Asks for a song that only streams to be kept in the library. */
+export const keepSong = (ref: MediaRef) => send<Request>('POST', '/api/keep', { ref });
+
+const requestPath = (id: string, verb: string) => `/api/requests/${encodeURIComponent(id)}/${verb}`;
+export const retryRequest = (id: string) => send<Request>('POST', requestPath(id, 'retry'));
+export const cancelRequest = (id: string) => send<unknown>('POST', requestPath(id, 'cancel'));
+/** Takes one of a request's releases: the first choice, or another after one failed. */
+export const chooseRelease = (id: string, candidate: string) => send<Request>('POST', requestPath(id, 'choose'), { candidate });
+
+export const follow = (show: MediaRef, on: boolean) =>
+    send<unknown>(on ? 'PUT' : 'DELETE', `/api/subscriptions/${encodeURIComponent(refKey(show))}`);

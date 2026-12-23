@@ -2,7 +2,9 @@
   import type { Card, Medium } from './api';
 
   // Kept while the app runs, so that coming back from an item shows the list at once.
-  let medium: Medium = 'music';
+  let medium: Medium | 'requests' = 'music';
+  let words = '';
+  let asked = '';
   const lists: Partial<Record<Medium, Card[]>> = {};
   let going: Card[] = [];
   let scrolled = 0;
@@ -14,25 +16,32 @@
   import { goToAuralisItem } from '$lib/stores/view';
   import { library, refKey, session, signOut, upNext } from './api';
   import { opening, playItem, playingKey } from './play';
+  import { loadRequests, waiting } from './requests';
   import Cover from './Cover.svelte';
+  import Requests from './Requests.svelte';
+  import Search from './Search.svelte';
   import SignIn from './SignIn.svelte';
 
-  const media: { id: Medium; name: string }[] = [
+  const tabs: { id: Medium | 'requests'; name: string }[] = [
     { id: 'music', name: 'Music' },
     { id: 'podcasts', name: 'Podcasts' },
     { id: 'books', name: 'Books' },
+    { id: 'requests', name: 'Requests' },
   ];
 
   let shown = medium;
-  let cards: Card[] | undefined = lists[shown];
+  let cards: Card[] | undefined = shown === 'requests' ? undefined : lists[shown];
   let next = going;
   let error = '';
-  let query = '';
+  let query = words;
+  let searched = asked;
   let page: HTMLDivElement;
+  let field: HTMLInputElement;
 
-  $: wanted = query.trim().toLowerCase();
-  $: found = (cards ?? []).filter((c) => !wanted || `${c.title} ${c.sub ?? ''}`.toLowerCase().includes(wanted));
-  $: shelf = shown === 'music' || wanted ? [] : next.filter((c) => (c.kind === 'book') === (shown === 'books'));
+  $: words = query;
+  $: asked = searched;
+  $: if (!query.trim()) searched = '';
+  $: shelf = shown === 'music' || shown === 'requests' ? [] : next.filter((c) => (c.kind === 'book') === (shown === 'books'));
 
   async function load(which: Medium) {
     error = '';
@@ -54,16 +63,27 @@
     }
   }
 
-  function choose(which: Medium) {
+  function choose(which: Medium | 'requests') {
     shown = medium = which;
     query = '';
+    void loadRequests();
+    if (which === 'requests') return;
     void load(which);
     if (which !== 'music') void loadNext();
   }
 
+  function searchFor(text: string) {
+    query = text.trim();
+    searched = query;
+    // Puts the phone's keyboard away, so that what was found shows.
+    field?.blur();
+    if (page) page.scrollTop = 0;
+  }
+
   async function leave() {
     await signOut();
-    for (const m of media) delete lists[m.id];
+    for (const m of Object.keys(lists) as Medium[]) delete lists[m];
+    query = '';
     next = going = [];
     cards = undefined;
   }
@@ -71,7 +91,9 @@
   let loadedFor = '';
   $: if ($session.signed_in && loadedFor !== $session.server) {
     loadedFor = $session.server;
+    const kept = query;
     choose(shown);
+    query = kept;
   } else if (!$session.signed_in) {
     loadedFor = '';
   }
@@ -90,15 +112,31 @@
   <div class="page" bind:this={page} on:scroll={() => (scrolled = page.scrollTop)}>
     <header>
       <div class="tabs" role="tablist">
-        {#each media as m (m.id)}
-          <button role="tab" aria-selected={shown === m.id} class:on={shown === m.id} on:click={() => choose(m.id)}>
-            {m.name}
+        {#each tabs as m (m.id)}
+          <button role="tab" aria-selected={shown === m.id && !query} class:on={shown === m.id && !query} on:click={() => choose(m.id)}>
+            {m.name}{#if m.id === 'requests' && $waiting}<span class="count" aria-label="{$waiting} to choose">{$waiting}</span>{/if}
           </button>
         {/each}
       </div>
-      <input type="search" placeholder="Search {shown}" aria-label="Search {shown}" bind:value={query} />
+      <form role="search" on:submit|preventDefault={() => query.trim() && searchFor(query)}>
+        <input
+          type="search"
+          placeholder="Search music, podcasts and books"
+          aria-label="Search music, podcasts and books"
+          autocomplete="off"
+          enterkeyhint="search"
+          maxlength="200"
+          bind:value={query}
+          bind:this={field}
+        />
+      </form>
     </header>
 
+    {#if query.trim()}
+      <Search {query} {searched} on:search={(e) => searchFor(e.detail)} on:requests={() => choose('requests')} />
+    {:else if shown === 'requests'}
+      <Requests />
+    {:else}
     {#if shelf.length}
       <h2>Continue</h2>
       <div class="shelf">
@@ -122,11 +160,11 @@
       <p class="note" role="alert">{error}. <button class="link" on:click={() => choose(shown)}>Try again</button></p>
     {:else if !cards}
       <p class="note" role="status">Loading…</p>
-    {:else if !found.length}
-      <p class="note">{wanted ? 'Nothing matches.' : 'Nothing here yet.'}</p>
+    {:else if !cards.length}
+      <p class="note">Nothing here yet.</p>
     {:else}
       <div class="grid">
-        {#each found as card (refKey(card.ref))}
+        {#each cards as card (refKey(card.ref))}
           {@const key = refKey(card.ref)}
           <button class="card" on:click={() => goToAuralisItem(key)}>
             <div class="art">
@@ -139,6 +177,7 @@
         {/each}
       </div>
     {/if}
+    {/if}
 
     <footer>
       {$session.username ? `Signed in as ${$session.username}` : 'Signed in'} ·
@@ -150,8 +189,22 @@
 <style>
   .page { height: 100%; overflow-y: auto; padding: 16px 16px 24px; }
   header { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
-  .tabs { display: flex; gap: 8px; }
+  .tabs { display: flex; gap: 8px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .count {
+    display: inline-block;
+    min-width: 20px;
+    margin-left: 6px;
+    padding: 0 6px;
+    border-radius: 10px;
+    background: var(--accent-primary);
+    color: #fff;
+    font-size: 0.8rem;
+    line-height: 20px;
+    text-align: center;
+  }
+  .tabs .on .count { background: rgba(0, 0, 0, 0.35); }
   .tabs button {
+    flex: none;
     min-height: 40px;
     padding: 0 16px;
     border: 0;
@@ -162,8 +215,9 @@
     cursor: pointer;
   }
   .tabs button.on { background: var(--accent-primary); color: #fff; }
+  form { flex: 1 1 240px; }
   input {
-    flex: 1 1 180px;
+    width: 100%;
     min-width: 0;
     min-height: 40px;
     padding: 0 14px;
