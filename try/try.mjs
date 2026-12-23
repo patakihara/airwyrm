@@ -47,21 +47,50 @@ const steps = async () => {
   adb('shell', `am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '${u}'`);
   await wait(7000);
   log('signed in', await js(`const s=await inv('auralis_status');return s.signed_in`));
-  // The pool is per person, and the person exists only once signed in.
-  x('bash', ['-c', 'cd auralis/server && node_modules/.bin/tsx ../../try/pool.mts'], { stdio: 'inherit' });
-  adb('shell', 'am', 'force-stop', ID); adb('logcat', '-c'); await start(); await wait(4000);
-  shot('01-home');
-  const shelves = () => js(`return [...document.querySelectorAll('.carousel-section')].map(s=>s.querySelector('.section-title')?.innerText+' :: '+[...s.querySelectorAll('.spotify-card')].slice(0,4).map(c=>c.innerText.replace(/\\n+/g,' / ')+' ['+(c.querySelector('img')?.naturalWidth??'no img')+']').join(' ; ')).join('\\n')`).then((s) => JSON.parse(s));
-  log(await shelves());
-  const see = async (t, name) => { log('see', t, await js(`const s=[...document.querySelectorAll('.carousel-section')].find(s=>s.querySelector('.section-title')?.innerText.includes(${JSON.stringify(t)}));if(!s)return 'MISSING';s.scrollIntoView({block:'center'});await wait(2500);return s.querySelectorAll('.spotify-card').length`)); shot(name); };
-  await see('Quick', '02-quick'); await see('Because', '03-because'); await see('Audiobooks for', '04-books'); await see('Podcasts for', '05-podcasts'); await see('Something', '06-lucky');
-  const press = (t, i = 0) => js(`const s=[...document.querySelectorAll('.carousel-section')].find(s=>s.querySelector('.section-title')?.innerText.includes(${JSON.stringify(t)}));const c=s.querySelectorAll('.spotify-card')[${i}];const k=c.innerText.replace(/\\n+/g,' / ');c.scrollIntoView({block:'center'});await wait(400);c.querySelector('.card-play-btn').click();await wait(9000);return k+' => '+(c.isConnected?c.innerText.replace(/\\n+/g,' / '):'gone')`);
-  log('--- play a pick', await press('Quick')); shot('07-playing'); log(session());
-  log('--- ask for a book', await press('Audiobooks for')); shot('08-asked-book');
-  log('--- ask for a podcast', await press('Podcasts for')); shot('09-asked-podcast');
-  log('requests', await js(`const r=await inv('auralis_request',{method:'GET',path:'/api/requests'});return JSON.stringify(r).slice(0,900)`));
-  log(await shelves());
-  log('--- customize', await js(`const b=[...document.querySelectorAll('button')].find(b=>/customi/i.test((b.getAttribute('aria-label')||'')+(b.title||'')+b.innerText));document.querySelector('.mobile-home')?.scrollIntoView();b.click();await wait(1500);return document.body.innerText.slice(-900)`)); shot('10-customize');
+  const P = () => js(`const q=s=>document.querySelector(s);const T=[...document.querySelectorAll('.progress-bar-container .time')].map(e=>e.textContent.trim());const S=t=>t.split(':').reduce((a,b)=>a*60+ +b,0);return {title:q('.track-title')?.textContent.trim(),at:S(T[0]??'0'),of:S(T[1]??'0'),speed:q('.speed')?.textContent.trim(),chapter:q('.chapter-row span')?.textContent,playing:!!q('.play-btn.large')&&/pause/i.test(q('.play-btn.large').getAttribute('aria-label'))}`).then((s) => JSON.parse(s));
+  const full = async () => { await js(`if(!document.querySelector('.mobile-player-container'))document.querySelector('.mobile-mini-player').click();await wait(1500)`); };
+  const close = () => js(`document.querySelector('.header-back-btn')?.click();await wait(1200)`);
+  const press = (label, times = 1, gap = 120) => js(`for(let i=0;i<${times};i++){const b=[...document.querySelectorAll('.mobile-player-container button')].find(b=>(b.getAttribute('aria-label')||'').startsWith(${JSON.stringify(label)}));if(!b)return 'NO BUTTON';b.click();await wait(${gap})}`);
+  const to = (f) => js(`const b=document.querySelector('.mobile-player-container .progress-bar');b.setPointerCapture=()=>{};const r=b.getBoundingClientRect();const o={button:0,pointerId:1,clientX:r.left+r.width*${f},clientY:r.top+3,bubbles:true};b.dispatchEvent(new PointerEvent('pointerdown',o));b.dispatchEvent(new PointerEvent('pointerup',o));await wait(700)`);
+  const speed = async (x) => { await js(`document.querySelector('.mobile-player-container .speed').click();await wait(900)`); shot(`menu-${x}`); await js(`[...document.querySelectorAll('.context-menu .menu-item')].find(b=>b.innerText.trim()==='${x}×').click();await wait(700)`); };
+  const show = async (what) => log(what, JSON.stringify(await P()), '\n   ', session().split('\n')[0].replace(/.*PlaybackState /, ''));
+  const rate = async (what, ms) => { const a = await P(), t = Date.now(); await wait(ms); const b = await P(); log(what, `${b.at - a.at} s of the book in ${((Date.now() - t) / 1000).toFixed(1)} s`, JSON.stringify(b), session().split('\n')[0].replace(/.*PlaybackState /, '')); };
+  const book = async (name = 'Three Poems') => { await tab('Library'); await sub('Audiobooks'); await js(`[...document.querySelectorAll('.media-card')].find(e=>e.innerText.includes(${JSON.stringify(name)})).click();await wait(3000)`); };
+
+  await tab('Home'); await book(); shot('01-book');
+  log('chapters', await js(`return [...document.querySelectorAll('ol li')].map(e=>e.innerText.replace(/\\n+/g,' '))`));
+  await js(`document.querySelectorAll('ol li button')[0].click();await wait(9000)`); shot('02-mini');
+  await full(); shot('03-full'); await show('playing');
+  await rate('at 1x:', 10000);
+  await speed(2); shot('04-at-2x'); await rate('at 2x:', 10000);
+  log('--- skips'); await press('Back 15', 3); await press('Previous chapter'); await wait(1500); await show('start of the book'); await press('Back 15'); await wait(900); await show('back 15 at the start');
+  await press('Forward 30'); await wait(900); await show('forward 30'); await press('Forward 30', 3); await wait(900); await show('forward 30 three times, fast'); await press('Back 15', 2); await wait(900); await show('back 15 twice');
+  log('--- the end of a file at 2x');
+  const a = await P(); await to(1 - 24 / a.of); const b = await P(); const t = Date.now(); let c = b;
+  while (c.title === b.title && Date.now() - t < 40000) { await wait(200); c = await P(); }
+  log(`from ${JSON.stringify(b)}: the next file after ${((Date.now() - t) / 1000).toFixed(1)} s`, JSON.stringify(c)); await wait(3000); await show('then'); shot('05-next-file');
+  log('--- over a file edge'); await press('Back 15', 2); await wait(5000); await show('back 30, into the file before'); await press('Forward 30', 2); await wait(5000); await show('forward 60, into the next');
+  await js(`document.querySelector('.play-btn.large').click();await wait(1500)`); await show('paused'); await press('Back 15', 4); await wait(5000); await show('back 60 while paused'); await press('Forward 30', 1); await wait(3000); await show('forward 30 while paused');
+  await js(`document.querySelector('.play-btn.large').click();await wait(3000)`); await show('played on');
+  log('--- the end of the book'); await press('Forward 30', 12, 60); await wait(4000); await show('forward 30 twelve times'); shot('06-end'); await wait(5000); await show('left to end');
+  log('--- chapters'); await close(); await js(`document.querySelectorAll('ol li button')[0]?.click();await wait(6000)`); await full(); await show('first'); await press('Next chapter'); await wait(5000); await show('next chapter'); await press('Previous chapter'); await wait(5000); await show('previous chapter');
+  log('--- notification'); adb('shell', 'cmd', 'statusbar', 'expand-notifications'); await wait(3000); shot('07-notification');
+  const node = (d) => { adb('shell', 'uiautomator', 'dump', '/sdcard/u.xml'); const m = adb('shell', 'cat', '/sdcard/u.xml').match(new RegExp(`content-desc="${d}[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`)); return m && [(+m[1] + +m[3]) >> 1, (+m[2] + +m[4]) >> 1].map(String); };
+  for (const d of ['Forward 30', 'Back 15']) { const p = node(d); log(d, 'is at', p); if (p) { const s = session(); adb('shell', 'input', 'tap', ...p); await wait(1200); log('  before', s.split('\n')[0].match(/position=\d+/)?.[0], 'after', session().split('\n')[0].match(/position=\d+/)?.[0]); } }
+  adb('shell', 'cmd', 'statusbar', 'collapse'); await wait(1000);
+  log('--- headset keys'); await show('before'); key('next'); await wait(1200); await show('next'); key('previous'); await wait(1200); await show('previous'); adb('shell', 'input', 'keyevent', 'KEYCODE_MEDIA_FAST_FORWARD'); await wait(1200); await show('fast forward');
+  log('--- screen off at 2x: 20 s, next twice, 5 s, pause');
+  adb('shell', 'input', 'keyevent', 'KEYCODE_HOME'); adb('shell', 'input', 'keyevent', 'KEYCODE_SLEEP'); const off = session(); await wait(20000); log(off.split('\n')[0].match(/position=\d+/)[0], '->', session().split('\n')[0]); key('next'); key('next'); await wait(5000); log(session().split('\n')[0]); key('pause'); await wait(3000); log(session().split('\n')[0]);
+  adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP'); await wait(1500); shot('08-lock'); adb('shell', 'wm', 'dismiss-keyguard'); adb('shell', 'monkey', '-p', ID, '-c', 'android.intent.category.LAUNCHER', '1'); await wait(3000); await attach(); await show('back in the app');
+  log('--- music'); await close(); await js(`await inv('auralis_request',{method:'PUT',path:'/api/settings',body:{showEveryonesLibrary:true}})`); adb('shell', 'am', 'force-stop', ID); await start(); await wait(5000); await tab('Library'); await sub('Tracks'); await wait(1500);
+  await js(`[...document.querySelectorAll('[class*=track]')].filter(e=>/Femininomenon/.test(e.innerText)).pop().click();await wait(7000)`); await full(); shot('09-song'); log('song', session()); await rate('song:', 6000);
+  await js(`document.querySelector('.more-btn').click();await wait(1200)`); shot('10-sheet'); await js(`[...document.querySelectorAll('.sheet-timer-btn')].find(b=>b.innerText.trim()==='1.5×').scrollIntoView({block:'center'});await wait(300)`); shot('10-sheet-speed'); await js(`[...document.querySelectorAll('.sheet-timer-btn')].find(b=>b.innerText.trim()==='1.5×').click();await wait(1200)`); await rate('song at 1.5x:', 8000);
+  adb('shell', 'cmd', 'statusbar', 'expand-notifications'); await wait(2500); shot('11-song-notification'); adb('shell', 'cmd', 'statusbar', 'collapse');
+  await close(); await book(); await js(`const b=[...document.querySelectorAll('.fab,.btn-primary')].find(e=>e.offsetParent);b.click();await wait(8000)`); await full(); await show('the book after a restart and a song'); await rate('it plays:', 8000); shot('12-book-again');
+  log('--- a local file, 40 s long'); await close();
+  x('python3', ['-c', "import wave,math,array;w=wave.open('try/t.wav','wb');w.setnchannels(2);w.setsampwidth(2);w.setframerate(44100);a=array.array('h');[a.extend([int(9000*math.sin(i*.06))]*2) for i in range(44100*40)];w.writeframes(a.tobytes())"]);
+  adb('shell', 'mkdir', '-p', `/sdcard/Android/data/${ID}/files`); adb('push', 'try/t.wav', `/sdcard/Android/data/${ID}/files/t.wav`); fs.rmSync('try/t.wav');
+  for (const s of [1, 2, 0.8]) log(`at ${s}x it ends after`, await js(`const I=window.__TAURI_INTERNALS__;let end;const done=new Promise(r=>end=r);const h=I.transformCallback(e=>{if(/TrackFinished|TrackAdvanced|Error/.test(e.payload.type))end(e.payload.type)});await inv('plugin:event|listen',{event:'audio://event',target:{kind:'Any'},handler:h});await inv('audio_set_speed',{speed:${s}});await inv('audio_play',{path:'/sdcard/Android/data/${ID}/files/t.wav',trackId:null,replayGainDb:null});const t=Date.now();const w=await Promise.race([done,wait(56000).then(()=>'nothing')]);return ((Date.now()-t)/1000).toFixed(1)+' s, '+w`));
 };
 try { await steps(); } catch (e) { log('FAILED', e.stack); try { shot('fail'); } catch {} process.exitCode = 1; }
 fs.writeFileSync('try/logcat.txt', adb('logcat', '-d'));
