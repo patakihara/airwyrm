@@ -127,6 +127,14 @@ function stepChapter(direction: 1 | -1): boolean {
     return true;
 }
 
+/** Plays the book or episode `track` belongs to from where it was left, as its queue does not know. */
+function restart(track: Track): boolean {
+    const key = track.source_type === AURALIS && track.spoken ? track.external_id?.split('#')[0] : null;
+    if (!key) return false;
+    void playItem(key);
+    return true;
+}
+
 /** The queue ran out on something of Auralis: what it says comes next plays, or nothing does. */
 function playNextItem(): boolean {
     const key = get(playingKey);
@@ -137,23 +145,27 @@ function playNextItem(): boolean {
 }
 
 export function initAuralisPlayback(): void {
-    registerItemHooks({ step: stepChapter, ended: playNextItem });
+    registerItemHooks({ step: stepChapter, ended: playNextItem, restart });
     reportWebviewPlayback();
 }
 
-/** The few files only the webview can play report where they are from here. */
+/** The few files only the webview can play: `auralis.rs` learns from here what plays, as the engine tells it. */
 function reportWebviewPlayback(): void {
     let last = 0;
+    let told = false;
     const tell = () => {
         const track = get(currentTrack);
-        if (get(activeBackend) !== 'html5' || track?.source_type !== AURALIS) return;
+        const here = get(activeBackend) === 'html5' && track?.source_type === AURALIS;
+        if (!here && !told) return;
+        told = here;
         last = Date.now();
-        void invoke('auralis_webview_position', {
-            url: track.path, position: get(currentTime), playing: get(isPlaying),
+        void invoke('auralis_webview_plays', {
+            url: here ? track.path : null, position: get(currentTime), playing: here && get(isPlaying),
         }).catch(() => {});
     };
+    activeBackend.subscribe(tell);
     isPlaying.subscribe(tell);
     currentTime.subscribe(() => {
-        if (Date.now() - last > 5000) tell();
+        if (Date.now() - last > 1000) tell();
     });
 }

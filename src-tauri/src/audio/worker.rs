@@ -126,7 +126,6 @@ impl PlaybackStateSync {
             let emit = |evt: AudioEvent| {
                 use tauri::Emitter;
                 let _ = player_event_tx.send(evt.clone());
-                crate::auralis::on_audio_event(&evt);
 
                 // keeps auto/the notification's seek bar moving without a webview
                 // see notify_position's doc comment
@@ -139,6 +138,21 @@ impl PlaybackStateSync {
                 if let Err(e) = app_handle.emit("audio://event", &evt) {
                     tracing::warn!("[AUDIO] Failed to emit event: {}", e);
                 }
+            };
+
+            // nothing is said while a file is still being opened, as its position is not known yet
+            let show_auralis = |engine: &AudioEngine| match &engine.current_info {
+                Some(info) if engine.decision.current().is_some() => {
+                    let position = info.position_secs();
+                    let ended = info.duration.is_some_and(|d| position >= d.as_secs_f64());
+                    crate::auralis::engine_plays(Some(crate::auralis::Seen {
+                        path: &info.path,
+                        position,
+                        playing: !ended && !engine.paused_flag.load(Ordering::Relaxed),
+                    }));
+                }
+                Some(_) => {}
+                None => crate::auralis::engine_plays(None),
             };
 
             // engine-owned fields win over whatever the per-track telemetry says
@@ -283,6 +297,7 @@ impl PlaybackStateSync {
                             // has_fired() alone isn't enough (see directive.rs's doc comment)
                             // if so, promote next=>current and emit TrackAdvanced
                             poll_and_apply(engine, &emit);
+                            show_auralis(engine);
 
                             if engine.exclusive_active {
                                 let reason = engine.exclusive_health_failure().or_else(|| {
@@ -378,10 +393,7 @@ impl PlaybackStateSync {
                                     tracing::warn!("[AUDIO] preload error: {}", e);
                                 }
                             }
-                            AudioCommand::Pause => {
-                                engine.pause();
-                                crate::auralis::on_audio_paused();
-                            }
+                            AudioCommand::Pause => engine.pause(),
                             AudioCommand::Resume => {
                                 #[cfg(target_os = "ios")]
                                 crate::integrations::ios_audio::ensure_session_active();
@@ -424,12 +436,8 @@ impl PlaybackStateSync {
                                     }
                                 }
                                 engine.resume();
-                                crate::auralis::on_audio_resumed();
                             }
-                            AudioCommand::Stop => {
-                                engine.stop();
-                                crate::auralis::on_audio_stopped();
-                            }
+                            AudioCommand::Stop => engine.stop(),
                             AudioCommand::Seek(f) => {
                                 if let Err(e) = engine.seek(f) {
                                     tracing::warn!("[AUDIO] seek error: {}", e);
@@ -733,7 +741,20 @@ impl PlaybackStateSync {
                                     }
 
                                     let slot = TrackSlot::new(handle, engine.device_sample_rate.get());
-                                    let mut initial_pos_secs = 0.0_f64;
+                                    // not zero when a rebuilt output reopened the file where it was:
+                                    // saying zero would lose the place in it
+                                    let mut initial_pos_secs = engine
+                                        .current_info
+                                        .as_ref()
+                                        .map_or(0.0, |info| info.offset.as_secs_f64());
+                                    if initial_pos_secs > 0.0 {
+                                        let frames = (initial_pos_secs
+                                            * engine.device_sample_rate.get() as f64)
+                                            .round() as u64;
+                                        slot.handle.schedule_at(
+                                            engine.gated_clock.now().saturating_sub(frames),
+                                        );
+                                    }
 
                                     if let Some(frac) = engine.pending_seek_fraction.take() {
                                         if let Some(dur) = duration {

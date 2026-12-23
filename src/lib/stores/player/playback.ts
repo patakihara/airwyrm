@@ -100,8 +100,16 @@ function _withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promis
 let _sleepTimerCheck: (() => boolean) | null = null;
 let _sleepTimerExpire: (() => Promise<void>) | null = null;
 
-/** What Auralis changes: Next and Back move by chapter in a book, and it says what follows a finished item. */
-let _itemHooks: { step(direction: 1 | -1): boolean; ended(): boolean } | null = null;
+/**
+ * What Auralis changes: Next and Back move by chapter in a book, it says what follows a finished item, and a
+ * book or episode that is not loaded, as after a restart, starts where the server says it was left. Each
+ * answers whether it did so.
+ */
+let _itemHooks: {
+    step(direction: 1 | -1): boolean;
+    ended(): boolean;
+    restart(track: Track): boolean;
+} | null = null;
 
 export function registerItemHooks(hooks: NonNullable<typeof _itemHooks>): void {
     _itemHooks = hooks;
@@ -1509,7 +1517,10 @@ export async function resume(): Promise<void> {
         const track = get(currentTrack);
         if (!track) return;
 
-        if (get(currentTime) >= get(duration) && get(duration) > 0) {
+        const ended = get(currentTime) >= get(duration) && get(duration) > 0;
+        if ((ended || get(activeBackend) === 'none') && _itemHooks?.restart(track)) return;
+
+        if (ended) {
             await playTrack(track);
         } else if (get(activeBackend) === 'none') {
             await playTrack(track, false, get(currentTime));

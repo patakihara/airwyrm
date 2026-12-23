@@ -7,8 +7,9 @@
 //! play was planned for, and `at` is where in the item the file starts, in seconds.
 //!
 //! Positions are reported from here, not from the webview, which may sleep while the screen is off. The audio
-//! worker tells `Tracker` what it plays, and one task turns that into reports, in order.
+//! worker shows `Tracker` what it plays, and one task sends the reports that come of it, in order.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -23,8 +24,6 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
-
-use crate::audio::AudioEvent;
 
 /// The server a build signs in to unless another is typed in, given at build time.
 const DEFAULT_SERVER: Option<&str> = option_env!("AURALIS_SERVER");
@@ -361,13 +360,21 @@ pub async fn auralis_request(method: String, path: String, body: Option<Value>) 
 #[tauri::command]
 pub async fn auralis_play(item: String) -> Result<Value, String> {
     let me = auralis()?;
-    // What was playing reports a last time before its play is closed by this one.
-    me.tracker.lock().unwrap().leave(&me.jobs);
+    {
+        // What was playing reports a last time before its play is closed by this one.
+        let mut tracker = me.tracker.lock().unwrap();
+        tracker.leaving = tracker.now.as_ref().map(|now| now.item.clone()).filter(|old| *old != item);
+        tracker.leave(&me.jobs);
+    }
     let (reply, answer) = oneshot::channel();
     me.jobs
         .send(Job::Plan { item: item.clone(), reply })
         .map_err(|_| "Auralis is not ready")?;
-    let mut plan = answer.await.map_err(|_| "Auralis is not ready")??;
+    let plan = answer.await.map_err(|_| "Auralis is not ready")?;
+    if plan.is_err() {
+        me.tracker.lock().unwrap().leaving = None;
+    }
+    let mut plan = plan?;
     let base = media_base(&me.saved());
     for track in plan["tracks"].as_array_mut().into_iter().flatten() {
         let at = track["offset"].as_f64().unwrap_or(0.0);
@@ -375,15 +382,6 @@ pub async fn auralis_play(item: String) -> Result<Value, String> {
         track["url"] = format!("{base}{path}?item={item}&at={at}").into();
     }
     Ok(plan)
-}
-
-/// Where an `<audio>` is, for the few files the native engine cannot play.
-#[tauri::command]
-pub fn auralis_webview_position(url: String, position: f64, playing: bool) -> Result<(), String> {
-    let me = auralis()?;
-    let mut tracker = me.tracker.lock().unwrap();
-    tracker.plays(&url, position, playing, &me.jobs);
-    Ok(())
 }
 
 // ── Where playback is ───────────────────────────────────────────────────────
@@ -396,161 +394,150 @@ enum Job {
 struct Report {
     item: String,
     position: f64,
-    /// Seconds spent playing the item so far, by the clock.
-    heard: f64,
+    /// Seconds spent playing since the report before, by the clock.
+    listened: f64,
     paused: bool,
 }
 
-/// What of Auralis is playing now, told by the audio worker.
+/// What a player is doing: the file loaded, where in it playback is, and whether it moves.
+pub struct Seen<'a> {
+    pub path: &'a str,
+    pub position: f64,
+    pub playing: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Player {
+    Native,
+    Webview,
+}
+
+/// What of Auralis is playing now, from what the players say of themselves many times a second.
 #[derive(Default)]
 struct Tracker {
     now: Option<Now>,
+    /// The item about to be replaced by one being planned: the server closes its play, so what is still heard
+    /// of it is not reported.
+    leaving: Option<String>,
+    /// The address each file saved by the audio cache came from.
+    saved_files: HashMap<String, String>,
 }
 
 struct Now {
-    url: String,
+    player: Player,
     item: String,
-    /// Where in the item this file starts.
-    at: f64,
-    /// Where in the file playback was at `since`, or is while paused.
+    /// Where in the whole item playback is.
     position: f64,
-    since: Option<Instant>,
-    heard: f64,
+    playing: bool,
+    seen: Instant,
+    listened: f64,
     reported: Instant,
 }
 
 impl Now {
-    fn settle(&mut self) {
-        if let Some(since) = self.since.take() {
-            let passed = since.elapsed().as_secs_f64();
-            self.position += passed;
-            self.heard += passed;
-        }
-    }
-
     fn report(&mut self, jobs: &mpsc::UnboundedSender<Job>) {
-        let playing = self.since.is_some();
-        self.settle();
-        if playing {
-            self.since = Some(Instant::now());
-        }
         self.reported = Instant::now();
         let _ = jobs.send(Job::Report(Report {
             item: self.item.clone(),
-            position: self.at + self.position,
-            heard: self.heard,
-            paused: !playing,
+            position: self.position,
+            listened: std::mem::take(&mut self.listened),
+            paused: !self.playing,
         }));
     }
 }
 
 impl Tracker {
-    fn plays(&mut self, url: &str, position: f64, playing: bool, jobs: &mpsc::UnboundedSender<Job>) {
-        let Some((item, at)) = belongs_to(url) else {
-            self.leave(jobs);
+    fn see(&mut self, player: Player, seen: Option<Seen>, me: &Auralis) {
+        let playing_here = seen.and_then(|seen| {
+            let url = self.saved_files.get(seen.path).map_or(seen.path, String::as_str);
+            let (item, at) = me.belongs_to(url)?;
+            Some((item, at + seen.position, seen.playing))
+        });
+        let Some((item, position, playing)) = playing_here else {
+            if self.now.as_ref().is_some_and(|now| now.player == player) {
+                self.leave(&me.jobs);
+            }
             return;
         };
-        let mut heard = 0.0;
-        let mut reported = Instant::now();
-        let mut changed = true;
-        if let Some(mut now) = self.now.take() {
-            if now.item == item {
-                changed = now.url != url || now.since.is_some() != playing;
-                now.settle();
-                heard = now.heard;
-                reported = now.reported;
-                if !changed {
-                    self.now = Some(Now { position, since: playing.then(Instant::now), ..now });
-                    return;
-                }
-            } else {
-                now.since = None;
-                now.report(jobs);
+        if self.leaving.as_ref() == Some(&item) {
+            return;
+        }
+        self.leaving = None;
+        if self.now.as_ref().is_some_and(|now| now.item != item) {
+            self.leave(&me.jobs);
+        }
+        let Some(now) = &mut self.now else {
+            // Nothing is known of an item loaded but not yet played.
+            if playing {
+                self.now = Some(Now {
+                    player,
+                    item,
+                    position,
+                    playing,
+                    seen: Instant::now(),
+                    listened: 0.0,
+                    reported: Instant::now(),
+                });
             }
-        }
-        let mut now = Now {
-            url: url.to_string(),
-            item,
-            at,
-            position,
-            since: playing.then(Instant::now),
-            heard,
-            reported,
+            return;
         };
-        if changed && !playing {
-            now.report(jobs);
-        }
-        self.now = Some(now);
-    }
-
-    fn moved(&mut self, position: f64, jobs: &mpsc::UnboundedSender<Job>) {
-        if let Some(now) = &mut self.now {
-            let playing = now.since.is_some();
-            now.settle();
-            now.position = position;
-            now.since = playing.then(Instant::now);
-            now.report(jobs);
-        }
-    }
-
-    fn pause(&mut self, jobs: &mpsc::UnboundedSender<Job>) {
-        if let Some(now) = self.now.as_mut().filter(|now| now.since.is_some()) {
-            now.settle();
-            now.report(jobs);
-        }
-    }
-
-    fn resume(&mut self) {
-        if let Some(now) = &mut self.now {
-            now.since.get_or_insert_with(Instant::now);
+        let passed = if now.playing { now.seen.elapsed().as_secs_f64() } else { 0.0 };
+        let jumped = (position - now.position - passed).abs() > 2.0;
+        let turned = now.playing != playing;
+        now.listened += passed;
+        now.player = player;
+        now.position = position;
+        now.playing = playing;
+        now.seen = Instant::now();
+        if jumped || turned && !playing || playing && now.reported.elapsed() >= REPORT_EVERY {
+            now.report(&me.jobs);
         }
     }
 
     fn leave(&mut self, jobs: &mpsc::UnboundedSender<Job>) {
-        self.pause(jobs);
-        self.now = None;
+        if let Some(mut now) = self.now.take() {
+            if now.playing {
+                now.playing = false;
+                now.report(jobs);
+            }
+        }
     }
 }
 
-/// The item an address here belongs to, and where in it the file starts.
-fn belongs_to(url: &str) -> Option<(String, f64)> {
-    let secret = AURALIS.get()?.saved.lock().unwrap().secret.clone();
-    let url = url::Url::parse(url).ok()?;
-    if url.host_str() != Some("127.0.0.1") || !url.path().starts_with(&format!("/{secret}/")) {
-        return None;
+impl Auralis {
+    /// The item an address here belongs to, and where in it the file starts.
+    fn belongs_to(&self, url: &str) -> Option<(String, f64)> {
+        if !url.starts_with(&media_base(&self.saved.lock().unwrap())) {
+            return None;
+        }
+        let url = url::Url::parse(url).ok()?;
+        let find = |name: &str| url.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned());
+        Some((find("item")?, find("at")?.parse().ok()?))
     }
-    let find = |name: &str| url.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned());
-    Some((find("item")?, find("at")?.parse().ok()?))
 }
 
-/// The audio worker's events: a file went live, playback was moved, or a file ended.
-pub fn on_audio_event(event: &AudioEvent) {
+/// The audio cache plays `file` for `url`.
+pub fn saved_as(url: &str, file: &str) {
     let Some(me) = AURALIS.get() else { return };
-    let mut tracker = me.tracker.lock().unwrap();
-    match event {
-        AudioEvent::TrackAdvanced { new_path, .. } => tracker.plays(new_path, 0.0, true, &me.jobs),
-        AudioEvent::StateChanged { position } => tracker.moved(*position, &me.jobs),
-        AudioEvent::TrackFinished { .. } => tracker.leave(&me.jobs),
-        _ => {}
+    if url != file && me.belongs_to(url).is_some() {
+        me.tracker.lock().unwrap().saved_files.insert(file.into(), url.into());
     }
 }
 
-pub fn on_audio_paused() {
+/// What the native engine plays, or none. Called on its every tick.
+pub fn engine_plays(seen: Option<Seen>) {
     if let Some(me) = AURALIS.get() {
-        me.tracker.lock().unwrap().pause(&me.jobs);
+        me.tracker.lock().unwrap().see(Player::Native, seen, me);
     }
 }
 
-pub fn on_audio_resumed() {
-    if let Some(me) = AURALIS.get() {
-        me.tracker.lock().unwrap().resume();
-    }
-}
-
-pub fn on_audio_stopped() {
-    if let Some(me) = AURALIS.get() {
-        me.tracker.lock().unwrap().leave(&me.jobs);
-    }
+/// What an `<audio>` plays, for the few files the native engine cannot.
+#[tauri::command]
+pub fn auralis_webview_plays(url: Option<String>, position: f64, playing: bool) -> Result<(), String> {
+    let me = auralis()?;
+    let seen = url.as_deref().map(|path| Seen { path, position, playing });
+    me.tracker.lock().unwrap().see(Player::Webview, seen, me);
+    Ok(())
 }
 
 /// The play held open on the server, which reports go to.
@@ -558,30 +545,26 @@ struct Open {
     item: String,
     play_id: String,
     seq: u64,
-    /// How much of `heard` the server has taken.
-    taken: f64,
+    /// Seconds listened that the server has not taken yet.
+    owed: f64,
+}
+
+impl Open {
+    fn of(item: &str, plan: &Value, owed: f64) -> Option<Open> {
+        let play_id = plan["progressTarget"]["playId"].as_str()?.to_string();
+        Some(Open { item: item.to_string(), play_id, seq: 0, owed })
+    }
 }
 
 /// Sends every plan and report, one at a time and in order.
 async fn report(me: &'static Auralis, mut queue: mpsc::UnboundedReceiver<Job>) {
     let mut open: Option<Open> = None;
-    let mut tick = tokio::time::interval(Duration::from_secs(1));
-    loop {
-        let job = tokio::select! {
-            job = queue.recv() => match job { Some(job) => job, None => return },
-            _ = tick.tick() => {
-                let mut tracker = me.tracker.lock().unwrap();
-                if let Some(now) = tracker.now.as_mut().filter(|n| n.since.is_some() && n.reported.elapsed() >= REPORT_EVERY) {
-                    now.report(&me.jobs);
-                }
-                continue;
-            }
-        };
+    while let Some(job) = queue.recv().await {
         match job {
             Job::Plan { item, reply } => {
                 let plan = me.plan(&item).await;
                 if let Ok(plan) = &plan {
-                    open = opened(&item, plan, 0.0);
+                    open = Open::of(&item, plan, 0.0);
                 }
                 let _ = reply.send(plan);
             }
@@ -594,35 +577,32 @@ async fn report(me: &'static Auralis, mut queue: mpsc::UnboundedReceiver<Job>) {
     }
 }
 
-fn opened(item: &str, plan: &Value, taken: f64) -> Option<Open> {
-    let play_id = plan["progressTarget"]["playId"].as_str()?.to_string();
-    Some(Open { item: item.to_string(), play_id, seq: 0, taken })
-}
-
 async fn send(me: &Auralis, open: &mut Option<Open>, report: Report) -> Result<(), String> {
+    if open.as_ref().is_none_or(|open| open.item != report.item) {
+        *open = Open::of(&report.item, &me.plan(&report.item).await?, 0.0);
+    }
+    if let Some(play) = open {
+        play.owed += report.listened;
+    }
     // A second try only after the server forgot the play: closed, idle too long, or restarted.
     for _ in 0..2 {
-        if open.as_ref().is_none_or(|open| open.item != report.item) {
-            *open = opened(&report.item, &me.plan(&report.item).await?, 0.0);
-        }
         let Some(play) = open.as_mut() else { return Err("the plan has no play".into()) };
-        let listened = (report.heard - play.taken).max(0.0);
         let body = json!({
             "playId": play.play_id,
             "seq": play.seq,
             "position": report.position,
-            "listened": listened,
+            "listened": play.owed,
             "paused": report.paused,
         });
         play.seq += 1;
         match me.call(Method::POST, "/api/progress", Some(body)).await? {
             (200, _) => {
-                play.taken = report.heard;
+                play.owed = 0.0;
                 return Ok(());
             }
             (404, _) => {
-                let taken = play.taken;
-                *open = opened(&report.item, &me.plan(&report.item).await?, taken);
+                let owed = play.owed;
+                *open = Open::of(&report.item, &me.plan(&report.item).await?, owed);
             }
             (status, answer) => return Err(refusal(status, &answer)),
         }

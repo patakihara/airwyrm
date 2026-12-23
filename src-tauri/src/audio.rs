@@ -515,6 +515,7 @@ pub async fn audio_play(
         crate::integrations::ios_audio::end_bg_task();
         return Ok(());
     }
+    crate::auralis::saved_as(&path, &resolved_path);
     let res = state.send(AudioCommand::Play(resolved_path, replay_gain_db));
     #[cfg(target_os = "ios")]
     crate::integrations::ios_audio::end_bg_task();
@@ -538,6 +539,7 @@ pub async fn audio_preload(
     );
 
     let resolved_path = resolve_audio_path(&path, track_id, &db, &sync_state).await?;
+    crate::auralis::saved_as(&path, &resolved_path);
     state.send(AudioCommand::Preload(
         resolved_path,
         replay_gain_db,
