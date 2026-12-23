@@ -141,7 +141,7 @@ impl PlaybackStateSync {
             // nothing is said while a file is still being opened, as its position is not known yet
             let show_auralis = |engine: &AudioEngine| match &engine.current_info {
                 Some(info) if engine.decision.current().is_some() => {
-                    let position = info.position_secs();
+                    let position = engine.position_secs().unwrap_or(0.0);
                     let ended = info.duration.is_some_and(|d| position >= d.as_secs_f64());
                     crate::auralis::engine_plays(Some(crate::auralis::Seen {
                         path: &info.path,

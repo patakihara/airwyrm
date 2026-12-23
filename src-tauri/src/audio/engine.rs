@@ -680,6 +680,16 @@ impl AudioEngine {
         Ok(())
     }
 
+    /// where the current track is: `TrackInfo` counts by the clock, which runs on through a pause
+    pub fn position_secs(&self) -> Option<f64> {
+        let info = self.current_info.as_ref()?;
+        Some(if self.paused_flag.load(Ordering::Relaxed) {
+            info.offset.as_secs_f64()
+        } else {
+            info.position_secs()
+        })
+    }
+
     /// pauses both gated slots, not just current
     /// mid-crossfade there can be two live sources summed by the mixer simultaneously
     /// (outgoing fading out, incoming fading in), and both must freeze together or the pause
@@ -688,8 +698,9 @@ impl AudioEngine {
     /// GatedSource is already silent, and paused gating takes priority over the
     /// target-frame check either way (see gated.rs), so this never causes it to start early or skip ahead
     pub fn pause(&mut self) {
+        let position = self.position_secs();
         if let Some(ref mut info) = self.current_info {
-            info.offset = Duration::from_secs_f64(info.position_secs());
+            info.offset = Duration::from_secs_f64(position.unwrap_or(0.0));
             info.started = Instant::now();
         }
         self.paused_flag.store(true, Ordering::Relaxed);
@@ -1091,7 +1102,7 @@ impl AudioEngine {
             None
         } else {
             self.current_info.as_ref().map(|info| {
-                (info.path.clone(), Duration::from_secs_f64(info.position_secs()))
+                (info.path.clone(), Duration::from_secs_f64(self.position_secs().unwrap_or(0.0)))
             })
         };
         let was_paused = self.paused_flag.load(Ordering::Relaxed);
