@@ -70,7 +70,7 @@ function createUpdateStore() {
         checkUpdate: async () => {
             update(s => ({ ...s, checking: true, error: null }));
             try {
-                const data = await proxyFetch<any>("https://api.github.com/repos/dupitydumb/Audion/releases/latest");
+                const data = await proxyFetch<any>("https://api.github.com/repos/patakihara/audion-fork/releases/latest");
 
                     // transform tag to version number (remove 'v' prefix if present)
                     const latestVersion = data.tag_name.replace(/^v/, '');

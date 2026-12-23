@@ -1,0 +1,106 @@
+# The fork's Android app: one arm64 APK, signed with the fork's own key and published as a release.
+# Its application id differs from Audion's, so both can be installed. Upstream's workflows are untouched.
+name: Fork Android
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: fork-android
+
+jobs:
+  apk:
+    if: github.repository == 'patakihara/audion-fork'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GRADLE_OPTS: -Xmx4096m
+      ANDROID_DIR: src-tauri/gen/android
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v4.0.1
+        with:
+          packages: platform-tools
+
+      - uses: ./.github/actions/setup
+        with:
+          platform: android
+          rust_targets: aarch64-linux-android
+          cache_key: fork-android-arm64
+
+      # Upstream's version plus the build's number, such as 1.6.3-9.4, so the app's update check sees it as newer.
+      - name: Version
+        run: |
+          set -euo pipefail
+          V="$(jq -r .version src-tauri/tauri.conf.json)"
+          case "$V" in *-*) V="$V.$GITHUB_RUN_NUMBER" ;; *) V="$V-$GITHUB_RUN_NUMBER" ;; esac
+          CODE=$((2000000 + GITHUB_RUN_NUMBER))
+          jq --arg v "$V" --argjson c "$CODE" '.version = $v | .bundle.android.versionCode = $c' src-tauri/tauri.conf.json > "$RUNNER_TEMP/t"
+          mv "$RUNNER_TEMP/t" src-tauri/tauri.conf.json
+          jq --arg v "$V" '.version = $v' package.json > "$RUNNER_TEMP/p"
+          mv "$RUNNER_TEMP/p" package.json
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+
+      # No key, no build: an APK signed with another key could never update the one on the phone.
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE" ] || [ -z "$PROPERTIES" ]; then
+            echo "::error::The signing secrets are missing"
+            exit 1
+          fi
+          for d in "$ANDROID_DIR" "$ANDROID_DIR/app"; do
+            base64 --decode <<< "$KEYSTORE" > "$d/release.keystore"
+            printf '%s\n' "$PROPERTIES" > "$d/key.properties"
+          done
+
+      - run: npm run tauri android init
+
+      - name: Bundle libc++_shared.so
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          [ -d "$NDK" ] || NDK="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          LIBS="$ANDROID_DIR/app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$LIBS"
+          cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$LIBS/"
+
+      - run: npm run tauri android build -- --apk --target aarch64
+
+      - name: Check the APK
+        run: |
+          set -euo pipefail
+          mapfile -t APKS < <(find "$ANDROID_DIR/app/build/outputs/apk" -name '*.apk')
+          if [ "${#APKS[@]}" -ne 1 ]; then
+            printf '%s\n' "::error::Expected one APK" "${APKS[@]}"
+            exit 1
+          fi
+          BT="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$BT/aapt2" dump badging "${APKS[0]}" > "$RUNNER_TEMP/badging"
+          head -3 "$RUNNER_TEMP/badging"
+          grep -q "package: name='io.github.patakihara.audion'" "$RUNNER_TEMP/badging"
+          "$BT/apksigner" verify --print-certs "${APKS[0]}"
+          unzip -Z1 "${APKS[0]}" > "$RUNNER_TEMP/entries"
+          grep -qx 'lib/arm64-v8a/libaudion_lib.so' "$RUNNER_TEMP/entries"
+          grep -qx 'lib/arm64-v8a/libc++_shared.so' "$RUNNER_TEMP/entries"
+          cp "${APKS[0]}" "audion-fork-$VERSION.apk"
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "v$VERSION" "audion-fork-$VERSION.apk" --repo "$GITHUB_REPOSITORY"
+          --target "$GITHUB_SHA" --title "Audion Fork $VERSION" --notes "Android, arm64."
