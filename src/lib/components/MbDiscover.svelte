@@ -703,7 +703,10 @@
     $: nativeSearchTopTracks = nativeSearchTracks.slice(0, 5);
     $: nativeSearchAlbums = albumResults.map((a) => toNativeAlbum(a));
     $: nativeSearchTopAlbums = nativeSearchAlbums.slice(0, 6);
-    $: nativeSearchArtists = artistResults.map((a) => toNativeArtist(a));
+    // One card per name: the grid keys its cards by it.
+    $: nativeSearchArtists = artistResults
+        .filter((a, i) => artistResults.findIndex((b) => b.name === a.name) === i)
+        .map((a) => toNativeArtist(a));
     $: nativeSearchTopArtists = nativeSearchArtists.slice(0, 6);
     $: nativeAlbumTracks = (currentAlbumDetail?.tracks || []).map((t) =>
         toAudionTrack(
@@ -1613,6 +1616,8 @@
                                 <img
                                     src={currentAlbumDetail.cover_url}
                                     alt={currentAlbumDetail.title}
+                                    on:load={(e) => ((e.currentTarget as HTMLElement).style.visibility = "")}
+                                    on:error={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")}
                                 />
                             {:else}
                                 <div class="cover-fallback">
@@ -1670,7 +1675,7 @@
                                 {#if albumRequest?.status === "needsChoice"}
                                     <button class="btn-primary" on:click={goToRequests}>{$_("auralis.choose")}</button>
                                 {:else if albumRef && !albumOwned && (!albumRequest || albumRequest.status === "failed")}
-                                    <button class="btn-primary" on:click={requestAlbum} disabled={asking}>
+                                    <button class="btn-secondary" on:click={requestAlbum} disabled={asking}>
                                         <Icon name="download" size={18} />
                                         {$_(albumRequest ? "auralis.tryAgain" : "auralis.request")}
                                     </button>
@@ -1938,12 +1943,12 @@
         gap: var(--spacing-xs);
     }
 
-    .own-music :global(.search-results) {
+    .own-music :global(.search-results.search-results) {
         padding: 0;
     }
 
-    .own-music :global(.result-section) {
-        margin-bottom: var(--spacing-md);
+    .own-music :global(section:last-child) {
+        margin-bottom: 0;
     }
 
     .loading-state.more {

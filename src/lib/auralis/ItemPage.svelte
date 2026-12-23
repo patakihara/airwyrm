@@ -177,6 +177,7 @@
                 </span>
               </button>
               <button class="more" aria-label={$_('playlist.moreOptions')} on:click={(ev) => {
+                ev.stopPropagation();
                 const box = ev.currentTarget.getBoundingClientRect();
                 episodeMenu(e, box.left, box.bottom);
               }}><Icon name="more-vertical" size={20} /></button>

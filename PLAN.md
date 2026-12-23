@@ -9,31 +9,61 @@ audiobooks. It talks only to [Auralis](https://github.com/patakihara/curly-spoon
   nothing in it depends on airwyrm. airwyrm adds screens and player features.
 - **airwyrm replaces Auralis's own Android app** (Sofia, 23 December 2026). Auralis's website stays.
 - **The old app stays until airwyrm does what it does.** It is retired only after that.
-- **Browse, the pages that recommend things not in the library, follows Auralis's design:** the Discovery section and milestone M4 of its `docs/plan`.
+- **Browse, the pages that recommend things not in the library, follows Auralis's design:**
+  the Discovery section and milestone M4 of its `docs/plan`.
 - **The Android app id is `io.github.patakihara.player`.** It never changes, as a new id means reinstalling.
   The app's name is `app_name` in `strings.xml`.
 
+## Decided: what each tab is for (Sofia, 23 December 2026)
+
+- **Home is for browsing and recommendations.** It is Audion's Home with more shelves, and a priority, not an extra.
+- **Library is music, audiobooks and podcasts,** with the requests that are on their way.
+- **Discover is the search:** what the library has, and what it lacks, to play, request or follow.
+- The tabs stand in that order, then Plugins. The app starts on Home. There is no Listen tab.
+- **What is new follows Audion:** its cards, rows, menus, sheets and empty states, with no look of its own.
+
+## Decided: build on Audion's own screens and data first (Sofia, 23 December 2026)
+
+A new screen or store is only for what Audion has no place for. A merge that is harder for it is accepted.
+
 ## Steps: from a plain app on the phone to one that learns what its listener likes
 
-Steps 1 to 4 are built; Sofia approved 1 to 3 beforehand. Each later step waits for a yes.
-
-1. **Release Auralis** with requests. This happens in the Auralis repo.
-2. **A plain airwyrm on the phone,** built and signed by `.github/workflows/fork-android.yml`.
+1. **Release Auralis** with requests. Built.
+2. **A plain airwyrm on the phone,** built and signed by `.github/workflows/fork-android.yml`. Built.
    Droid-ify offers each release from Auralis's own source, whose `fdroid-index.yml` looks for one every hour.
-3. **Sign in and play** music, books and podcasts from Auralis, with chapters and positions saved back.
-4. **Search and requests** for all three: progress, and the choice of a release when Auralis is not sure.
-5. **First Browse** (from M4): Up next, quick picks, and shelves of things not in the library, each card with
-   its reason. They start from ready-made "people also liked" lists, ranked simply.
+3. **Sign in and play** music, books and podcasts from Auralis, with chapters and positions saved back. Built.
+4. **Search and requests** for all three: progress, and the choice of a release when Auralis is not sure. Built.
+5. **First Browse,** in two releases:
+   1. **Home, Library and Discover hold what Auralis has,** and the Listen tab goes.
+   2. **Shelves on Home that recommend** (from M4): Up next, quick picks, and things not in the library, each card
+      with its reason. They start from ready-made "people also liked" lists, ranked simply. Customize lists them too.
 6. **Playback speed.** The native engine has none, and it tracks the position by the clock, so both change.
 7. **Android Auto:** Books and Podcasts tabs, and 30-second skips.
 8. **Smarter Browse** (the rest of M4): listening history, previews, and learning from skips and finishes.
 
-## Step 3: how signing in, playing and saving the position work
+Each step from 6 on waits for a yes.
 
-- **The app's side is `src/lib/auralis/`,** shown as the Listen tab. The Rust side is `src-tauri/src/auralis.rs`,
-  which holds the token and never gives it to the pages.
-- **Signing in** opens the browser, which returns through an `auralis://auth/callback` link. That is the old
-  app's link too, so with both installed Android asks which one opens it.
+## How Auralis fits into Audion
+
+- **The app's side is `src/lib/auralis/`,** and the Rust side `src-tauri/src/auralis.rs`, which holds the token and never
+  gives it to the pages.
+- **Signing in is in Settings, under Library,** next to Subsonic. An empty Home, Library or Discover offers it too.
+  It opens the browser, which returns through an `auralis://auth/callback` link. That is the old app's link too, so
+  with both installed Android asks which one opens it.
+- **Music is copied into Audion's own database** (`auralis/library.rs`), so it is in every list with the phone's own files. It
+  is copied after sign-in, at start, on a return after ten minutes and when a request arrives. A song that left the
+  server leaves here, and signing out removes them all. A song's path is `auralis://<ref>`, made an address only when it plays.
+- **Books and podcasts are not in that database,** as they are no songs to shuffle. `spoken.ts` reads them from Auralis for
+  Library, for Home's shelves, and for Continue Listening, which begins with what the server says is under way.
+- **Discover asks Auralis** (`found.ts`), and shows its answer among Audion's own results. MusicBrainz is asked for artists, whose
+  albums can be requested and whose songs play through Auralis (`provider.ts`). Without anything to play or request
+  them by, it is not asked.
+- **`requests.ts` holds what was asked for.** It is read again every 4 seconds while a page shows it and something moves,
+  so Discover and Library's Requests always say the same. The number on Requests counts those that wait for a choice.
+- **Spotify playlists** can be imported only on Auralis's website.
+
+## Playing and saving the position
+
 - **Audio and covers load from `http://127.0.0.1:<port>/<secret>/api/media/...`,** a small server inside the app that adds
   the token. The engine, the webview and the notification can each load only a plain address.
 - **The position comes from the engine, not from the page,** as Android may stop the page while the screen is off. It is
@@ -41,22 +71,9 @@ Steps 1 to 4 are built; Sofia approved 1 to 3 beforehand. Each later step waits 
 - **A book or episode always starts from the server's position,** even after a restart of the app.
 - **The server's address** comes from the repository secret `AURALIS_SERVER` at build time. The repo never names it.
 - **Changes to Audion's engine:** it seeks by seconds; it keeps its place when it reopens the output after a
-  pause of a minute; and a file it saved on disk no longer shows a stopped clock.
+  pause of a minute; a file it saved on disk no longer shows a stopped clock; and it tries Opus when the codec is
+  refused, as an Auralis address has no extension to know it by.
 - **Changes to its Android side:** earbuds' play and pause keys work, and their Next moves one chapter, not two steps.
-
-## Step 4: how searching and requesting work
-
-- **One search field on the Listen tab,** `Search.svelte`, asks Auralis for everything at once: what the library has, songs
-  that stream, and albums, books and podcasts to request. Audion's own search, which knows only the phone's
-  files, is hidden there.
-- **A tap** opens what the library has, and plays a song. "Add" keeps a streamed song in the library.
-- **`requests.ts` holds what was asked for.** It is read again every 4 seconds while a page shows it and something moves,
-  so a row in the search and the Requests tab always say the same.
-- **The Requests tab** shows progress, and offers to choose a release, try again or cancel. The number on it
-  counts the requests that wait for a choice.
-- **Spotify playlists** can be imported only on Auralis's website.
-- **Change to Audion's engine:** it knew Opus only by a file's extension, which an Auralis address lacks. Now it also
-  tries Opus when the codec is refused.
 - **Known fault:** a jump into the last few seconds of a streamed song ends it. The engine's WebM reader stops there
   after such a jump, though playing through to the end works.
 
@@ -75,4 +92,4 @@ Before the fork, a small Audion plugin played books, podcasts and albums from pu
 
 ## Keeping up with Audion: merge its releases, not every commit
 
-New code goes in its own files where it can, so each merge stays small.
+What only airwyrm has stays in its own files, so that each merge shows what it touches.

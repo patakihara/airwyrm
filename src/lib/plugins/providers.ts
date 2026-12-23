@@ -219,6 +219,17 @@ function saveStoredConfig(cfg: ProviderSettingsStorage): void {
 export const providersStore = writable<ProviderItemEntry[]>([]);
 export const providerTelemetryStore = writable<ProviderTelemetryEntry[]>([]);
 
+/** Ask MusicBrainz, and once more a little later when it is busy (it answers 503 then). */
+async function askMusicBrainz<T>(ask: () => Promise<T>): Promise<T> {
+    try {
+        return await ask();
+    } catch (e) {
+        if (!String(e).includes('503')) throw e;
+        await new Promise(done => setTimeout(done, 1500));
+        return ask();
+    }
+}
+
 export class MusicBrainzMetadataProvider implements MetadataProvider {
     id = 'musicbrainz';
     name = 'MusicBrainz';
@@ -234,7 +245,7 @@ export class MusicBrainzMetadataProvider implements MetadataProvider {
 
         if (type === 'all' || type === 'artist') {
             tasks.push(
-                searchArtistsMb(query, limit)
+                askMusicBrainz(() => searchArtistsMb(query, limit))
                     .then(artists => {
                         result.artists = artists.map(a => ({
                             id: a.mbid,
@@ -254,8 +265,10 @@ export class MusicBrainzMetadataProvider implements MetadataProvider {
             );
         }
         if (type === 'all' || type === 'album') {
+            // MusicBrainz takes one request a second from an address, and refuses the next.
+            const turn = type === 'all' ? new Promise(done => setTimeout(done, 1100)) : Promise.resolve();
             tasks.push(
-                searchReleasesMb(query, limit)
+                turn.then(() => askMusicBrainz(() => searchReleasesMb(query, limit)))
                     .then(releases => {
                         result.albums = releases.map(r => ({
                             id: r.mbid,
@@ -290,7 +303,7 @@ export class MusicBrainzMetadataProvider implements MetadataProvider {
 
     async getAlbum(id: string) {
         try {
-            const tracks = await getReleaseGroupTracksMb(id);
+            const tracks = await askMusicBrainz(() => getReleaseGroupTracksMb(id));
             return {
                 id,
                 cover_url: `https://coverartarchive.org/release-group/${id}/front-250`,

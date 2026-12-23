@@ -161,19 +161,19 @@
 
     import type { SectionKey } from "./SearchResults.svelte";
 
-    // Discover shows what the library has among the rest of what it finds.
-    $: isSearching = $searchQuery.length > 0 && $currentView.type !== "discover";
-    $: isLibraryView = ["library-all", "tracks", "albums", "artists", "playlists", "audiobooks", "podcasts", "requests"].includes(
-        $currentView.type,
-    );
-
-    // clear search on navigation (only when the view actually changes)
+    // clear search on navigation (only when the view actually changes), before what follows from it
     let _prevView = $currentView;
     $: if ($currentView !== _prevView) {
         _prevView = $currentView;
         if ($searchQuery) clearSearch();
         if ($mobileSearchOpen) mobileSearchOpen.set(false);
     }
+
+    // Discover shows what the library has among the rest of what it finds.
+    $: isSearching = $searchQuery.length > 0 && $currentView.type !== "discover";
+    $: isLibraryView = ["library-all", "tracks", "albums", "artists", "playlists", "audiobooks", "podcasts", "requests"].includes(
+        $currentView.type,
+    );
 
     $: showMobileBack =
         $navigationHistory.canGoBack &&
