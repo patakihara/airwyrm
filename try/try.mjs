@@ -35,7 +35,7 @@ const tab = (n) => js(`[...document.querySelectorAll('nav.bottom-nav button')].f
 const sub = (n) => js(`[...document.querySelectorAll('.lib-tab')].find(b=>b.innerText.includes('${n}')).click();await wait(1800)`);
 const now = () => js(`const s=await inv('native_audio_get_state').catch(e=>'ERR '+e);return s`);
 const key = (k) => adb('shell', 'cmd', 'media_session', 'dispatch', k);
-const session = () => adb('shell', 'dumpsys media_session | grep -E "state=PlaybackState|metadata:" | head -4').trim();
+const session = () => { const all = adb('shell', 'dumpsys', 'media_session'); const at = all.indexOf('package=' + ID); const part = all.slice(at, at + 3000); return (part.match(/state=PlaybackState.*/)?.[0] ?? 'NO SESSION') + '\n' + (part.match(/metadata:.*/)?.[0] ?? ''); };
 const steps = async () => {
   adb('install', '-g', 'try/app.apk');
   await start();
@@ -72,10 +72,10 @@ const steps = async () => {
   log('--- over a file edge'); await press('Back 15', 2); await wait(5000); await show('back 30, into the file before'); await press('Forward 30', 2); await wait(5000); await show('forward 60, into the next');
   await js(`document.querySelector('.play-btn.large').click();await wait(1500)`); await show('paused'); await press('Back 15', 4); await wait(5000); await show('back 60 while paused'); await press('Forward 30', 1); await wait(3000); await show('forward 30 while paused');
   await js(`document.querySelector('.play-btn.large').click();await wait(3000)`); await show('played on');
-  log('--- the end of the book'); await press('Forward 30', 12, 60); await wait(4000); await show('forward 30 twelve times'); shot('06-end'); await wait(5000); await show('left to end');
+  log('--- the end of the book'); await press('Forward 30', 12, 60); await wait(4000); await show('forward 30 twelve times'); shot('06-end'); await wait(5000); await show('left to end'); await js(`document.querySelector('.play-btn.large').click();await wait(4000)`); await show('played on');
   log('--- chapters'); await close(); await js(`document.querySelectorAll('ol li button')[0]?.click();await wait(6000)`); await full(); await show('first'); await press('Next chapter'); await wait(5000); await show('next chapter'); await press('Previous chapter'); await wait(5000); await show('previous chapter');
   log('--- notification'); adb('shell', 'cmd', 'statusbar', 'expand-notifications'); await wait(3000); shot('07-notification');
-  const node = (d) => { adb('shell', 'uiautomator', 'dump', '/sdcard/u.xml'); const m = adb('shell', 'cat', '/sdcard/u.xml').match(new RegExp(`content-desc="${d}[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`)); return m && [(+m[1] + +m[3]) >> 1, (+m[2] + +m[4]) >> 1].map(String); };
+  const node = (d) => { return { 'Forward 30': ['280', '344'], 'Back 15': ['40', '344'] }[d]; adb('shell', 'uiautomator', 'dump', '/sdcard/u.xml'); const m = adb('shell', 'cat', '/sdcard/u.xml').match(new RegExp(`content-desc="${d}[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`)); return m && [(+m[1] + +m[3]) >> 1, (+m[2] + +m[4]) >> 1].map(String); };
   for (const d of ['Forward 30', 'Back 15']) { const p = node(d); log(d, 'is at', p); if (p) { const s = session(); adb('shell', 'input', 'tap', ...p); await wait(1200); log('  before', s.split('\n')[0].match(/position=\d+/)?.[0], 'after', session().split('\n')[0].match(/position=\d+/)?.[0]); } }
   adb('shell', 'cmd', 'statusbar', 'collapse'); await wait(1000);
   log('--- headset keys'); await show('before'); key('next'); await wait(1200); await show('next'); key('previous'); await wait(1200); await show('previous'); adb('shell', 'input', 'keyevent', 'KEYCODE_MEDIA_FAST_FORWARD'); await wait(1200); await show('fast forward');
