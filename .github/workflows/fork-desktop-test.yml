@@ -1,0 +1,29 @@
+# A Linux debug build to try changes in on a computer that has no Rust. It loads its pages from
+# `npm run dev` on the same computer, so only a change to the Rust side needs a new build.
+name: Fork desktop test build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    if: github.repository == 'patakihara/airwyrm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          platform: linux
+          cache_key: fork-desktop-test
+      - run: mkdir -p build && cargo build --manifest-path src-tauri/Cargo.toml
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airwyrm-linux-debug
+          path: src-tauri/target/debug/audion
+          retention-days: 7
