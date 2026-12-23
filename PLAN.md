@@ -34,9 +34,9 @@ A new screen or store is only for what Audion has no place for. A merge that is 
 3. **Sign in and play** music, books and podcasts from Auralis, with chapters and positions saved back. Built.
 4. **Search and requests** for all three: progress, and the choice of a release when Auralis is not sure. Built.
 5. **First Browse,** in two releases:
-   1. **Home, Library and Discover hold what Auralis has,** and the Listen tab goes.
+   1. **Home, Library and Discover hold what Auralis has,** and the Listen tab goes. Built.
    2. **Shelves on Home that recommend** (from M4): Up next, quick picks, and things not in the library, each card
-      with its reason. They start from ready-made "people also liked" lists, ranked simply. Customize lists them too.
+      with its reason. They start from ready-made "people also liked" lists, ranked simply. Customize lists them too. Built.
 6. **Playback speed.** The native engine has none, and it tracks the position by the clock, so both change.
 7. **Android Auto:** Books and Podcasts tabs, and 30-second skips.
 8. **Smarter Browse** (the rest of M4): listening history, previews, and learning from skips and finishes.
@@ -53,6 +53,9 @@ Each step from 6 on waits for a yes.
 - **Music is copied into Audion's own database** (`auralis/library.rs`), so it is in every list with the phone's own files. It
   is copied after sign-in, at start, on a return after ten minutes and when a request arrives. A song that left the
   server leaves here, and signing out removes them all. A song's path is `auralis://<ref>`, made an address only when it plays.
+- **What Home recommends is Auralis's:** `picks.ts` reads the shelves `GET /api/feed/shelves` composes. A song plays; a
+  book or a podcast is asked for from its card. Songs played in airwyrm are not reported to Auralis yet, so its music
+  shelves start from what was played elsewhere, or from the albums owned.
 - **Books and podcasts are not in that database,** as they are no songs to shuffle. `spoken.ts` reads them from Auralis for
   Library, for Home's shelves, and for Continue Listening, which begins with what the server says is under way.
 - **Discover asks Auralis** (`found.ts`), and shows its answer among Audion's own results. MusicBrainz is asked for artists, whose
