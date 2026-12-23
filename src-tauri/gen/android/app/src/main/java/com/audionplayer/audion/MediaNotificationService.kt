@@ -552,11 +552,11 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 }
                 override fun onSkipToPrevious() {
                     evaluateJs("window.__audionMediaAction?.('previous')")
-                    AudionLibraryBridge.previous()
+                    if (webViewRef == null) AudionLibraryBridge.previous()
                 }
                 override fun onSkipToNext() {
                     evaluateJs("window.__audionMediaAction?.('next')")
-                    AudionLibraryBridge.next()
+                    if (webViewRef == null) AudionLibraryBridge.next()
                 }
                 override fun onStop() {
                     evaluateJs("window.__audionMediaAction?.('stop')")
