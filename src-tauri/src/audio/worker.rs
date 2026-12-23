@@ -126,6 +126,7 @@ impl PlaybackStateSync {
             let emit = |evt: AudioEvent| {
                 use tauri::Emitter;
                 let _ = player_event_tx.send(evt.clone());
+                crate::auralis::on_audio_event(&evt);
 
                 // keeps auto/the notification's seek bar moving without a webview
                 // see notify_position's doc comment
@@ -377,7 +378,10 @@ impl PlaybackStateSync {
                                     tracing::warn!("[AUDIO] preload error: {}", e);
                                 }
                             }
-                            AudioCommand::Pause => engine.pause(),
+                            AudioCommand::Pause => {
+                                engine.pause();
+                                crate::auralis::on_audio_paused();
+                            }
                             AudioCommand::Resume => {
                                 #[cfg(target_os = "ios")]
                                 crate::integrations::ios_audio::ensure_session_active();
@@ -420,8 +424,12 @@ impl PlaybackStateSync {
                                     }
                                 }
                                 engine.resume();
+                                crate::auralis::on_audio_resumed();
                             }
-                            AudioCommand::Stop => engine.stop(),
+                            AudioCommand::Stop => {
+                                engine.stop();
+                                crate::auralis::on_audio_stopped();
+                            }
                             AudioCommand::Seek(f) => {
                                 if let Err(e) = engine.seek(f) {
                                     tracing::warn!("[AUDIO] seek error: {}", e);
