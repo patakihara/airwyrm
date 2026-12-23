@@ -1,0 +1,69 @@
+import { execFileSync as x } from 'child_process';
+import fs from 'fs';
+const ID = 'io.github.patakihara.player';
+const adb = (...a) => x('adb', a, { encoding: 'utf8', maxBuffer: 1 << 28 });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const shot = (n) => fs.writeFileSync(`try/${n}.png`, x('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 28 }));
+const log = (...a) => { console.log(...a); fs.appendFileSync('try/out.txt', a.join(' ') + '\n'); };
+let ws, n = 0;
+const pending = new Map();
+async function attach() {
+  for (let i = 0; i < 60; i++) {
+    try {
+      const pid = adb('shell', 'pidof', ID).trim();
+      adb('forward', 'tcp:9222', `localabstract:webview_devtools_remote_${pid}`);
+      const pages = await (await fetch('http://127.0.0.1:9222/json')).json();
+      const page = pages.find((p) => p.type === 'page');
+      ws = new WebSocket(page.webSocketDebuggerUrl);
+      await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+      ws.onmessage = (m) => { const d = JSON.parse(m.data); pending.get(d.id)?.(d); };
+      return;
+    } catch { await wait(2000); }
+  }
+  throw new Error('no webview');
+}
+async function js(code) {
+  const id = ++n;
+  const got = new Promise((r) => pending.set(id, r));
+  ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: `(async()=>{const inv=window.__TAURI_INTERNALS__.invoke;const wait=ms=>new Promise(r=>setTimeout(r,ms));const B=t=>[...document.querySelectorAll('button')].filter(b=>b.offsetParent&&b.textContent.includes(t));${code}})()`, awaitPromise: true, returnByValue: true } }));
+  const d = await Promise.race([got, wait(60000).then(() => ({ timeout: 1 }))]);
+  return JSON.stringify(d.result?.exceptionDetails?.exception?.description ?? d.result?.result?.value ?? d);
+}
+const text = () => js(`return document.body.innerText.replace(/\\n+/g,' | ').slice(0,1500)`);
+const start = async () => { adb('shell', 'monkey', '-p', ID, '-c', 'android.intent.category.LAUNCHER', '1'); await wait(14000); await attach(); await wait(5000); };
+const tab = (n) => js(`[...document.querySelectorAll('nav.bottom-nav button')].find(b=>b.innerText.includes('${n}')).click();await wait(1800)`);
+const sub = (n) => js(`[...document.querySelectorAll('.lib-tab')].find(b=>b.innerText.includes('${n}')).click();await wait(1800)`);
+const now = () => js(`const s=await inv('native_audio_get_state').catch(e=>'ERR '+e);return s`);
+const key = (k) => adb('shell', 'cmd', 'media_session', 'dispatch', k);
+const session = () => adb('shell', 'dumpsys media_session | grep -E "state=PlaybackState|metadata:" | head -4').trim();
+const steps = async () => {
+  adb('install', '-g', 'try/app.apk');
+  await start();
+  let u = JSON.parse(await js(`return inv('auralis_sign_in',{server:'http://10.0.2.2:8787'})`));
+  const jar = 'try/jar';
+  for (let i = 0; i < 8 && u.startsWith('http'); i++)
+    u = x('curl', ['-s', '-o', '/dev/null', '-c', jar, '-b', jar, '-w', '%{redirect_url}', u.replace('10.0.2.2', '127.0.0.1')], { encoding: 'utf8' });
+  fs.rmSync(jar, { force: true });
+  adb('shell', `am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '${u}'`);
+  await wait(7000);
+  log('signed in', await js(`const s=await inv('auralis_status');return s.signed_in`));
+  // The pool is per person, and the person exists only once signed in.
+  x('bash', ['-c', 'cd auralis/server && node_modules/.bin/tsx ../../try/pool.mts'], { stdio: 'inherit' });
+  adb('shell', 'am', 'force-stop', ID); adb('logcat', '-c'); await start(); await wait(4000);
+  shot('01-home');
+  const shelves = () => js(`return [...document.querySelectorAll('.carousel-section')].map(s=>s.querySelector('.section-title')?.innerText+' :: '+[...s.querySelectorAll('.spotify-card')].slice(0,4).map(c=>c.innerText.replace(/\\n+/g,' / ')+' ['+(c.querySelector('img')?.naturalWidth??'no img')+']').join(' ; ')).join('\\n')`).then((s) => JSON.parse(s));
+  log(await shelves());
+  const see = async (t, name) => { log('see', t, await js(`const s=[...document.querySelectorAll('.carousel-section')].find(s=>s.querySelector('.section-title')?.innerText.includes(${JSON.stringify(t)}));if(!s)return 'MISSING';s.scrollIntoView({block:'center'});await wait(2500);return s.querySelectorAll('.spotify-card').length`)); shot(name); };
+  await see('Quick', '02-quick'); await see('Because', '03-because'); await see('Audiobooks for', '04-books'); await see('Podcasts for', '05-podcasts'); await see('Something', '06-lucky');
+  const press = (t, i = 0) => js(`const s=[...document.querySelectorAll('.carousel-section')].find(s=>s.querySelector('.section-title')?.innerText.includes(${JSON.stringify(t)}));const c=s.querySelectorAll('.spotify-card')[${i}];const k=c.innerText.replace(/\\n+/g,' / ');c.scrollIntoView({block:'center'});await wait(400);c.querySelector('.card-play-btn').click();await wait(9000);return k+' => '+(c.isConnected?c.innerText.replace(/\\n+/g,' / '):'gone')`);
+  log('--- play a pick', await press('Quick')); shot('07-playing'); log(session());
+  log('--- ask for a book', await press('Audiobooks for')); shot('08-asked-book');
+  log('--- ask for a podcast', await press('Podcasts for')); shot('09-asked-podcast');
+  log('requests', await js(`const r=await inv('auralis_request',{method:'GET',path:'/api/requests'});return JSON.stringify(r).slice(0,900)`));
+  log(await shelves());
+  log('--- customize', await js(`const b=[...document.querySelectorAll('button')].find(b=>/customi/i.test((b.getAttribute('aria-label')||'')+(b.title||'')+b.innerText));document.querySelector('.mobile-home')?.scrollIntoView();b.click();await wait(1500);return document.body.innerText.slice(-900)`)); shot('10-customize');
+};
+try { await steps(); } catch (e) { log('FAILED', e.stack); try { shot('fail'); } catch {} process.exitCode = 1; }
+fs.writeFileSync('try/logcat.txt', adb('logcat', '-d'));
+log(fs.readFileSync('try/server.log', 'utf8').split('\n').filter((l) => l.startsWith('REPORT')).join('\n'));
+process.exit(process.exitCode ?? 0);

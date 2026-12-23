@@ -1,0 +1,70 @@
+name: Try on an emulator
+on:
+  push:
+    branches: [android-try]
+permissions:
+  contents: read
+concurrency:
+  group: try
+  cancel-in-progress: true
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env:
+      GRADLE_OPTS: -Xmx4096m
+      ANDROID_DIR: src-tauri/gen/android
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/checkout@v7
+        with:
+          repository: patakihara/curly-spoon
+          path: auralis
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v4.0.1
+        with: { packages: platform-tools emulator }
+      - uses: ./.github/actions/setup
+        with: { platform: android, rust_targets: x86_64-linux-android, cache_key: try-x86 }
+      - name: Build
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"; [ -d "$NDK_HOME" ] || NDK_HOME="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"; export NDK_HOME
+          npm run tauri android init
+          mkdir -p "$ANDROID_DIR/app/src/main/jniLibs/x86_64"
+          cp "$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" "$ANDROID_DIR/app/src/main/jniLibs/x86_64/"
+          one() { rm -rf "$ANDROID_DIR/app/build/outputs/apk"; npm run tauri android build -- --debug --apk --target x86_64; cp "$(find "$ANDROID_DIR/app/build/outputs/apk" -name '*.apk' | head -1)" "$RUNNER_TEMP/$1.apk"; }
+          one app
+          mv "$RUNNER_TEMP"/app.apk try/
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          corepack enable
+      - name: Server
+        working-directory: auralis
+        env: { AURALIS_E2E_ADDRESS: 10.0.2.2, AURALIS_E2E_MUSIC: answers, AURALIS_E2E_SHOWS: '1' }
+        run: |
+          pnpm install --frozen-lockfile
+          f=server/src/adapters/audiobookshelf/recordings/multi-file.mp3
+          python3 -c "b=open('$f','rb').read();open('$f','wb').write(b*40)"
+          python3 - <<'P'
+          p='server/src/routes/play.ts';s=open(p).read()
+          a="    const answer = await open.report(playId, owner, report).catch(refusalFor);\n";assert a in s
+          open(p,'w').write(s.replace(a,a+"    process.stderr.write(`REPORT ${new Date().toISOString().slice(11,21)} ${JSON.stringify(report)} -> ${JSON.stringify(answer)}\\n`);\n"))
+          P
+          cd server; nohup node_modules/.bin/tsx e2e/serve.ts > "$GITHUB_WORKSPACE/try/server.log" 2>&1 &
+          for _ in $(seq 1 60); do grep -qx ready "$GITHUB_WORKSPACE/try/server.log" && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8787/api/health
+          node_modules/.bin/tsx "$GITHUB_WORKSPACE/try/pool.mts" || true
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: node try/try.mjs
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: try, path: try }
