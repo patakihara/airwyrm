@@ -76,6 +76,8 @@ let _activeLoadAbort: AbortController | null = null;
 let _playStartTime: number = 0;
 let _nativeAudioUsed = false;
 let _awaitingNativeStreamReady = false;
+/** The stream asked for last already plays: one saved on disk starts before the request for it returns. */
+let _nativeStreamStarted = false;
 let _nativeErrCount = 0;
 let _autoSkipCount = 0;
 let _errorSkipCount = 0;
@@ -1122,14 +1124,15 @@ export async function playTrack(
                     await nativeAudioSetVolume(vol);
                     if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return false;
 
-                    if (startTime > 0 && track.duration) {
-                        await nativeAudioSeek(startTime / track.duration);
+                    if (startTime > 0) {
+                        await nativeAudioSeek(startTime);
                         if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return false;
                     }
 
                     _schedulePreload();
                     _nativeErrCount = 0;
                     _awaitingNativeStreamReady = true;
+                    if (_nativeStreamStarted) onNativeStreamReady(startTime);
                     return true;
                 };
 
@@ -1143,6 +1146,7 @@ export async function playTrack(
                     try {
                         html5Stop();
                         await _registerTrackStreamHeaders(audioPath, initialHeaders);
+                        _nativeStreamStarted = false;
                         await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
                         if (!(await configureNativePlaybackAfterStart())) return;
                         playedViaNative = true;
@@ -1247,8 +1251,8 @@ export async function playTrack(
                     await nativeAudioSetVolume(vol);
                     if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return;
 
-                    if (startTime > 0 && track.duration) {
-                        await nativeAudioSeek(startTime / track.duration);
+                    if (startTime > 0) {
+                        await nativeAudioSeek(startTime);
                         if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return;
                     }
 
@@ -1696,7 +1700,7 @@ export async function seek(position: number, previousPositionOverride?: number):
         } else if (get(activeBackend) === 'native') {
             _stopReckoning(targetSecs);
             currentTime.set(targetSecs);
-            await nativeAudioSeek(position);
+            await nativeAudioSeek(targetSecs);
             if (get(isPlaying)) {
                 _startReckoning(targetSecs);
             } else {
@@ -2393,6 +2397,7 @@ export function setPlayerNativeAudioUsed(val: boolean): void { _nativeAudioUsed 
 export function getPlayerNativeAudioUsed(): boolean { return _nativeAudioUsed; }
 export function isAwaitingNativeStreamReady(): boolean { return _awaitingNativeStreamReady; }
 export function clearNativeStreamAwaiting(): void { _awaitingNativeStreamReady = false; }
+export function noteNativeStreamStarted(): void { _nativeStreamStarted = true; }
 export function onNativeStreamReady(positionSecs: number): void {
     const wasAwaiting = _awaitingNativeStreamReady;
     _awaitingNativeStreamReady = false;

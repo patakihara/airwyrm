@@ -22,9 +22,7 @@ pub enum AudioCommand {
     Pause,
     Resume,
     Stop,
-    Seek(f64),
-    /// absolute position in seconds rather than Seek's 0.0-1.0 fraction =>
-    /// used by android_auto's jni bridge (see engine::seek_absolute)
+    /// absolute position in seconds
     SeekAbsolute(f64),
     SetVolume(f32),
     SetEq(EqSettings),
@@ -438,11 +436,6 @@ impl PlaybackStateSync {
                                 engine.resume();
                             }
                             AudioCommand::Stop => engine.stop(),
-                            AudioCommand::Seek(f) => {
-                                if let Err(e) = engine.seek(f) {
-                                    tracing::warn!("[AUDIO] seek error: {}", e);
-                                }
-                            }
                             AudioCommand::SeekAbsolute(secs) => {
                                 if let Err(e) = engine.seek_absolute(secs) {
                                     tracing::warn!("[AUDIO] seek_absolute error: {}", e);
@@ -741,34 +734,18 @@ impl PlaybackStateSync {
                                     }
 
                                     let slot = TrackSlot::new(handle, engine.device_sample_rate.get());
-                                    // not zero when a rebuilt output reopened the file where it was:
-                                    // saying zero would lose the place in it
-                                    let mut initial_pos_secs = engine
-                                        .current_info
-                                        .as_ref()
-                                        .map_or(0.0, |info| info.offset.as_secs_f64());
-                                    if initial_pos_secs > 0.0 {
+                                    let mut initial_pos_secs = 0.0_f64;
+
+                                    if let Some(pos) = engine.pending_seek.take() {
+                                        let pos = duration.map_or(pos, |duration| pos.min(duration));
+                                        initial_pos_secs = pos.as_secs_f64();
+                                        let _ = slot.handle.seek_tx.send(pos);
                                         let frames = (initial_pos_secs
                                             * engine.device_sample_rate.get() as f64)
                                             .round() as u64;
                                         slot.handle.schedule_at(
                                             engine.gated_clock.now().saturating_sub(frames),
                                         );
-                                    }
-
-                                    if let Some(frac) = engine.pending_seek_fraction.take() {
-                                        if let Some(dur) = duration {
-                                            let pos = std::time::Duration::from_secs_f64(
-                                                dur.as_secs_f64() * frac.clamp(0.0, 1.0),
-                                            );
-                                            initial_pos_secs = pos.as_secs_f64();
-                                            let _ = slot.handle.seek_tx.send(pos);
-                                            let seek_frames = (initial_pos_secs
-                                                * engine.device_sample_rate.get() as f64)
-                                                .round() as u64;
-                                            let clock_now = engine.gated_clock.now();
-                                            slot.handle.schedule_at(clock_now.saturating_sub(seek_frames));
-                                        }
                                     }
 
                                     // implement pending_paused

@@ -123,7 +123,7 @@ export function initMediaSessionHandlers(): void {
                 } else if (backend === 'html5') {
                     html5Seek(fraction);
                 } else if (backend === 'native') {
-                    nativeAudioSeek(fraction).catch(console.error);
+                    nativeAudioSeek(fraction * dur).catch(console.error);
                 }
             }
         }
@@ -141,7 +141,7 @@ export function initMediaSessionHandlers(): void {
             } else if (backend === 'html5') {
                 html5Seek(fraction);
             } else if (backend === 'native') {
-                nativeAudioSeek(fraction).catch(console.error);
+                nativeAudioSeek(fraction * dur).catch(console.error);
             }
         }
     });
@@ -158,7 +158,7 @@ export function initMediaSessionHandlers(): void {
             } else if (backend === 'html5') {
                 html5Seek(fraction);
             } else if (backend === 'native') {
-                nativeAudioSeek(fraction).catch(console.error);
+                nativeAudioSeek(fraction * dur).catch(console.error);
             }
         }
     });

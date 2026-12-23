@@ -598,8 +598,8 @@ pub fn audio_stop(state: State<'_, PlaybackStateSync>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn audio_seek(position: f64, state: State<'_, PlaybackStateSync>) -> Result<(), String> {
-    state.send(AudioCommand::Seek(position))
+pub fn audio_seek(seconds: f64, state: State<'_, PlaybackStateSync>) -> Result<(), String> {
+    state.send(AudioCommand::SeekAbsolute(seconds))
 }
 
 #[tauri::command]
