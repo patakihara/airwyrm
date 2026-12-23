@@ -15,7 +15,7 @@ audiobooks. It talks only to [Auralis](https://github.com/patakihara/curly-spoon
 
 ## Steps: from a plain app on the phone to one that learns what its listener likes
 
-Sofia has approved steps 1 and 2. Each later step waits for a yes.
+Sofia has approved steps 1 to 3. Each later step waits for a yes.
 
 1. **Release Auralis** with requests. This happens in the Auralis repo.
 2. **A plain airwyrm on the phone,** built and signed by `.github/workflows/fork-android.yml`.
@@ -27,6 +27,24 @@ Sofia has approved steps 1 and 2. Each later step waits for a yes.
 6. **Playback speed.** The native engine has none, and it tracks the position by the clock, so both change.
 7. **Android Auto:** Books and Podcasts tabs, and 30-second skips.
 8. **Smarter Browse** (the rest of M4): listening history, previews, and learning from skips and finishes.
+
+## Step 3: how signing in, playing and saving the position work
+
+- **The app's side is `src/lib/auralis/`,** shown as the Listen tab. The Rust side is `src-tauri/src/auralis.rs`,
+  which holds the token and never gives it to the pages.
+- **Signing in** opens the browser, which returns through an `auralis://auth/callback` link. That is the old
+  app's link too, so with both installed Android asks which one opens it.
+- **Audio and covers load from `http://127.0.0.1:<port>/<secret>/api/media/...`,** a small server inside the app that adds
+  the token. The engine, the webview and the notification can each load only a plain address.
+- **The position comes from the engine, not from the page,** as Android may stop the page while the screen is off. It is
+  sent every 15 seconds, and at once on a pause, a jump or a change of item.
+- **A book or episode always starts from the server's position,** even after a restart of the app.
+- **The server's address** comes from the repository secret `AURALIS_SERVER` at build time. The repo never names it.
+- **Changes to Audion's engine:** it seeks by seconds; it keeps its place when it reopens the output after a
+  pause of a minute; and a file it saved on disk no longer shows a stopped clock.
+
+To try a change on a Linux computer without Rust, run "Fork desktop test build", then its program next to
+`npm run dev`, against `pnpm --filter @auralis/server e2e:serve` in the Auralis repo.
 
 ## Seeking and server addresses: what a trial plugin showed
 
