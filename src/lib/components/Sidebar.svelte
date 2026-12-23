@@ -24,9 +24,15 @@
         goToSettings,
         goToLikedSongs,
         goToListenBrainz,
-        goToAuralis,
+        goToAudiobooks,
+        goToPodcasts,
+        goToRequests,
+        goToDiscover,
         goToSubsonic,
     } from "$lib/stores/view";
+    import { session } from "$lib/auralis/api";
+    import { requests, waiting } from "$lib/auralis/requests";
+    import { books, podcasts } from "$lib/auralis/spoken";
     import { subsonicConnected } from "$lib/stores/subsonic";
     import {
         isSettingsOpen as isSettingsOpenUI,
@@ -784,6 +790,17 @@
                 <li>
                     <button
                         class="nav-item"
+                        class:active={isActive("discover")}
+                        title={$_('sidebar.discover')}
+                        on:click={() => navigateAndClose(goToDiscover)}
+                    >
+                        <Icon name="compass" size={24} />
+                        <span>{$_('sidebar.discover')}</span>
+                    </button>
+                </li>
+                <li>
+                    <button
+                        class="nav-item"
                         class:active={isActive("liked-songs")}
                         title={$_('sidebar.likedSongs')}
                         on:click={() => navigateAndClose(goToLikedSongs)}
@@ -806,17 +823,6 @@
                         </button>
                     </li>
                 {/if}
-                <li>
-                    <button
-                        class="nav-item"
-                        class:active={isActive("auralis") || isActive("auralis-item")}
-                        title={$_('sidebar.listen', { default: 'Listen' })}
-                        on:click={() => navigateAndClose(goToAuralis)}
-                    >
-                        <Icon name="headphones" size={24} />
-                        <span>{$_('sidebar.listen', { default: 'Listen' })}</span>
-                    </button>
-                </li>
                 {#if $subsonicConnected}
                     <li>
                         <button
@@ -866,6 +872,44 @@
                         <span class="nav-count">{$artistCount}</span>
                     </button>
                 </li>
+                {#if $session.signed_in}
+                <li>
+                    <button
+                        class="nav-item"
+                        class:active={isActive("audiobooks")}
+                        title={$_('auralis.audiobooks')}
+                        on:click={() => navigateAndClose(goToAudiobooks)}
+                    >
+                        <Icon name="headphones" size={24} />
+                        <span>{$_('auralis.audiobooks')}</span>
+                        <span class="nav-count">{$books?.length ?? ""}</span>
+                    </button>
+                </li>
+                <li>
+                    <button
+                        class="nav-item"
+                        class:active={isActive("podcasts")}
+                        title={$_('auralis.podcasts')}
+                        on:click={() => navigateAndClose(goToPodcasts)}
+                    >
+                        <Icon name="mic-2" size={24} />
+                        <span>{$_('auralis.podcasts')}</span>
+                        <span class="nav-count">{$podcasts?.length ?? ""}</span>
+                    </button>
+                </li>
+                <li>
+                    <button
+                        class="nav-item"
+                        class:active={isActive("requests")}
+                        title={$_('auralis.requests')}
+                        on:click={() => navigateAndClose(goToRequests)}
+                    >
+                        <Icon name="download" size={24} />
+                        <span>{$_('auralis.requests')}</span>
+                        <span class="nav-count" class:attention={$waiting > 0} title={$waiting ? $_("auralis.needChoice", { values: { count: $waiting } }) : undefined}>{$waiting || $requests?.length || ""}</span>
+                    </button>
+                </li>
+                {/if}
             </ul>
         </section>
 
@@ -1489,6 +1533,10 @@
 
     .nav-item.active svg {
         opacity: 1;
+        color: var(--accent-primary);
+    }
+
+    .nav-count.attention {
         color: var(--accent-primary);
     }
 

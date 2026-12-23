@@ -120,12 +120,13 @@ pub async fn auralis_sync_library() -> Result<Synced, String> {
     Ok(Synced { changed, tracks: count })
 }
 
-/// Every track Auralis gave, by its ref: its id, and whether it was since saved as a file, which keeps it.
+/// Every track a sync brought, by its ref: its id, and whether it was since saved as a file, which keeps it. A
+/// song added from a search, which only streams, has a `ytmusic:` ref and is not a sync's to take away.
 fn present(conn: &Connection) -> Result<HashMap<String, (i64, bool)>, String> {
     let read = || -> rusqlite::Result<HashMap<String, (i64, bool)>> {
         conn.prepare(
             "SELECT external_id, id, source_type IS NOT ?1 FROM tracks
-             WHERE source_type = ?1 OR external_id LIKE 'jellyfin:%'",
+             WHERE external_id LIKE 'jellyfin:%'",
         )?
         .query_map([SOURCE], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?
         .collect()

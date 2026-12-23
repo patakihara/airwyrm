@@ -26,6 +26,10 @@
         goToPlaylistDetail,
         goToSettings,
     } from "$lib/stores/view";
+    import { goToAudiobooks, goToPodcasts, goToRequests } from "$lib/stores/view";
+    import { session, startSignIn } from "$lib/auralis/api";
+    import { requests, waiting } from "$lib/auralis/requests";
+    import { books, podcasts } from "$lib/auralis/spoken";
     import type { Track, Album, Playlist } from "$lib/api/tauri";
 
     // Resolve pinned items to real entities so nothing stale or missing is shown
@@ -109,7 +113,7 @@
 
     $: hasRecentSection = recentCollections.length > 0 || recentTracks.length > 0;
 
-    $: isEmptyLibrary = $tracks.length === 0 && $playlists.length === 0;
+    $: isEmptyLibrary = $tracks.length === 0 && $playlists.length === 0 && !$session.signed_in;
 
     function playRecentAt(index: number) {
         if (recentTracks.length === 0) return;
@@ -122,9 +126,11 @@
         <EmptyState
             icon="music"
             title={$_("trackList.noTracksFound")}
-            description={$_("trackList.addFolderToGetStarted")}
-            actionLabel={$_("settings.addFolder", { default: "Add Music Folder" })}
-            onAction={() => goToSettings()}
+            description={$_("auralis.welcome")}
+            actionLabel={$_("auralis.signInTitle")}
+            onAction={startSignIn}
+            secondaryLabel={$_("settings.addFolder", { default: "Add Music Folder" })}
+            onSecondary={() => goToSettings()}
         />
     {:else}
         <section class="lib-section">
@@ -309,6 +315,32 @@
                 </span>
                 <Icon name="chevron-right" size={18} className="row-chevron" />
             </button>
+            {#if $session.signed_in}
+            <button type="button" class="collection-row" on:click={goToAudiobooks}>
+                <span class="row-thumb" aria-hidden="true"><Icon name="headphones" size={20} /></span>
+                <span class="row-meta">
+                    <span class="row-title">{$_("auralis.audiobooks")}</span>
+                    <span class="row-sub">{$books?.length ?? ""}</span>
+                </span>
+                <Icon name="chevron-right" size={18} className="row-chevron" />
+            </button>
+            <button type="button" class="collection-row" on:click={goToPodcasts}>
+                <span class="row-thumb" aria-hidden="true"><Icon name="mic-2" size={20} /></span>
+                <span class="row-meta">
+                    <span class="row-title">{$_("auralis.podcasts")}</span>
+                    <span class="row-sub">{$podcasts?.length ?? ""}</span>
+                </span>
+                <Icon name="chevron-right" size={18} className="row-chevron" />
+            </button>
+            <button type="button" class="collection-row" on:click={goToRequests}>
+                <span class="row-thumb" aria-hidden="true"><Icon name="download" size={20} /></span>
+                <span class="row-meta">
+                    <span class="row-title">{$_("auralis.requests")}</span>
+                    <span class="row-sub">{$waiting ? $_("auralis.needChoice", { values: { count: $waiting } }) : $_("auralis.onTheWay", { values: { count: $requests?.length ?? 0 } })}</span>
+                </span>
+                <Icon name="chevron-right" size={18} className="row-chevron" />
+            </button>
+            {/if}
         </section>
     {/if}
 </div>

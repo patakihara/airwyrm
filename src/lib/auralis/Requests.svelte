@@ -1,9 +1,13 @@
 <script lang="ts">
+  /** What the person asked for that is on its way, and the releases they are asked to choose between. */
   import { onMount } from 'svelte';
-  import type { Request } from './api';
+  import { _ } from 'svelte-i18n';
+  import EmptyState from '$lib/components/EmptyState.svelte';
+  import { goToDiscover } from '$lib/stores/view';
+  import { session, startSignIn, type Request } from './api';
   import { cancel, choose, loadRequests, MEDIA, requests, requestsError, retry, statusWords, watchRequests } from './requests';
   import { bytes } from './format';
-  import FoundRow from './FoundRow.svelte';
+  import ItemRow from './ItemRow.svelte';
 
   let busy: Record<string, boolean> = {};
 
@@ -24,18 +28,21 @@
   const releases = (n: number) => (n === 1 ? '1 release' : `${n} releases`);
 </script>
 
-{#if $requestsError && !$requests}
-  <p class="note" role="alert">{$requestsError}. <button class="link" on:click={loadRequests}>Try again</button></p>
-{:else if !$requests}
-  <p class="note" role="status">Loading…</p>
-{:else if !$requests.length}
-  <p class="note">Nothing is on its way. Search for an album, a book or a podcast to request it.</p>
+{#if !$session.signed_in}
+  <EmptyState icon="download" title={$_('auralis.signInTitle')} description={$_('auralis.signInHint')}
+    actionLabel={$_('auralis.signIn')} onAction={startSignIn} />
+{:else if $requestsError && !$requests}
+  <EmptyState icon="cloud-off" title={$_('auralis.notLoaded')} description={$requestsError}
+    actionLabel={$_('auralis.tryAgain')} onAction={loadRequests} />
+{:else if $requests && !$requests.length}
+  <EmptyState icon="download" title={$_('auralis.noRequests')} description={$_('auralis.noRequestsHint')}
+    actionLabel={$_('sidebar.discover')} onAction={() => goToDiscover()} />
 {:else}
-  <ul>
-    {#each $requests as r (r.id)}
-      <FoundRow
+  <div class="list">
+    {#each $requests ?? [] as r (r.id)}
+      <ItemRow
         art={r.art}
-        kind={r.medium === 'album' || r.medium === 'song' ? 'album' : 'book'}
+        kind={{ album: 'album', song: 'track', book: 'book', podcast: 'show' }[r.medium]}
         title={r.title}
         meta={line(MEDIA[r.medium], r.creator, r.source, r.size === null ? null : bytes(r.size))}
         status={statusWords(r.status, r.progress, r.reason)}
@@ -43,17 +50,17 @@
         opens={false}
       >
         {#if can(r, 'retry')}
-          <button class="act" disabled={busy[r.id]} on:click={() => once(r.id, () => retry(r.id))}>Try again</button>
+          <button class="act" disabled={busy[r.id]} on:click={() => once(r.id, () => retry(r.id))}>{$_('auralis.tryAgain')}</button>
         {/if}
         {#if can(r, 'cancel')}
-          <button class="act" aria-label="Cancel {r.title}" disabled={busy[r.id]} on:click={() => once(r.id, () => cancel(r.id))}>Cancel</button>
+          <button class="act" aria-label="{$_('common.cancel')} {r.title}" disabled={busy[r.id]} on:click={() => once(r.id, () => cancel(r.id))}>{$_('common.cancel')}</button>
         {/if}
-      </FoundRow>
+      </ItemRow>
       {#if r.status === 'downloading' && r.progress !== null}
-        <li class="bar" aria-hidden="true"><b style="width: {r.progress * 100}%"></b></li>
+        <div class="bar" aria-hidden="true"><b style="width: {r.progress * 100}%"></b></div>
       {/if}
       {#if r.candidates.length && (can(r, 'choose') || can(r, 'pickAnother'))}
-        <li class="releases">
+        <div class="releases">
           <p>{can(r, 'choose') ? `${releases(r.candidates.length)} found, and none is clearly the best. Pick one:` : `${releases(r.candidates.length)} left to try:`}</p>
           {#each r.candidates as c (c.id)}
             <button disabled={busy[r.id]} on:click={() => once(r.id, () => choose(r.id, c.id))}>
@@ -61,32 +68,32 @@
               <small>{line(c.source, c.size === null ? null : bytes(c.size))}</small>
             </button>
           {/each}
-        </li>
+        </div>
       {/if}
     {/each}
-  </ul>
+  </div>
 {/if}
 
 <style>
-  ul { margin: 0; padding: 0; list-style: none; }
-  .bar { height: 4px; margin-top: -4px; overflow: hidden; border-radius: 2px; background: var(--surface-subtle); }
+  .list { display: flex; flex-direction: column; gap: var(--spacing-xs); padding: var(--spacing-xs) var(--spacing-md) var(--spacing-lg); }
+  .bar { height: 4px; margin: 0 var(--spacing-sm); overflow: hidden; border-radius: 2px; background: var(--bg-highlight); }
   .bar b { display: block; height: 100%; background: var(--accent-primary); }
-  .releases { display: grid; gap: 8px; padding: 12px 0 20px; }
-  .releases p { margin: 0; font-size: 0.9rem; color: var(--text-secondary); }
+  .releases { display: grid; gap: var(--spacing-sm); padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-md); }
+  .releases p { margin: 0; color: var(--text-secondary); font-size: var(--font-size-sm); }
   .releases button {
     min-height: 52px;
-    padding: 10px 14px;
+    padding: var(--spacing-sm) var(--spacing-md);
     border: 1px solid var(--border-color);
-    border-radius: 12px;
-    background: var(--bg-surface);
+    border-radius: var(--radius-md);
+    background: var(--bg-elevated);
     color: var(--text-primary);
     font: inherit;
     text-align: left;
     overflow-wrap: anywhere;
     cursor: pointer;
   }
+  .releases button:hover { background: var(--bg-highlight); }
   .releases button:disabled { opacity: 0.5; }
-  .releases small { display: block; margin-top: 2px; font-size: 0.85rem; color: var(--text-secondary); }
-  .note { padding: 32px 0; color: var(--text-secondary); text-align: center; }
-  .link { min-height: 40px; padding: 0 4px; border: 0; background: none; color: var(--text-secondary); font: inherit; text-decoration: underline; cursor: pointer; }
+  .releases small { display: block; margin-top: 2px; color: var(--text-secondary); font-size: var(--font-size-sm); }
+  :global(html.layout-mobile) .list { padding-inline: var(--spacing-xs); }
 </style>

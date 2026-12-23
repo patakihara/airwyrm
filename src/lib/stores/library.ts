@@ -5,6 +5,7 @@ import { getLibrary, getLibrarySummary, getPlaylists, getPlaylistTracks, getPlay
 import { customArtworks, getCustomArtworkSync, notifyCoverChange } from './customArtwork';
 import { playlistCovers, getPlaylistCoverSync } from './playlistCovers';
 import { resolveSubsonicCoverUri } from './subsonic';
+import { coverUrl as auralisCoverUrl, isCover as isAuralisCover } from '$lib/auralis/paths';
 
 // BLOB URL CONVERSION
 /**
@@ -784,6 +785,11 @@ export function resolveTrackCover(track: CoverTrackLike | null | undefined, albu
         if (track.cover_url.startsWith('subsonic-cover://')) {
             const subCov = resolveSubsonicCoverUri(track.cover_url, track.album_id);
             if (subCov) return subCov;
+        } else if (isAuralisCover(track.cover_url)) {
+            // the album's saved art first: it shows without the server
+            const saved = track.album_id ? albumArtCache.get(track.album_id) : null;
+            const cover = saved ?? auralisCoverUrl(track.cover_url);
+            if (cover) return cover;
         } else {
             return track.cover_url;
         }

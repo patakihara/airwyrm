@@ -1,0 +1,34 @@
+/**
+ * What a track of Auralis's in Audion's library has for a path, `auralis://<ref>`, and for a cover,
+ * `auralis-cover://<ref>` or `auralis-cover://<path on the server>`. These turn them into addresses, which hold until the app closes.
+ */
+import { get } from 'svelte/store';
+import { session } from './api';
+
+/** What `source_type` says on a track from here. */
+export const AURALIS = 'auralis';
+const TRACK = 'auralis://';
+const COVER = 'auralis-cover://';
+
+/** The address an `auralis://` path plays from now. Any other path is its own answer. */
+export function streamUrl(path: string): string {
+    if (!path.startsWith(TRACK)) return path;
+    const { signed_in, media_base } = get(session);
+    if (!signed_in) throw new Error('Sign in to Auralis to play this');
+    const item = path.slice(TRACK.length);
+    return `${media_base}/api/media/${item}/tracks/0?item=${item}&at=0`;
+}
+
+export const trackPath = (item: string) => `${TRACK}${item}`;
+
+/** What keeps an address the server gave for a picture, such as a streamed song's. */
+export const artPath = (art: string | null) => (art ? `${COVER}${art}` : null);
+
+export function coverUrl(cover: string): string | null {
+    const { signed_in, media_base } = get(session);
+    const of = cover.slice(COVER.length);
+    if (!signed_in) return null;
+    return `${media_base}${of.startsWith('/') ? of : `/api/media/${of}/art`}`;
+}
+
+export const isCover = (url: string | null | undefined): url is string => !!url?.startsWith(COVER);

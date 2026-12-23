@@ -72,7 +72,9 @@
   import { initSync, destroySync } from "$lib/stores/sync";
   import { initSubsonic } from "$lib/stores/subsonic";
   import { initAuralis } from "$lib/auralis/api";
+  import { initAuralisLibrary } from "$lib/auralis/library";
   import { initAuralisPlayback } from "$lib/auralis/play";
+  import { initAuralisProvider } from "$lib/auralis/provider";
   import { browser } from "$app/environment";
   import { onNavigate } from "$app/navigation";
   import { setupI18n } from "$lib/i18n";
@@ -321,6 +323,8 @@
     await initSubsonic();
     await initAuralis();
     initAuralisPlayback();
+    initAuralisLibrary();
+    initAuralisProvider();
 
     // forward console output into the backend's unified log file
     // (no-ops outside Tauri)

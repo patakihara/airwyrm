@@ -16,13 +16,15 @@
   let startupPageDropdownRef: HTMLDivElement;
 
   const startupPageOptions: { value: StartupPage; labelKey: string; default: string }[] = [
-    { value: 'auralis', labelKey: 'sidebar.listen', default: 'Listen' },
     { value: 'home', labelKey: 'settings.startupHome', default: 'Home' },
     { value: 'tracks', labelKey: 'settings.startupTracks', default: 'Tracks' },
     { value: 'albums', labelKey: 'settings.startupAlbums', default: 'Albums' },
     { value: 'artists', labelKey: 'settings.startupArtists', default: 'Artists' },
     { value: 'playlists', labelKey: 'settings.startupPlaylists', default: 'Playlists' },
     { value: 'liked-songs', labelKey: 'settings.startupLikedSongs', default: 'Liked Songs' },
+    { value: 'audiobooks', labelKey: 'auralis.audiobooks', default: 'Audiobooks' },
+    { value: 'podcasts', labelKey: 'auralis.podcasts', default: 'Podcasts' },
+    { value: 'discover', labelKey: 'settings.startupDiscover', default: 'Discover' },
     { value: 'plugins', labelKey: 'settings.startupPlugins', default: 'Plugins' },
     { value: 'listenbrainz', labelKey: 'settings.startupListenBrainz', default: 'ListenBrainz' },
     { value: 'settings', labelKey: 'settings.startupSettings', default: 'Settings' },

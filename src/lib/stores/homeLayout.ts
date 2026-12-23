@@ -13,7 +13,10 @@ const defaultLayout: HomeSection[] = [
     { id: 'quickplay', visible: true },
     { id: 'recent', visible: true },
     { id: 'continue', visible: true },
+    { id: 'upNext', visible: true },
     { id: 'added', visible: true },
+    { id: 'audiobooks', visible: true },
+    { id: 'podcasts', visible: true },
     { id: 'topTracks', visible: true },
     { id: 'topAlbums', visible: true },
     { id: 'charts', visible: true }
@@ -25,11 +28,12 @@ function loadFromStorage(): HomeSection[] {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (!raw) return defaultLayout;
         const parsed = JSON.parse(raw);
-        // Ensure any newly added sections are appended if not present in stored layout
+        // A section the stored layout lacks goes where it is by default: after the one before it there
         const merged = [...parsed];
-        defaultLayout.forEach(defSec => {
+        defaultLayout.forEach((defSec, i) => {
             if (!merged.some(s => s.id === defSec.id)) {
-                merged.push(defSec);
+                const before = merged.findIndex(s => s.id === defaultLayout[i - 1]?.id);
+                merged.splice(before + 1, 0, defSec);
             }
         });
         return merged;

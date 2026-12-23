@@ -8,6 +8,9 @@
     export let description: string = "";
     export let actionLabel: string = "";
     export let onAction: (() => void) | null = null;
+    /** A second way out, under the first. */
+    export let secondaryLabel: string = "";
+    export let onSecondary: (() => void) | null = null;
 
     const dispatch = createEventDispatcher();
 </script>
@@ -26,6 +29,9 @@
         <button class="empty-action" on:click={() => { onAction(); dispatch('action'); }}>
             {actionLabel}
         </button>
+    {/if}
+    {#if secondaryLabel && onSecondary}
+        <button class="empty-secondary" on:click={onSecondary}>{secondaryLabel}</button>
     {/if}
 </div>
 
@@ -93,5 +99,20 @@
 
     .empty-action:active {
         transform: scale(0.97);
+    }
+
+    .empty-secondary {
+        min-height: 44px;
+        padding: 0 var(--spacing-md);
+        border: none;
+        background: none;
+        color: var(--text-secondary);
+        font-size: var(--font-size-base);
+        font-weight: var(--font-weight-semibold);
+        cursor: pointer;
+    }
+
+    .empty-secondary:hover {
+        color: var(--text-primary);
     }
 </style>

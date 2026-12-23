@@ -64,6 +64,7 @@ import { _advanceQueueIndex, shuffleArray, registerReorderCallback } from './que
 import { sendRemoteCommand, throttledRemoteCommand } from './remote';
 import { wsStore } from '$lib/stores/websocket';
 import { globalProviders } from '$lib/plugins/providers';
+import { streamUrl as auralisStreamUrl } from '$lib/auralis/paths';
 import {
     registerPlayerDirectiveHandler, playerSyncQueue, playerAdvance,
     playerNativeStarted, playerHtml5CrossfadeCommitted, playerHtml5Ended,
@@ -902,6 +903,7 @@ export async function playTrack(
                 throw new Error(`Failed to get Subsonic stream URL: ${err instanceof Error ? err.message : String(err)}`);
             }
         }
+        if (audioPath && (skipLocalSrc || !track.local_src)) audioPath = auralisStreamUrl(audioPath);
         if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
 
         // Resolve server tracks before checking/preparing backends
@@ -2088,6 +2090,7 @@ export function _schedulePreload(): void {
                 audioPath = `${nextTrackObj.source_type}://${nextTrackObj.external_id}`;
             }
 
+            if (audioPath) audioPath = auralisStreamUrl(audioPath);
             const fullStreamUrl = await _resolveCatalogStream(nextTrackObj, audioPath);
             if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
             if (fullStreamUrl) audioPath = fullStreamUrl;
@@ -2244,6 +2247,11 @@ async function _scheduleHtml5Preload(): Promise<void> {
     }
 
     if (!audioPath) return;
+    try {
+        audioPath = auralisStreamUrl(audioPath);
+    } catch {
+        return;
+    }
 
     // same catalog -> full-stream handoff as playTrack, so advance/crossfade promote a full stream
     const fullStreamUrl = await _resolveCatalogStream(nextTrackObj, audioPath);
@@ -2643,6 +2651,11 @@ export async function retryCurrentStreamTrackOnNative(track: Track, reason?: str
 export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean> {
     let rawPath = track.local_src || (track as any).stream_url || track.path;
     if (!rawPath) return false;
+    try {
+        rawPath = auralisStreamUrl(rawPath);
+    } catch {
+        return false;
+    }
 
     if (!track.local_src && _looksLikePreviewUrl(rawPath, track)) {
         const fullStreamUrl = await _resolveCatalogStream(track, rawPath);

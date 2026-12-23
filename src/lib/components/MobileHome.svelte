@@ -35,6 +35,9 @@
         goToLikedSongs,
         goToSubsonic,
         goToListenBrainz,
+        goToAudiobooks,
+        goToItem,
+        goToPodcasts,
     } from "$lib/stores/view";
     import { contextMenu, isStatsWrappedOpen } from "$lib/stores/ui";
     import { isScanning } from "$lib/stores/progressiveScan";
@@ -70,6 +73,10 @@
     import CustomizeMenu from "$lib/components/desktophome/CustomizeMenu.svelte";
     import EmptyState from "./EmptyState.svelte";
     import SyncStatus from "./SyncStatus.svelte";
+    import { refKey, session, startSignIn, type Card } from "$lib/auralis/api";
+    import { playingKey } from "$lib/auralis/play";
+    import { books, following, itemMenu, playCard, podcasts, underWay } from "$lib/auralis/spoken";
+    import Cover from "$lib/auralis/Cover.svelte";
     import Icon from "$lib/components/Icon.svelte";
     import { _, locale } from "svelte-i18n";
 
@@ -113,7 +120,7 @@
         ...pinnedPlaylists.map((playlist) => ({ type: "playlist" as const, id: playlist.id, data: playlist })),
     ];
 
-    $: isLibraryEmpty = $tracks.length === 0 && $albums.length === 0 && pinnedItemsList.length === 0;
+    $: isLibraryEmpty = $tracks.length === 0 && $albums.length === 0 && pinnedItemsList.length === 0 && !$session.signed_in;
 
     // Reassign reactive getters so custom artwork updates re-render images immediately
     $: getAlbumArt = (album: Album): string | null => {
@@ -265,6 +272,10 @@
         }
     }
 
+    function openCardMenu(card: Card, x: number, y: number) {
+        contextMenu.set({ visible: true, x, y, items: itemMenu(card, $_) });
+    }
+
     function handleContainerClick(e: MouseEvent, callback: () => void) {
         const target = e.target as HTMLElement;
         if (target.closest(".link") || target.closest("button")) {
@@ -321,6 +332,52 @@
         await rescanLibraryFromHome($_);
     }
 </script>
+
+<!-- Books, podcasts and episodes, in the same cards as albums -->
+{#snippet cardShelf(title: string, cards: Card[], all?: () => void)}
+    {#if cards.length > 0}
+        <section class="carousel-section">
+            {#if all}
+                <div class="section-title-row">
+                    <h2 class="section-title">{title}</h2>
+                    <button type="button" class="section-link" on:click={all}>{$_("home.viewAll")}</button>
+                </div>
+            {:else}
+                <h2 class="section-title">{title}</h2>
+            {/if}
+            <div class="carousel-container">
+                {#each cards.slice(0, 16) as card (refKey(card.ref))}
+                    {@const key = refKey(card.ref)}
+                    {@const here = $playingKey === key}
+                    <div
+                        class="spotify-card"
+                        role="button"
+                        tabindex="0"
+                        aria-label={card.title}
+                        use:longpress={{ onLongPress: ({ clientX, clientY }) => openCardMenu(card, clientX, clientY) }}
+                        on:click={(e) => handleContainerClick(e, () => goToItem(key))}
+                        on:keydown={(e) => handleKeydown(e, () => goToItem(key))}
+                    >
+                        <div class="card-art">
+                            <Cover art={card.art} kind={card.kind} progress={card.progress} />
+                            <button
+                                type="button"
+                                class="card-play-btn"
+                                class:active={here}
+                                aria-label={here && playing ? $_("common.pause") : $_("common.play")}
+                                on:click|stopPropagation={() => void (here ? togglePlay() : playCard(card))}
+                            >
+                                <Icon name={here && playing ? "pause" : "play"} size={18} />
+                            </button>
+                        </div>
+                        <span class="card-title truncate-text" class:accent={here}>{card.title}</span>
+                        <span class="card-subtitle truncate-text">{card.sub ?? ""}</span>
+                    </div>
+                {/each}
+            </div>
+        </section>
+    {/if}
+{/snippet}
 
 <div class="mobile-home" use:syncTvArtistTabindex={$isTV}>
     <!-- Top Greeting + Actions, Customize, Settings -->
@@ -382,9 +439,11 @@
             <EmptyState
                 icon="folder"
                 title={$_("home.welcomeTitle")}
-                description={$_("home.welcomeDescription")}
-                actionLabel={$_("sidebar.addMusicFolder")}
-                onAction={handleAddFolder}
+                description={$_("auralis.welcome")}
+                actionLabel={$_("auralis.signInTitle")}
+                onAction={startSignIn}
+                secondaryLabel={$_("sidebar.addMusicFolder")}
+                onSecondary={handleAddFolder}
             />
         {/if}
     {:else}
@@ -634,10 +693,30 @@
                         </section>
                     {/if}
                 {:else if section.id === "continue"}
-                    {#if $continueListening.length > 0}
+                    {#if $underWay.length > 0 || $continueListening.length > 0}
                         <section class="carousel-section wide-cards">
                             <h2 class="section-title">{$_("home.continueListening")}</h2>
                             <div class="carousel-container">
+                                {#each $underWay as card (refKey(card.ref))}
+                                    {@const key = refKey(card.ref)}
+                                    {@const here = $playingKey === key}
+                                    <div
+                                        class="wide-card"
+                                        class:active={here}
+                                        role="button"
+                                        tabindex="0"
+                                        aria-label={card.title}
+                                        use:longpress={{ onLongPress: ({ clientX, clientY }) => openCardMenu(card, clientX, clientY) }}
+                                        on:click={() => void (here ? togglePlay() : playCard(card))}
+                                        on:keydown={(e) => handleKeydown(e, () => void (here ? togglePlay() : playCard(card)))}
+                                    >
+                                        <div class="wide-card-art"><Cover art={card.art} kind={card.kind} size={20} progress={card.progress} /></div>
+                                        <div class="wide-card-info">
+                                            <span class="card-title truncate-text" class:accent={here}>{card.title}</span>
+                                            <span class="card-subtitle truncate-text">{card.sub ?? ""}</span>
+                                        </div>
+                                    </div>
+                                {/each}
                                 {#each $continueListening.slice(0, 10) as track, i (`${track.id}-${i}`)}
                                     {@const isNowPlaying = playingTrackId === track.id && playing}
                                     {@const isPaused = pausedTrackId === track.id}
@@ -678,6 +757,12 @@
                             </div>
                         </section>
                     {/if}
+                {:else if section.id === "upNext"}
+                    {@render cardShelf($_("auralis.upNext"), $following)}
+                {:else if section.id === "audiobooks"}
+                    {@render cardShelf($_("auralis.audiobooks"), $books ?? [], goToAudiobooks)}
+                {:else if section.id === "podcasts"}
+                    {@render cardShelf($_("auralis.podcasts"), $podcasts ?? [], goToPodcasts)}
                 {:else if section.id === "added"}
                     {#if displayAddedAlbums.length > 0}
                         <section class="carousel-section">
@@ -1179,6 +1264,33 @@
         color: var(--text-primary);
         padding: 0 var(--home-pad-x);
         margin: 0 0 var(--spacing-sm);
+    }
+
+    .section-title-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: var(--spacing-xs);
+        padding-right: var(--home-pad-x);
+    }
+
+    .section-title-row .section-title {
+        margin: 0;
+    }
+
+    .section-link {
+        min-height: 40px;
+        padding: 0;
+        border: none;
+        background: none;
+        color: var(--text-secondary);
+        font-size: var(--font-size-sm);
+        font-weight: var(--font-weight-semibold);
+        cursor: pointer;
+    }
+
+    .section-link:hover {
+        color: var(--text-primary);
     }
 
     .carousel-container {

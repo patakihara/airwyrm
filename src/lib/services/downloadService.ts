@@ -47,7 +47,7 @@ export function canDownload(track: Track): boolean {
         return false;
     }
 
-    if (track.source_type === 'server' || track.source_type === 'subsonic') {
+    if (track.source_type === 'server' || track.source_type === 'subsonic' || track.path?.startsWith('auralis://')) {
         return true;
     }
 
@@ -185,6 +185,10 @@ export async function downloadTrack(
                 resolvedCoverUrl = null;
             }
         }
+    } else if (track.path?.startsWith('auralis://')) {
+        const { streamUrl: auralisUrl, isCover, coverUrl } = await import('$lib/auralis/paths');
+        streamUrl = auralisUrl(track.path);
+        if (isCover(resolvedCoverUrl)) resolvedCoverUrl = coverUrl(resolvedCoverUrl);
     } else {
         const runtime = pluginStore.getRuntime();
         if (!runtime) {

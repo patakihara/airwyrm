@@ -3,7 +3,9 @@
     import { mobileSearchOpen, isWideMobile, isTV } from "$lib/stores/mobile";
     import {
         currentView,
-        goToAuralis,
+        goToAudiobooks,
+        goToPodcasts,
+        goToDiscover,
         goToHome,
         goToLibraryAll,
         goToTracks,
@@ -18,12 +20,13 @@
     import { onMount } from "svelte";
     import Icon from "$lib/components/Icon.svelte";
 
-    type MobileTab = "listen" | "home" | "library" | "plugins";
+    type MobileTab = "home" | "library" | "discover" | "plugins";
 
     let pluginSlot: HTMLDivElement;
 
     // Track which library sub-view was last active
-    let lastLibraryView: "library-all" | "tracks" | "albums" | "artists" | "playlists" =
+    let lastLibraryView: "library-all" | "tracks" | "albums" | "artists" | "playlists" | "audiobooks" | "podcasts" =
+       
         "library-all";
 
     $: {
@@ -33,7 +36,9 @@
             type === "tracks" ||
             type === "albums" ||
             type === "artists" ||
-            type === "playlists"
+            type === "playlists" ||
+            type === "audiobooks" ||
+            type === "podcasts"
         ) {
             lastLibraryView = type as typeof lastLibraryView;
         }
@@ -41,10 +46,10 @@
 
     // Derive active tab from current state
     $: activeTab = deriveActiveTab($currentView.type);
-    $: activeTabIndex = activeTab === null ? -1 : ["listen", "home", "library", "plugins"].indexOf(activeTab);
+    $: activeTabIndex = activeTab === null ? -1 : ["home", "library", "discover", "plugins"].indexOf(activeTab);
 
     function deriveActiveTab(viewType: string): MobileTab | null {
-        if (viewType === "auralis" || viewType === "auralis-item") return "listen";
+        if (viewType === "discover") return "discover";
         if (viewType === "home") return "home";
         if (viewType === "plugins") return "plugins";
         if (viewType === "settings" || viewType === "listenbrainz") return null;
@@ -59,6 +64,10 @@
             viewType === "playlists" ||
             viewType === "playlist-detail" ||
             viewType === "liked-songs" ||
+            viewType === "audiobooks" ||
+            viewType === "podcasts" ||
+            viewType === "requests" ||
+            viewType === "item" ||
             viewType === "subsonic" ||
             viewType === "subsonic-album" ||
             viewType === "subsonic-artist"
@@ -74,9 +83,6 @@
         clearSearch();
 
         switch (tab) {
-            case "listen":
-                goToAuralis();
-                break;
             case "home":
                 goToHome();
                 break;
@@ -95,10 +101,19 @@
                     case "playlists":
                         goToPlaylists();
                         break;
+                    case "audiobooks":
+                        goToAudiobooks();
+                        break;
+                    case "podcasts":
+                        goToPodcasts();
+                        break;
                     default:
                         goToTracks();
                         break;
                 }
+                break;
+            case "discover":
+                goToDiscover();
                 break;
             case "plugins":
                 goToPlugins();
@@ -139,16 +154,6 @@
     <button
         type="button"
         class="nav-item"
-        class:active={activeTab === "listen"}
-        on:click={() => handleTabClick("listen")}
-    >
-        <Icon name="headphones" size={24} className="nav-icon" />
-        <span>{$_('sidebar.listen', { default: 'Listen' })}</span>
-    </button>
-
-    <button
-        type="button"
-        class="nav-item"
         class:active={activeTab === "home"}
         on:click={() => handleTabClick("home")}
     >
@@ -164,6 +169,16 @@
     >
         <Icon name="library" size={24} className="nav-icon" />
         <span>{$_('sidebar.library')}</span>
+    </button>
+
+    <button
+        type="button"
+        class="nav-item"
+        class:active={activeTab === "discover"}
+        on:click={() => handleTabClick("discover")}
+    >
+        <Icon name="compass" size={24} className="nav-icon" />
+        <span>{$_('sidebar.discover')}</span>
     </button>
 
     <button

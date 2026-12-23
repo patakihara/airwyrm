@@ -18,8 +18,10 @@ export type ViewType =
     | 'settings'
     | 'listenbrainz'
     | 'discover'
-    | 'auralis'
-    | 'auralis-item'
+    | 'audiobooks'
+    | 'podcasts'
+    | 'requests'
+    | 'item'
     | 'subsonic'
     | 'subsonic-album'
     | 'subsonic-artist';
@@ -31,7 +33,7 @@ export interface ViewState {
     query?: string;    // For discovery search
     subsonicId?: string;   // For subsonic album/artist detail views
     subsonicName?: string; // Display name for subsonic detail views
-    itemKey?: string;      // For an Auralis item's page
+    itemKey?: string;      // For a book's, a podcast's or an episode's page
 }
 
 export const navDirection = writable<'forward' | 'back'>('forward');
@@ -63,8 +65,10 @@ const KNOWN_VIEW_TYPES: ReadonlySet<ViewType> = new Set<ViewType>([
     'settings',
     'listenbrainz',
     'discover',
-    'auralis',
-    'auralis-item',
+    'audiobooks',
+    'podcasts',
+    'requests',
+    'item',
     'subsonic',
     'subsonic-album',
     'subsonic-artist',
@@ -83,15 +87,16 @@ function isValidViewState(value: unknown): value is ViewState {
  * if startupPage is last-visited, read the cached last view
  * written to localStorage by the app://request-last-view handler
  * in +layout.svelte right before the app closes (see confirm_close in window.rs)
- * falls back to tracks if nothing usable is cached yet
+ * falls back to home if nothing usable is cached yet, or if the page is one an older version had
  */
 function getInitialView(): ViewState {
-    if (typeof window === 'undefined') return { type: 'tracks' };
+    if (typeof window === 'undefined') return { type: 'home' };
 
     const startupPage = get(appSettings).startupPage;
 
     if (startupPage && startupPage !== 'last-visited') {
-        return { type: startupPage as ViewType };
+        const fixed = { type: startupPage };
+        if (isValidViewState(fixed)) return fixed;
     }
 
     if (startupPage === 'last-visited') {
@@ -106,7 +111,7 @@ function getInitialView(): ViewState {
         }
     }
 
-    return { type: 'tracks' };
+    return { type: 'home' };
 }
 
 export const currentView = writable<ViewState>(getInitialView());
@@ -257,12 +262,20 @@ export function goToDiscover(query?: string): void {
     currentView.set({ type: 'discover', query });
 }
 
-export function goToAuralis(): void {
-    currentView.set({ type: 'auralis' });
+export function goToAudiobooks(): void {
+    currentView.set({ type: 'audiobooks' });
 }
 
-export function goToAuralisItem(itemKey: string): void {
-    currentView.set({ type: 'auralis-item', itemKey });
+export function goToPodcasts(): void {
+    currentView.set({ type: 'podcasts' });
+}
+
+export function goToRequests(): void {
+    currentView.set({ type: 'requests' });
+}
+
+export function goToItem(itemKey: string): void {
+    currentView.set({ type: 'item', itemKey });
 }
 
 export function goToSubsonic(): void {

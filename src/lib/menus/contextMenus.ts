@@ -41,6 +41,7 @@ import { pluginStore } from '$lib/stores/plugin-store';
 import { likedTrackIds, isLiked, toggleLike, unlikeAll } from '$lib/stores/liked';
 import { multiSelect } from '$lib/stores/multiselect';
 import { globalProviders } from '$lib/plugins/providers';
+import { session as auralisSession } from '$lib/auralis/api';
 
 async function prepareTracksForDeletion(trackIds: Set<number>): Promise<void> {
     const playing = get(currentTrack);
@@ -85,6 +86,10 @@ export function isTrackUnavailable(track: Track): boolean {
     // subsonic tracks carry a pre-resolved stream URL in path — always playable
     if (track.source_type === 'subsonic') {
         return !track.path;
+    }
+    // Auralis's own play while signed in, or once downloaded
+    if (track.path?.startsWith('auralis://')) {
+        return !track.local_src && !get(auralisSession).signed_in;
     }
     // downloaded copy: always playable regardless of plugin state
     if (track.local_src) {

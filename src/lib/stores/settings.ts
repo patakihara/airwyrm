@@ -16,7 +16,7 @@ import type { ViewType } from '$lib/stores/view';
  */
 export type StartupPage = Exclude<
     ViewType,
-    'album-detail' | 'artist-detail' | 'playlist-detail' | 'tracks-multiselect' | 'auralis-item'
+    'album-detail' | 'artist-detail' | 'playlist-detail' | 'tracks-multiselect' | 'item'
 > | 'last-visited';
 
 export interface AppSettings {
@@ -118,7 +118,7 @@ const defaultSettings: AppSettings = {
     shortcutsEnabled: true,
     alphabeticalJump: false,
     crossfadeSeconds: 0,
-    startupPage: 'auralis',
+    startupPage: 'home',
     lyricsAutoFetch: true,
     coverAutoFetch: true,
 };

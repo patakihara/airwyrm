@@ -40,6 +40,9 @@
             case 'quickplay': return $_('home.sections.quickplay');
             case 'recent': return $_('home.sections.recent');
             case 'continue': return $_('home.sections.continue');
+            case 'upNext': return $_('home.sections.upNext');
+            case 'audiobooks': return $_('home.sections.audiobooks');
+            case 'podcasts': return $_('home.sections.podcasts');
             case 'added': return $_('home.sections.added');
             case 'topTracks': return $_('home.sections.topTracks');
             case 'topAlbums': return $_('home.sections.topAlbums');

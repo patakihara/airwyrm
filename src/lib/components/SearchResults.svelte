@@ -63,9 +63,11 @@
     // Props from MainView
     export let sectionOrder: SectionKey[];
     export let hiddenSections: Set<SectionKey>;
+    /** Among other results: only the first few of each, until asked for more. */
+    export let compact = false;
 
     // per-section visible counts (reset when search results change)
-    let visibleTracks = 10;
+    let visibleTracks = compact ? 4 : 10;
     let visibleAlbums = 6;
     let visibleArtists = 6;
     let visiblePlaylists = 6;
@@ -74,7 +76,7 @@
 
     $: $searchResults, resetVisible();
     function resetVisible() {
-        visibleTracks = 10;
+        visibleTracks = compact ? 4 : 10;
         visibleAlbums = 6;
         visibleArtists = 6;
         visiblePlaylists = 6;

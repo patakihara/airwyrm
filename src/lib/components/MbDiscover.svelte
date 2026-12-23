@@ -1,6 +1,11 @@
+<script context="module" lang="ts">
+    // What Discover showed when it was left, for coming back to it.
+    let kept: Record<string, any> | null = null;
+</script>
+
 <script lang="ts">
     import { _ } from "svelte-i18n";
-    import { onMount } from "svelte";
+    import { onDestroy, onMount } from "svelte";
     import { fade, fly } from "svelte/transition";
     import {
         getListenbrainzToken,
@@ -41,8 +46,27 @@
     import AlbumGrid from "./AlbumGrid.svelte";
     import ArtistGrid from "./ArtistGrid.svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import SearchResults, { type SectionKey } from "./SearchResults.svelte";
+    import {
+        addQueryToHistory,
+        clearHistory,
+        removeHistoryItem,
+        resolvedSearchHistory,
+        searchQuery,
+        searchResults,
+        type ResolvedHistoryEntry,
+    } from "$lib/stores/search";
+    import { goToItem, goToPlaylistDetail, goToRequests } from "$lib/stores/view";
+    import { refKey, session, startSignIn, type Found, type RequestRef } from "$lib/auralis/api";
+    import { askFor, find, forget, found, foundError, made, outside, rowOf } from "$lib/auralis/found";
+    import { playingKey } from "$lib/auralis/play";
+    import { requestFor, requests, statusWords, watchRequests } from "$lib/auralis/requests";
+    import { itemMenu, playCard } from "$lib/auralis/spoken";
+    import ItemRow from "$lib/auralis/ItemRow.svelte";
+    import OutsideRows from "$lib/auralis/OutsideRows.svelte";
+    import SongRows from "$lib/auralis/SongRows.svelte";
 
-    type Tab = "all" | "tracks" | "albums" | "artists";
+    type Tab = "all" | "tracks" | "albums" | "artists" | "books" | "podcasts";
     type SearchState = "idle" | "loading" | "done" | "error";
 
     let activeTab: Tab = "all";
@@ -239,12 +263,121 @@
 
     function debounceSearch() {
         if (searchTimer) clearTimeout(searchTimer);
-        searchTimer = setTimeout(() => executeSearch(), 450);
+        // The library answers at once; what is outside it, when typing pauses.
+        searchQuery.set(searchInput.trim());
+        if (!searchInput.trim()) resetSearch();
+        else searchTimer = setTimeout(() => executeSearch(true), 450);
+    }
+
+    function resetSearch() {
+        if (searchTimer) clearTimeout(searchTimer);
+        searchInput = "";
+        lastQuery = "";
+        trackResults = [];
+        albumResults = [];
+        artistResults = [];
+        searchState = "idle";
+        navStack = [{ type: "search", title: "Search" }];
+        searchQuery.set("");
+        forget();
+    }
+
+    function searchFor(query: string) {
+        searchInput = query;
+        addQueryToHistory(query);
+        executeSearch();
+    }
+
+    // The desktop title bar has a search box of its own: here it searches Discover.
+    $: followTitleBar($searchQuery);
+    function followTitleBar(query: string) {
+        if (!query || $currentView.type !== "discover" || query === searchInput.trim()) return;
+        searchInput = query;
+        debounceSearch();
+    }
+
+    // Auralis ==============================================================
+    const LIBRARY_SECTIONS: SectionKey[] = ["tracks", "albums", "artists", "playlists"];
+    const HIDDEN: Record<Tab, SectionKey[]> = {
+        all: [],
+        tracks: ["albums", "artists", "playlists"],
+        albums: ["tracks", "artists", "playlists"],
+        artists: ["tracks", "albums", "playlists"],
+        books: LIBRARY_SECTIONS,
+        podcasts: LIBRARY_SECTIONS,
+    };
+    const SPOKEN: Record<Tab, Found["kind"][]> = {
+        all: ["book", "show", "episode"], tracks: [], albums: [], artists: [], books: ["book"], podcasts: ["show", "episode"],
+    };
+    const TOP = 5;
+
+    $: if (withAuralis && $found && albumResults.some((a) => a.source_type === "musicbrainz")) {
+        albumResults = albumResults.filter((a) => a.source_type !== "musicbrainz");
+    }
+
+    $: withAuralis = $session.signed_in && (selectedProviderId === "all" || selectedProviderId === "auralis");
+    $: ownFound = withAuralis ? $found : null;
+    $: ownSpoken = (ownFound?.results ?? []).filter((r) => SPOKEN[activeTab].includes(r.kind));
+    $: ownMusic = LIBRARY_SECTIONS.some((key) => !HIDDEN[activeTab].includes(key) && $searchResults[key].length > 0);
+    $: findingMore = searchState === "loading" || (withAuralis && !$found && !$foundError && !!lastQuery);
+    $: nothingFound =
+        searchState === "done" && !findingMore && !$foundError && !ownMusic && ownSpoken.length === 0 &&
+        (!["all", "tracks"].includes(activeTab) || (!ownFound?.songs.length && trackResults.length === 0)) &&
+        (!["all", "albums"].includes(activeTab) || (!ownFound?.albums.length && albumResults.length === 0)) &&
+        (!["all", "artists"].includes(activeTab) || artistResults.length === 0) &&
+        (!["all", "books"].includes(activeTab) || !ownFound?.books.length) &&
+        (!["all", "podcasts"].includes(activeTab) || !ownFound?.podcasts.length);
+
+    function openSpoken(r: Found) {
+        addQueryToHistory(lastQuery);
+        goToItem(refKey(r.ref));
+    }
+
+    function openRequestable(row: { title: string; art: string | null; ref: RequestRef }) {
+        addQueryToHistory(lastQuery);
+        const mbid = row.ref.target.ids.mbid;
+        const meta = albumResults.find((a) => a.id === mbid);
+        navigateToAlbum(mbid, row.title, row.ref.target.creator || undefined, "musicbrainz", meta?.cover_url);
+    }
+
+    function pickHistory(entry: ResolvedHistoryEntry) {
+        if (entry.type === "album" && entry.id !== undefined) goToAlbumDetail(entry.id);
+        else if (entry.type === "playlist" && entry.id !== undefined) goToPlaylistDetail(entry.id, entry.label);
+        else searchFor(entry.query ?? entry.label);
+    }
+
+    // The album whose page is open, as something to request: just as the search gave it, or by its MusicBrainz id.
+    $: albumRef = ((): RequestRef | null => {
+        const album = currentAlbumDetail;
+        if (!$session.signed_in || !album || !/^[0-9a-f-]{36}$/i.test(album.id)) return null;
+        return $found?.albums.find((a) => a.ref.target.ids.mbid === album.id)?.ref
+            ?? { medium: "album", target: { title: album.title, creator: album.artist || null, ids: { mbid: album.id } } };
+    })();
+    $: albumOwned = !!currentAlbumDetail && $libraryAlbums.some(
+        (a) => a.name.toLowerCase() === currentAlbumDetail!.title.toLowerCase()
+            && (a.artist ?? "").toLowerCase() === currentAlbumDetail!.artist.toLowerCase(),
+    );
+    $: albumRequest = ((): { status: any; progress: number | null; reason: string | null } | null => {
+        if (!albumRef) return null;
+        const live = requestFor($requests, $made[rowOf(albumRef)], true, "album", albumRef.target.title, albumRef.target.creator);
+        const said = outside("albums", $found, $requests, $made).find((a) => rowOf(a.ref) === rowOf(albumRef!));
+        return live ?? (said?.status ? said : null);
+    })();
+    let asking = false;
+    async function requestAlbum() {
+        if (!albumRef || asking) return;
+        asking = true;
+        try {
+            await askFor(albumRef);
+        } finally {
+            asking = false;
+        }
     }
 
     function handleKeydown(e: KeyboardEvent) {
         if (e.key === "Enter") {
             if (searchTimer) clearTimeout(searchTimer);
+            if (searchInput.trim()) addQueryToHistory(searchInput);
             executeSearch();
         }
     }
@@ -257,7 +390,7 @@
         }
     }
 
-    async function executeSearch() {
+    async function executeSearch(typing = false) {
         const q = searchInput.trim();
         if (!q || q.length < 2) return;
         lastQuery = q;
@@ -266,6 +399,16 @@
         navStack = [{ type: "search", title: "Search" }];
         searchState = "loading";
         errorMsg = "";
+        searchQuery.set(q);
+        if (withAuralis) void find(q, { typing: typing === true }).catch(() => {});
+        // MusicBrainz knows every album there is: without anything to play or request them by, they are no use here.
+        if (!$session.signed_in && activeStreamProviders.length === 0) {
+            trackResults = [];
+            albumResults = [];
+            artistResults = [];
+            searchState = "done";
+            return;
+        }
 
         try {
             const searchType =
@@ -284,11 +427,16 @@
                 1,
             );
 
-            trackResults = res.tracks || [];
-            albumResults = res.albums || [];
+            if (q !== lastQuery) return;
+            // Auralis's own have rows with their requests, and its albums are MusicBrainz's already.
+            trackResults = (res.tracks || []).filter((t) => t.source_type !== "auralis");
+            albumResults = (res.albums || []).filter(
+                (a) => a.source_type !== "auralis" && !(withAuralis && $found && a.source_type === "musicbrainz"),
+            );
             artistResults = res.artists || [];
             searchState = "done";
         } catch (e) {
+            if (q !== lastQuery) return;
             console.error("[Discover] Search failed:", e);
             errorMsg = String(e);
             searchState = "error";
@@ -298,7 +446,8 @@
     function switchTab(tab: Tab) {
         if (tab === activeTab) return;
         activeTab = tab;
-        if (searchInput.trim().length >= 2) {
+        // Books and podcasts are in the answer there is.
+        if (searchInput.trim().length >= 2 && tab !== "books" && tab !== "podcasts") {
             executeSearch();
         }
     }
@@ -912,11 +1061,31 @@
               )
         : [];
 
+    let contentEl: HTMLElement;
+
+    onDestroy(() => {
+        if (searchTimer) clearTimeout(searchTimer);
+        kept = {
+            searchInput, lastQuery, activeTab, selectedProviderId, trackResults, albumResults, artistResults, navStack,
+            searchState, top: contentEl?.scrollTop ?? 0,
+        };
+    });
+
     onMount(() => {
+        const stopWatching = watchRequests();
         if ($currentView.type === "discover" && $currentView.query) {
             searchInput = $currentView.query;
             activeTab = "all";
             executeSearch();
+        } else if (kept?.searchInput) {
+            const { top } = kept;
+            ({ searchInput, lastQuery, activeTab, selectedProviderId, trackResults, albumResults, artistResults, navStack, searchState } = kept as any);
+            searchQuery.set(searchInput.trim());
+            const last = navStack[navStack.length - 1];
+            if (last.type === "album") loadAlbum(last);
+            else if (last.type === "artist") loadArtist(last);
+            if (searchState === "loading") executeSearch(true);
+            requestAnimationFrame(() => requestAnimationFrame(() => contentEl?.scrollTo(0, top)));
         }
         const unregisterBack = registerBackHandler(() => {
             if (navStack.length > 1) {
@@ -925,7 +1094,10 @@
             }
             return false;
         });
-        return unregisterBack;
+        return () => {
+            stopWatching();
+            unregisterBack();
+        };
     });
 </script>
 
@@ -937,7 +1109,7 @@
                 <div>
                     <h1>{$_("sidebar.discover")}</h1>
                     <p class="header-subtitle">
-                        {$_("discover.subtitle")}
+                        {$_("auralis.discoverHint")}
                     </p>
                 </div>
             </div>
@@ -975,7 +1147,7 @@
                 <input
                     type="text"
                     class="search-input"
-                    placeholder={$_("discover.searchPlaceholder")}
+                    placeholder={$_("auralis.discoverPlaceholder")}
                     bind:value={searchInput}
                     on:input={debounceSearch}
                     on:keydown={handleKeydown}
@@ -984,15 +1156,7 @@
                     <button
                         class="clear-btn"
                         aria-label="Clear search"
-                        on:click={() => {
-                            searchInput = "";
-                            lastQuery = "";
-                            trackResults = [];
-                            albumResults = [];
-                            artistResults = [];
-                            searchState = "idle";
-                            navStack = [{ type: "search", title: "Search" }];
-                        }}
+                        on:click={resetSearch}
                     >
                         <Icon name="x" size={18} />
                     </button>
@@ -1035,8 +1199,8 @@
                 >
                     <Icon name="music" size={16} />
                     {$_("discover.tabSongs")}
-                    {#if trackResults.length > 0}
-                        <span class="tab-badge">{trackResults.length}</span>
+                    {#if trackResults.length + (ownFound?.songs.length ?? 0) > 0}
+                        <span class="tab-badge">{trackResults.length + (ownFound?.songs.length ?? 0)}</span>
                     {/if}
                 </button>
                 <button
@@ -1046,8 +1210,8 @@
                 >
                     <Icon name="disc" size={16} />
                     {$_("discover.tabReleases")}
-                    {#if albumResults.length > 0}
-                        <span class="tab-badge">{albumResults.length}</span>
+                    {#if albumResults.length + (ownFound?.albums.length ?? 0) > 0}
+                        <span class="tab-badge">{albumResults.length + (ownFound?.albums.length ?? 0)}</span>
                     {/if}
                 </button>
                 <button
@@ -1061,6 +1225,30 @@
                         <span class="tab-badge">{artistResults.length}</span>
                     {/if}
                 </button>
+                {#if withAuralis}
+                    <button
+                        class="tab"
+                        class:active={activeTab === "books"}
+                        on:click={() => switchTab("books")}
+                    >
+                        <Icon name="headphones" size={16} />
+                        {$_("auralis.audiobooks")}
+                        {#if ownFound?.books.length}
+                            <span class="tab-badge">{ownFound.books.length}</span>
+                        {/if}
+                    </button>
+                    <button
+                        class="tab"
+                        class:active={activeTab === "podcasts"}
+                        on:click={() => switchTab("podcasts")}
+                    >
+                        <Icon name="mic-2" size={16} />
+                        {$_("auralis.podcasts")}
+                        {#if ownFound?.podcasts.length}
+                            <span class="tab-badge">{ownFound.podcasts.length}</span>
+                        {/if}
+                    </button>
+                {/if}
             </div>
         {:else}
             <!-- Breadcrumb Navigation Bar -->
@@ -1100,25 +1288,48 @@
     </header>
 
     <!-- Content Area -->
-    <div class="discover-content">
+    <div class="discover-content" bind:this={contentEl}>
         <!-- 1. SEARCH RESULTS VIEW -->
         {#if currentNav.type === "search"}
-            {#if searchState === "idle"}
-                <div class="empty-state" in:fade={{ duration: 200 }}>
-                    <Icon name="globe" size={64} />
-                    <p>{$_("discover.emptyTitle")}</p>
-                    <span class="hint">{$_("discover.emptyHint")}</span>
-                    {#if activeStreamProviders.length === 0 && activeMetadataProviders.length === 0}
-                        <button type="button" class="discover-action-btn" on:click={goToPlugins}>
-                            {$_("sidebar.plugins")}
-                        </button>
-                    {/if}
-                </div>
-            {:else if searchState === "loading"}
-                <div class="loading-state" in:fade={{ duration: 150 }}>
-                    <div class="spinner"></div>
-                    <p>{$_("discover.searching")}</p>
-                </div>
+            {#if searchState === "idle" && !searchInput.trim()}
+                {#if !$session.signed_in}
+                    <div class="empty-state" in:fade={{ duration: 200 }}>
+                        <Icon name="compass" size={64} />
+                        <p>{$_("auralis.signInTitle")}</p>
+                        <span class="hint">{$_("auralis.discoverSignInHint")}</span>
+                        <button type="button" class="discover-action-btn" on:click={startSignIn}>{$_("auralis.signIn")}</button>
+                    </div>
+                {:else if $resolvedSearchHistory.length === 0}
+                    <div class="empty-state" in:fade={{ duration: 200 }}>
+                        <Icon name="compass" size={64} />
+                        <p>{$_("auralis.discoverTitle")}</p>
+                        <span class="hint">{$_("auralis.discoverHint")}</span>
+                    </div>
+                {/if}
+                {#if $resolvedSearchHistory.length > 0}
+                    <section class="section-block" in:fade={{ duration: 200 }}>
+                        <div class="section-header">
+                            <h2>{$_("auralis.recentSearches")}</h2>
+                            <button class="view-all-link" on:click={clearHistory}>{$_("auralis.clear")}</button>
+                        </div>
+                        {#each $resolvedSearchHistory as entry (entry.index)}
+                            <div class="recent-row">
+                                <button type="button" class="recent-main" on:click={() => pickHistory(entry)}>
+                                    <span class="recent-art">
+                                        {#if entry.art}<img src={entry.art} alt="" loading="lazy" />{:else}<Icon name={entry.type === "query" ? "clock" : "music"} size={18} />{/if}
+                                    </span>
+                                    <span class="recent-text">
+                                        <span class="truncate">{entry.label}</span>
+                                        {#if entry.subLabel}<small class="truncate">{entry.subLabel}</small>{/if}
+                                    </span>
+                                </button>
+                                <button type="button" class="recent-remove" aria-label="{$_('common.remove', { default: 'Remove' })} {entry.label}" on:click={() => removeHistoryItem(entry.index)}>
+                                    <Icon name="x" size={18} />
+                                </button>
+                            </div>
+                        {/each}
+                    </section>
+                {/if}
             {:else if searchState === "error"}
                 <div class="error-state" in:fade={{ duration: 200 }}>
                     <Icon name="alert-circle" size={48} />
@@ -1128,22 +1339,68 @@
                         {$_("common.retry", { default: "Retry" })}
                     </button>
                 </div>
-            {:else if searchState === "done"}
-                <!-- Check if no results across any type -->
-                {#if trackResults.length === 0 && albumResults.length === 0 && artistResults.length === 0}
-                    <div class="no-results" in:fade={{ duration: 200 }}>
-                        <p>
-                            {$_("main.noResultsFound")} "<strong>{lastQuery}</strong
-                            >"
-                        </p>
-                        <span class="hint"
-                            >{$_("discover.tryDifferentKeyword")}</span
-                        >
+            {:else}
+                {#if ownMusic || ownSpoken.length > 0}
+                    <section class="section-block">
+                        <div class="section-header"><h2>{$_("auralis.inYourLibrary")}</h2></div>
+                        {#if ownSpoken.length > 0}
+                            <div class="own-rows">
+                                {#each activeTab === "all" ? ownSpoken.slice(0, TOP) : ownSpoken as r (refKey(r.ref))}
+                                    <ItemRow
+                                        art={r.art}
+                                        kind={r.kind}
+                                        title={r.title}
+                                        meta={[$_(`auralis.${r.kind === "book" ? "audiobook" : r.kind === "show" ? "podcast" : "episode"}`), r.creators.join(", "), r.parent?.title].filter(Boolean).join(" • ")}
+                                        now={$playingKey === refKey(r.ref)}
+                                        menu={() => itemMenu({ ref: r.ref, kind: r.kind as "book", show: r.kind === "episode" ? r.parent?.ref : null }, $_)}
+                                        on:open={() => openSpoken(r)}
+                                    />
+                                {/each}
+                            </div>
+                        {/if}
+                        {#if ownMusic}
+                            <div class="own-music">
+                                <SearchResults compact={activeTab === "all"} sectionOrder={LIBRARY_SECTIONS} hiddenSections={new Set(HIDDEN[activeTab])} />
+                            </div>
+                        {/if}
+                    </section>
+                {/if}
+                {#if $foundError && withAuralis}
+                    <div class="error-state" role="alert">
+                        <p>{$_("discover.searchFailedTitle")}</p>
+                        <span class="hint">{$foundError}</span>
+                        <button type="button" class="discover-action-btn" on:click={() => executeSearch()}>{$_("auralis.tryAgain")}</button>
+                    </div>
+                {/if}
+                {#if ownFound?.streaming === "unavailable" && ["all", "tracks"].includes(activeTab)}
+                    <p class="hint">{$_("auralis.streamingUnavailable")}</p>
+                {/if}
+                {#if nothingFound}
+                    <div class="no-results">
+                        <p>{$_("main.noResultsFound")}</p>
+                        {#if !$session.signed_in}
+                            <span class="hint">{$_("auralis.discoverSignInHint")}</span>
+                            <button type="button" class="discover-action-btn" on:click={startSignIn}>{$_("auralis.signIn")}</button>
+                        {/if}
                     </div>
                 {:else}
                     <!-- OVERVIEW (ALL) TAB -->
                     {#if activeTab === "all"}
                         <!-- SONGS SECTION -->
+                        {#if ownFound?.songs.length}
+                            <section class="section-block">
+                                <div class="section-header">
+                                    <h2>{$_("discover.tabSongs")}</h2>
+                                    {#if ownFound.songs.length > TOP}
+                                        <button class="view-all-link" on:click={() => switchTab("tracks")}>
+                                            {$_("discover.showAllCount", { values: { count: ownFound.songs.length } })}
+                                            <Icon name="arrow-right" size={14} />
+                                        </button>
+                                    {/if}
+                                </div>
+                                <SongRows found={ownFound} limit={TOP} />
+                            </section>
+                        {/if}
                         {#if trackResults.length > 0}
                             <section class="section-block">
                                 <div class="section-header">
@@ -1173,6 +1430,20 @@
                         {/if}
 
                         <!-- ALBUMS SECTION -->
+                        {#if ownFound?.albums.length}
+                            <section class="section-block">
+                                <div class="section-header">
+                                    <h2>{$_("discover.tabReleases")}</h2>
+                                    {#if ownFound.albums.length > TOP}
+                                        <button class="view-all-link" on:click={() => switchTab("albums")}>
+                                            {$_("discover.showAllCount", { values: { count: ownFound.albums.length } })}
+                                            <Icon name="arrow-right" size={14} />
+                                        </button>
+                                    {/if}
+                                </div>
+                                <OutsideRows which="albums" found={ownFound} limit={TOP} on:album={(e) => openRequestable(e.detail)} />
+                            </section>
+                        {/if}
                         {#if albumResults.length > 0}
                             <section class="section-block">
                                 <div class="section-header">
@@ -1200,6 +1471,35 @@
                                     onAlbumContextMenu={(a, e) => handleDiscoverAlbumContextMenu(a, e)}
                                     onArtistClick={(name) => navigateToArtist(undefined, name)}
                                 />
+                            </section>
+                        {/if}
+
+                        {#if ownFound?.books.length}
+                            <section class="section-block">
+                                <div class="section-header">
+                                    <h2>{$_("auralis.audiobooks")}</h2>
+                                    {#if ownFound.books.length > TOP}
+                                        <button class="view-all-link" on:click={() => switchTab("books")}>
+                                            {$_("discover.showAllCount", { values: { count: ownFound.books.length } })}
+                                            <Icon name="arrow-right" size={14} />
+                                        </button>
+                                    {/if}
+                                </div>
+                                <OutsideRows which="books" found={ownFound} limit={TOP} />
+                            </section>
+                        {/if}
+                        {#if ownFound?.podcasts.length}
+                            <section class="section-block">
+                                <div class="section-header">
+                                    <h2>{$_("auralis.podcasts")}</h2>
+                                    {#if ownFound.podcasts.length > TOP}
+                                        <button class="view-all-link" on:click={() => switchTab("podcasts")}>
+                                            {$_("discover.showAllCount", { values: { count: ownFound.podcasts.length } })}
+                                            <Icon name="arrow-right" size={14} />
+                                        </button>
+                                    {/if}
+                                </div>
+                                <OutsideRows which="podcasts" found={ownFound} limit={TOP} />
                             </section>
                         {/if}
 
@@ -1238,15 +1538,8 @@
 
                         <!-- SONGS ONLY TAB -->
                     {:else if activeTab === "tracks"}
-                        {#if trackResults.length === 0}
-                            <div class="no-results">
-                                <p>
-                                    {$_("discover.noTracksFoundFor")} "<strong
-                                        >{lastQuery}</strong
-                                    >"
-                                </p>
-                            </div>
-                        {:else}
+                        <SongRows found={ownFound} />
+                        {#if trackResults.length > 0}
                             <TrackList
                                 tracks={nativeSearchTracks}
                                 externalScroll={true}
@@ -1258,15 +1551,8 @@
 
                         <!-- ALBUMS ONLY TAB -->
                     {:else if activeTab === "albums"}
-                        {#if albumResults.length === 0}
-                            <div class="no-results">
-                                <p>
-                                    {$_("discover.noReleasesFoundFor")} "<strong
-                                        >{lastQuery}</strong
-                                    >"
-                                </p>
-                            </div>
-                        {:else}
+                        <OutsideRows which="albums" found={ownFound} on:album={(e) => openRequestable(e.detail)} />
+                        {#if albumResults.length > 0}
                             <AlbumGrid
                                 albums={nativeSearchAlbums}
                                 externalScroll={true}
@@ -1282,15 +1568,7 @@
 
                         <!-- ARTISTS ONLY TAB -->
                     {:else if activeTab === "artists"}
-                        {#if artistResults.length === 0}
-                            <div class="no-results">
-                                <p>
-                                    {$_("discover.noArtistsFoundFor")} "<strong
-                                        >{lastQuery}</strong
-                                    >"
-                                </p>
-                            </div>
-                        {:else}
+                        {#if artistResults.length > 0}
                             <ArtistGrid
                                 artists={nativeSearchArtists}
                                 externalScroll={true}
@@ -1305,7 +1583,17 @@
                                 onArtistContextMenu={(a, e) => handleDiscoverArtistContextMenu(a, e)}
                             />
                         {/if}
+                    {:else if activeTab === "books"}
+                        <OutsideRows which="books" found={ownFound} />
+                    {:else if activeTab === "podcasts"}
+                        <OutsideRows which="podcasts" found={ownFound} />
                     {/if}
+                {/if}
+                {#if findingMore}
+                    <div class="loading-state" class:more={ownMusic || ownSpoken.length > 0 || !!ownFound}>
+                        <div class="spinner"></div>
+                        <p>{$_("discover.searching")}</p>
+                    </div>
                 {/if}
             {/if}
 
@@ -1374,6 +1662,19 @@
 
                             <!-- Actions -->
                             <div class="hero-actions">
+                                {#if albumRequest}
+                                    <span class="request-state" class:failed={albumRequest.status === "failed"} role="status">
+                                        {statusWords(albumRequest.status, albumRequest.progress, albumRequest.reason)}
+                                    </span>
+                                {/if}
+                                {#if albumRequest?.status === "needsChoice"}
+                                    <button class="btn-primary" on:click={goToRequests}>{$_("auralis.choose")}</button>
+                                {:else if albumRef && !albumOwned && (!albumRequest || albumRequest.status === "failed")}
+                                    <button class="btn-primary" on:click={requestAlbum} disabled={asking}>
+                                        <Icon name="download" size={18} />
+                                        {$_(albumRequest ? "auralis.tryAgain" : "auralis.request")}
+                                    </button>
+                                {/if}
                                 {#if currentAlbumDetail.tracks && currentAlbumDetail.tracks.length > 0}
                                     <button
                                         class="btn-primary"
@@ -1389,6 +1690,7 @@
                                         <Icon name="play" size={18} />
                                         {$_("discover.playAll")}
                                     </button>
+                                    {#if !$session.signed_in}
                                     <button
                                         class="btn-secondary"
                                         on:click={() =>
@@ -1408,6 +1710,7 @@
                                             <span>Save Album</span>
                                         {/if}
                                     </button>
+                                    {/if}
                                 {/if}
                                 {#if findLocalAlbumId(currentAlbumDetail.title) !== undefined}
                                     <button
@@ -1629,6 +1932,111 @@
 </div>
 
 <style>
+    .own-rows {
+        display: flex;
+        flex-direction: column;
+        gap: var(--spacing-xs);
+    }
+
+    .own-music :global(.search-results) {
+        padding: 0;
+    }
+
+    .own-music :global(.result-section) {
+        margin-bottom: var(--spacing-md);
+    }
+
+    .loading-state.more {
+        min-height: 0;
+        padding: var(--spacing-md) 0;
+    }
+
+    .request-state {
+        color: var(--accent-primary);
+        font-size: var(--font-size-sm);
+        font-weight: var(--font-weight-semibold);
+    }
+
+    .request-state.failed {
+        color: var(--error-color);
+    }
+
+    .recent-row {
+        display: flex;
+        align-items: center;
+        border-radius: var(--radius-sm);
+    }
+
+    .recent-row:hover {
+        background: var(--bg-elevated);
+    }
+
+    .recent-main {
+        display: flex;
+        flex: 1;
+        align-items: center;
+        gap: var(--spacing-md);
+        min-width: 0;
+        min-height: 52px;
+        padding: var(--spacing-xs) var(--spacing-sm);
+        border: none;
+        background: none;
+        color: var(--text-primary);
+        text-align: left;
+        cursor: pointer;
+    }
+
+    .recent-art {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        width: 40px;
+        height: 40px;
+        overflow: hidden;
+        border-radius: var(--radius-xs);
+        background: var(--bg-surface);
+        color: var(--text-subdued);
+    }
+
+    .recent-art img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+
+    .recent-text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        font-size: 0.9375rem;
+    }
+
+    .recent-text small {
+        color: var(--text-secondary);
+        font-size: var(--font-size-sm);
+    }
+
+    .truncate {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .recent-remove {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        width: 44px;
+        height: 44px;
+        border: none;
+        background: none;
+        color: var(--text-subdued);
+        cursor: pointer;
+    }
+
     /* ── Root Layout ── */
     .discover-root {
         display: flex;

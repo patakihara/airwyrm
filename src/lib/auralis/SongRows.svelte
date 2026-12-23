@@ -1,0 +1,70 @@
+<script lang="ts">
+  /** Songs the library lacks: a tap streams one, and Add keeps it in the library. */
+  import { _ } from 'svelte-i18n';
+  import { buildTrackContextMenu } from '$lib/menus/contextMenus';
+  import { currentTrack, isTrackLoading, playTracks } from '$lib/stores/player';
+  import type { Track } from '$lib/api/tauri';
+  import { refKey, type SearchAnswer } from './api';
+  import { made, request } from './found';
+  import { songTrack } from './provider';
+  import { keep, requestFor, requests, statusWords } from './requests';
+  import ItemRow from './ItemRow.svelte';
+
+  export let found: SearchAnswer | null;
+  export let limit = Infinity;
+
+  let busy: Record<string, boolean> = {};
+
+  $: songs = found?.songs ?? [];
+  $: queue = songs.map(songTrack);
+  $: rows = songs.slice(0, limit).map((s) => {
+    const asked = s.availability.kind === 'requested';
+    const live = requestFor($requests, $made[refKey(s.ref)], asked, 'song', s.title, s.artists[0] ?? null);
+    return {
+      ...s,
+      status: live?.status ?? (asked ? (s.availability.status ?? 'requested') : null),
+      progress: live?.progress ?? s.availability.progress ?? null,
+      reason: live?.reason ?? null,
+    };
+  });
+
+  async function add(song: (typeof rows)[number]) {
+    const key = refKey(song.ref);
+    if (busy[key]) return;
+    busy = { ...busy, [key]: true };
+    try {
+      await request(key, () => keep(song.ref));
+    } finally {
+      busy = { ...busy, [key]: false };
+    }
+  }
+
+  const menu = (track: Track, i: number) => () =>
+    buildTrackContextMenu({ track, trackIndex: i, sortedTracks: queue, isUnavailable: false, t: $_ });
+</script>
+
+<div class="rows">
+  {#each rows as s, i (refKey(s.ref))}
+    {@const key = refKey(s.ref)}
+    {@const now = $currentTrack?.external_id === key}
+    <ItemRow
+      art={s.art}
+      kind="track"
+      title={s.title}
+      meta={[s.artists.join(', '), s.album].filter(Boolean).join(' • ')}
+      status={s.status ? statusWords(s.status, s.progress, s.reason) : now && $isTrackLoading ? $_('auralis.starting') : ''}
+      failed={s.status === 'failed'}
+      {now}
+      menu={menu(queue[i], i)}
+      on:open={() => playTracks(queue, i)}
+    >
+      {#if !s.status || s.status === 'failed'}
+        <button class="act" aria-label="{$_('auralis.add')} {s.title}" disabled={busy[key]} on:click|stopPropagation={() => add(s)}>{$_('auralis.add')}</button>
+      {/if}
+    </ItemRow>
+  {/each}
+</div>
+
+<style>
+  .rows { display: flex; flex-direction: column; gap: var(--spacing-xs); }
+</style>

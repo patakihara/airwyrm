@@ -18,7 +18,6 @@
   let startupPageDropdownRef: HTMLDivElement | null = null;
 
   const startupPageOptions: { value: StartupPage; labelKey: string; default: string }[] = [
-    { value: 'auralis', labelKey: 'sidebar.listen', default: 'Listen' },
     { value: 'home', labelKey: 'settings.startupHome', default: 'Home' },
     { value: 'tracks', labelKey: 'settings.startupTracks', default: 'Tracks' },
     { value: 'albums', labelKey: 'settings.startupAlbums', default: 'Albums' },

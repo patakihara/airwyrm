@@ -20,6 +20,7 @@
   import LyricsSection from "./settings/LyricsSection.svelte";
   import StorageSection from "./settings/StorageSection.svelte";
   import ArtistsSection from "./settings/ArtistsSection.svelte";
+  import AuralisSection from "./settings/AuralisSection.svelte";
   import SubsonicSection from "./settings/SubsonicSection.svelte";
   import AppearanceSection from "./settings/AppearanceSection.svelte";
   import SkinsSection from "./settings/SkinsSection.svelte";
@@ -112,7 +113,7 @@
       id: "library",
       icon: "library",
       label: "Library",
-      subtitle: "Music folders, covers & Subsonic",
+      subtitle: "Auralis, music folders, covers & Subsonic",
     },
     {
       id: "appearance",
@@ -550,6 +551,15 @@
         "multiple artists",
         "album artist mode",
       ],
+    },
+    {
+      sectionId: "auralis",
+      targetElementId: "setting-auralis",
+      tab: "library",
+      tabLabel: "Library",
+      title: "Auralis Server",
+      subtitle: "Sign in for your music, audiobooks and podcasts",
+      keywords: ["auralis", "server", "sign in", "sign out", "log in", "account", "audiobooks", "podcasts", "sync"],
     },
     {
       sectionId: "subsonic",
@@ -1410,6 +1420,9 @@
                   <ArtistsSection open={true} />
                 </div>
                 <div style="margin-top: var(--spacing-lg);">
+                  <AuralisSection />
+                </div>
+                <div style="margin-top: var(--spacing-lg);">
                   <SubsonicSection open={true} />
                 </div>
               {:else if activeTab === "appearance"}
@@ -1645,6 +1658,9 @@
                 <StorageSection open={true} />
                 <div style="margin-top: var(--spacing-md);">
                   <ArtistsSection open={true} />
+                </div>
+                <div style="margin-top: var(--spacing-md);">
+                  <AuralisSection />
                 </div>
                 <div style="margin-top: var(--spacing-md);">
                   <SubsonicSection open={true} />

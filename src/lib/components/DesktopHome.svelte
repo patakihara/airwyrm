@@ -59,6 +59,11 @@
     import TopAlbums from "./desktophome/TopAlbums.svelte";
     import ChartsSection from "./desktophome/ChartsSection.svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import { refKey, session, startSignIn, type Card } from "$lib/auralis/api";
+    import { playingKey } from "$lib/auralis/play";
+    import { books, following, itemMenu, playCard, podcasts, underWay } from "$lib/auralis/spoken";
+    import Cover from "$lib/auralis/Cover.svelte";
+    import { goToAudiobooks, goToItem, goToPodcasts } from "$lib/stores/view";
 
     let homeEl: HTMLDivElement;
     let scrollRestored = false;
@@ -101,7 +106,7 @@
     // Derived lists
     $: quickPlayAlbums = selectQuickPlayAlbums($topAlbums, $libraryAlbums, 6);
     $: displayAddedAlbums = dedupeRecentlyAddedAlbums($recentlyAddedAlbums, quickPlayAlbums);
-    $: isLibraryEmpty = $libraryTracks.length === 0 && $libraryAlbums.length === 0;
+    $: isLibraryEmpty = $libraryTracks.length === 0 && $libraryAlbums.length === 0 && !$session.signed_in;
 
     $: topTrackList = $topTracks.map((t) => t.track);
 
@@ -274,6 +279,53 @@
     }
 </script>
 
+<!-- Books, podcasts and episodes, in the same cards as albums -->
+{#snippet itemCard(card: Card)}
+    {@const key = refKey(card.ref)}
+    {@const here = $playingKey === key}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+        class="carousel-card-wrapper"
+        role="listitem"
+        on:contextmenu|preventDefault={(e) =>
+            contextMenu.set({ visible: true, x: e.clientX, y: e.clientY, items: itemMenu(card, $_) })}
+    >
+        <MediaCard
+            isNowPlaying={here && playing}
+            isPaused={here && !playing}
+            playTooltip={$_('common.play')}
+            resumeTooltip={$_('common.resume')}
+            pauseTooltip={$_('common.pause')}
+            primaryText={card.title}
+            secondaryText={card.sub ?? ''}
+            ariaLabel={card.title}
+            on:play={() => void (here ? togglePlay() : playCard(card))}
+            on:pause={togglePlay}
+            on:click={() => goToItem(key)}
+        >
+            <svelte:fragment slot="cover"><Cover art={card.art} kind={card.kind} progress={card.progress} /></svelte:fragment>
+        </MediaCard>
+    </div>
+{/snippet}
+
+{#snippet cardShelf(title: string, cards: Card[], all?: () => void)}
+    {#if cards.length > 0}
+        <section class="home-section">
+            <div class="section-title-row">
+                <h2 class="section-title">{title}</h2>
+                {#if all}
+                    <button type="button" class="section-link" on:click={all}>{$_('home.viewAll')}</button>
+                {/if}
+            </div>
+            <div class="carousel-row">
+                {#each cards.slice(0, 16) as card (refKey(card.ref))}
+                    {@render itemCard(card)}
+                {/each}
+            </div>
+        </section>
+    {/if}
+{/snippet}
+
 <div
     class="desktop-home"
     bind:this={homeEl}
@@ -341,9 +393,11 @@
             <EmptyState
                 icon="folder"
                 title={$_('home.welcomeTitle')}
-                description={$_('home.welcomeDescription')}
-                actionLabel={$_('sidebar.addMusicFolder')}
-                onAction={handleAddFolder}
+                description={$_('auralis.welcome')}
+                actionLabel={$_('auralis.signInTitle')}
+                onAction={startSignIn}
+                secondaryLabel={$_('sidebar.addMusicFolder')}
+                onSecondary={handleAddFolder}
             />
         {/if}
     {:else}
@@ -521,10 +575,13 @@
                 {/if}
             {:else if section.id === 'continue'}
                 <!-- Continue Listening -->
-                {#if $continueListening.length > 0}
+                {#if $underWay.length > 0 || $continueListening.length > 0}
                     <section class="home-section">
                         <h2 class="section-title">{$_('home.continueListening')}</h2>
                         <div class="carousel-row">
+                            {#each $underWay as card (refKey(card.ref))}
+                                {@render itemCard(card)}
+                            {/each}
                             {#each $continueListening.slice(0, 10) as track, i}
                                 {@const isNowPlaying = playingTrackId === track.id && playing}
                                 {@const isPaused = pausedTrackId === track.id}
@@ -572,6 +629,12 @@
                         </div>
                     </section>
                 {/if}
+            {:else if section.id === 'upNext'}
+                {@render cardShelf($_('auralis.upNext'), $following)}
+            {:else if section.id === 'audiobooks'}
+                {@render cardShelf($_('auralis.audiobooks'), $books ?? [], goToAudiobooks)}
+            {:else if section.id === 'podcasts'}
+                {@render cardShelf($_('auralis.podcasts'), $podcasts ?? [], goToPodcasts)}
             {:else if section.id === 'added'}
                 <!-- Recently Added Albums -->
                 {#if displayAddedAlbums.length > 0}
@@ -742,6 +805,32 @@
         font-weight: var(--font-weight-bold);
         color: var(--text-primary);
         margin: 0 0 16px 0;
+    }
+
+    .section-title-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 16px;
+    }
+
+    .section-title-row .section-title {
+        margin: 0;
+    }
+
+    .section-link {
+        min-height: 32px;
+        padding: 0;
+        border: none;
+        background: none;
+        color: var(--text-secondary);
+        font-size: var(--font-size-sm);
+        font-weight: var(--font-weight-semibold);
+        cursor: pointer;
+    }
+
+    .section-link:hover {
+        color: var(--text-primary);
     }
 
     /* Carousel Row */

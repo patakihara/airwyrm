@@ -7,6 +7,7 @@ import { get, writable } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { isTauri } from '$lib/api/tauri';
+import { goToSettings } from '$lib/stores/view';
 
 export type Medium = 'music' | 'podcasts' | 'books';
 
@@ -66,6 +67,8 @@ export interface Session {
 
 export const session = writable<Session>({ server: '', signed_in: false, username: null, media_base: '' });
 export const signInError = writable<string | null>(null);
+/** Settings is being opened for its Auralis section, which then brings itself into view. */
+export const signInWanted = writable(false);
 
 export async function initAuralis(): Promise<void> {
     if (!isTauri()) return;
@@ -90,6 +93,18 @@ export async function signIn(server: string): Promise<void> {
     } catch (e) {
         signInError.set(String(e));
     }
+}
+
+/** The way in from the empty pages: to the browser when the server is known, else to Settings to name it. */
+export async function startSignIn(): Promise<void> {
+    const { server } = get(session);
+    if (server) {
+        await signIn(server);
+        if (!get(signInError)) return;
+    }
+    signInWanted.set(true);
+    localStorage.setItem('audion_settings_open_tab', 'library');
+    goToSettings();
 }
 
 export const signOut = () => invoke<void>('auralis_sign_out');
@@ -168,8 +183,6 @@ export interface Found {
     art: string | null;
 }
 
-export interface Suggestion { kind: Found['kind'] | 'recent'; text: string; ref: MediaRef | null }
-
 interface Outside { ref: RequestRef; title: string; art: string | null; status: RequestStatus | null; item: MediaRef | null }
 export interface FoundBook extends Outside { author: string | null; year: number | null; progress: number | null }
 export interface FoundAlbum extends Outside { artist: string | null; year: number | null; type: string | null; progress: number | null }
@@ -205,9 +218,9 @@ async function send<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: u
         : `The server answered ${answer.status}`);
 }
 
-export const search = (q: string) => read<SearchAnswer>(`/api/search?q=${encodeURIComponent(q)}`);
-export const suggest = async (q: string) =>
-    (await read<{ suggestions: Suggestion[] }>(`/api/search/suggest?q=${encodeURIComponent(q)}`)).suggestions;
+/** `quiet` leaves no recent search on the server; `songs` asks for songs alone. */
+export const search = (q: string, { quiet = false, songs = false } = {}) =>
+    read<SearchAnswer>(`/api/search?q=${encodeURIComponent(q)}${songs ? '&kinds=track' : ''}${quiet ? '&remember=no' : ''}`);
 
 export const listRequests = () => read<{ inFlight: Request[]; needsChoice: Request[] }>('/api/requests');
 export const makeRequest = (ref: RequestRef) => send<Request>('POST', '/api/requests', { ref });

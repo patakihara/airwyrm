@@ -49,7 +49,7 @@ export const requests = writable<Request[] | null>(null);
 export const requestsError = writable('');
 export const waiting = derived(requests, (list) => (list ?? []).filter((r) => r.status === 'needsChoice').length);
 
-const moves = (r: Request) => r.status !== 'failed' && r.status !== 'needsChoice' && r.status !== 'inLibrary';
+export const moves = (r: Request) => r.status !== 'failed' && r.status !== 'needsChoice' && r.status !== 'inLibrary';
 
 let read = 0;
 export async function loadRequests(): Promise<void> {

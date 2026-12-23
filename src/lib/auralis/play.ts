@@ -12,9 +12,7 @@ import {
 } from '$lib/stores/player';
 import { addToast } from '$lib/stores/toast';
 import { artUrl, plan, refKey, type Chapter, type Plan } from './api';
-
-/** What `source_type` says on a track from here. */
-export const AURALIS = 'auralis';
+import { AURALIS, streamUrl } from './paths';
 
 /** Ids above Subsonic's range, so a track never looks like one of the phone's own. */
 function trackId(url: string): number {
@@ -49,14 +47,19 @@ function tracksOf(key: string, p: Plan): Track[] {
 interface Playing { key: string; plan: Plan }
 const playing = writable<Playing | null>(null);
 
+/** The item `track` is a file of. A song of the library is none: only what `playItem` queued has a file's number. */
+function itemOf(track: Track | null): string | null {
+    if (track?.source_type !== AURALIS) return null;
+    const [key, file] = track.external_id?.split('#') ?? [];
+    return file === undefined ? null : key;
+}
+
 /** The item playing, as its ref's key, or null while something else plays. */
-export const playingKey = derived(currentTrack, (t) =>
-    t?.source_type === AURALIS ? (t.external_id?.split('#')[0] ?? null) : null,
-);
+export const playingKey = derived(currentTrack, itemOf);
 
 function offsetOf(track: Track | null): number {
-    if (track?.source_type !== AURALIS || !track.path) return 0;
-    return Number(new URL(track.path).searchParams.get('at') ?? 0);
+    if (!itemOf(track)) return 0;
+    return Number(new URL(track!.path).searchParams.get('at') ?? 0);
 }
 
 /** Where in the whole item playback is, in seconds. */
@@ -72,8 +75,8 @@ export function chapterAt(list: Chapter[], time: number): number {
 let asked = 0;
 export const opening = writable<string | null>(null);
 
-/** Plays an item from where the person left it, or from `at` seconds in, or from its `index`th file. */
-export async function playItem(key: string, from: { at?: number; index?: number } = {}): Promise<void> {
+/** Plays an item from where the person left it, or from `at` seconds in. */
+export async function playItem(key: string, from: { at?: number } = {}): Promise<void> {
     const mine = ++asked;
     opening.set(key);
     try {
@@ -81,11 +84,6 @@ export async function playItem(key: string, from: { at?: number; index?: number 
         if (mine !== asked) return;
         const tracks = tracksOf(key, p);
         if (p.meta.variant === 'spoken' && get(shuffle)) toggleShuffle();
-        if (from.index !== undefined) {
-            playing.set({ key, plan: p });
-            playTracks(tracks, from.index);
-            return;
-        }
         // An item finished before starts again.
         const last = p.tracks[p.tracks.length - 1];
         const length = last.offset + last.duration;
@@ -129,7 +127,7 @@ function stepChapter(direction: 1 | -1): boolean {
 
 /** Plays the book or episode `track` belongs to from where it was left, as its queue does not know. */
 function restart(track: Track): boolean {
-    const key = track.source_type === AURALIS && track.spoken ? track.external_id?.split('#')[0] : null;
+    const key = track.spoken ? itemOf(track) : null;
     if (!key) return false;
     void playItem(key);
     return true;
@@ -160,7 +158,7 @@ function reportWebviewPlayback(): void {
         told = here;
         last = Date.now();
         void invoke('auralis_webview_plays', {
-            url: here ? track.path : null, position: get(currentTime), playing: here && get(isPlaying),
+            url: here && !track.local_src ? streamUrl(track.path) : null, position: get(currentTime), playing: here && get(isPlaying),
         }).catch(() => {});
     };
     activeBackend.subscribe(tell);

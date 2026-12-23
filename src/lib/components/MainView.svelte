@@ -8,6 +8,9 @@
         goToArtists,
         goToPlaylists,
         goToLikedSongs,
+        goToAudiobooks,
+        goToPodcasts,
+        goToRequests,
         goToSettings,
         goBack,
         navigationHistory,
@@ -54,8 +57,11 @@
     import Recommendations from "./Recommendations.svelte";
     import MbDiscover from "./MbDiscover.svelte";
     import SubsonicHome from "./SubsonicHome.svelte";
-    import AuralisHome from "$lib/auralis/AuralisHome.svelte";
-    import AuralisItem from "$lib/auralis/AuralisItem.svelte";
+    import { session } from "$lib/auralis/api";
+    import { waiting } from "$lib/auralis/requests";
+    import ItemPage from "$lib/auralis/ItemPage.svelte";
+    import Requests from "$lib/auralis/Requests.svelte";
+    import SpokenGrid from "$lib/auralis/SpokenGrid.svelte";
     import SubsonicAlbumDetail from "./SubsonicAlbumDetail.svelte";
     import SubsonicArtistDetail from "./SubsonicArtistDetail.svelte";
     import Icon from "$lib/components/Icon.svelte";
@@ -155,8 +161,9 @@
 
     import type { SectionKey } from "./SearchResults.svelte";
 
-    $: isSearching = $searchQuery.length > 0;
-    $: isLibraryView = ["library-all", "tracks", "albums", "artists", "playlists"].includes(
+    // Discover shows what the library has among the rest of what it finds.
+    $: isSearching = $searchQuery.length > 0 && $currentView.type !== "discover";
+    $: isLibraryView = ["library-all", "tracks", "albums", "artists", "playlists", "audiobooks", "podcasts", "requests"].includes(
         $currentView.type,
     );
 
@@ -164,7 +171,7 @@
     let _prevView = $currentView;
     $: if ($currentView !== _prevView) {
         _prevView = $currentView;
-        if (isSearching) clearSearch();
+        if ($searchQuery) clearSearch();
         if ($mobileSearchOpen) mobileSearchOpen.set(false);
     }
 
@@ -172,7 +179,6 @@
         $navigationHistory.canGoBack &&
         ($currentView.type === "settings" ||
             $currentView.type === "listenbrainz" ||
-            $currentView.type === "auralis-item" ||
             $currentView.type === "subsonic" ||
             $currentView.type === "subsonic-album" ||
             $currentView.type === "subsonic-artist");
@@ -187,6 +193,9 @@
             case "albums":
             case "artists":
             case "playlists":
+            case "audiobooks":
+            case "podcasts":
+            case "requests":
                 return $_("sidebar.library");
             case "discover":
                 return $_("sidebar.discover");
@@ -198,9 +207,6 @@
                 return $_("sidebar.likedSongs");
             case "listenbrainz":
                 return $_("sidebar.recommendations");
-            case "auralis":
-            case "auralis-item":
-                return $_("sidebar.listen", { default: "Listen" });
             case "subsonic":
             case "subsonic-album":
             case "subsonic-artist":
@@ -827,7 +833,7 @@
     {/if}
 
     <!-- Mobile: Consistent top bar across views (Search toggle + Settings gear) -->
-    {#if $isMobile && !$useDesktopTitleBar && (!["settings", "home", "album-detail", "artist-detail"].includes($currentView.type) || $mobileSearchOpen || isSearching)}
+    {#if $isMobile && !$useDesktopTitleBar && (!["settings", "home", "album-detail", "artist-detail", "item"].includes($currentView.type) || $mobileSearchOpen || isSearching)}
         <header class="mobile-top-bar">
             {#if $mobileSearchOpen || isSearching}
                 <div
@@ -901,8 +907,8 @@
                 </div>
                 <div class="mobile-top-actions">
                     <SyncStatus variant="mobile" size={22} />
-                    <!-- Listen has a search of its own; this one knows only the phone's files. -->
-                    {#if !$currentView.type.startsWith("auralis")}
+                    <!-- Discover is a search itself. -->
+                    {#if $currentView.type !== "discover"}
                     <button
                         class="mobile-top-btn"
                         on:click={openMobileSearch}
@@ -970,6 +976,22 @@
                 >
                     {$_("sidebar.playlists")}
                 </button>
+                {#if $session.signed_in}
+                    <button
+                        class="lib-tab"
+                        class:active={$currentView.type === "audiobooks"}
+                        on:click={goToAudiobooks}
+                    >
+                        {$_("auralis.audiobooks")}
+                    </button>
+                    <button
+                        class="lib-tab"
+                        class:active={$currentView.type === "podcasts"}
+                        on:click={goToPodcasts}
+                    >
+                        {$_("auralis.podcasts")}
+                    </button>
+                {/if}
                 <button
                     class="lib-tab"
                     class:active={$currentView.type === "liked-songs"}
@@ -977,6 +999,15 @@
                 >
                     {$_("library.likedShort", { default: "Liked" })}
                 </button>
+                {#if $session.signed_in}
+                    <button
+                        class="lib-tab"
+                        class:active={$currentView.type === "requests"}
+                        on:click={goToRequests}
+                    >
+                        {$_("auralis.requests")}{#if $waiting}<span class="lib-tab-count">{$waiting}</span>{/if}
+                    </button>
+                {/if}
             </div>
         </div>
     {/if}
@@ -1193,13 +1224,36 @@
                     <div class="view-container no-padding">
                         <MbDiscover />
                     </div>
-                {:else if $currentView.type === "auralis"}
-                    <div class="view-container no-padding">
-                        <AuralisHome />
+                {:else if $currentView.type === "audiobooks"}
+                    <div class="view-container">
+                        <header class="view-header">
+                            <h1>{$_("auralis.audiobooks")}</h1>
+                        </header>
+                        <div class="view-content">
+                            <SpokenGrid which="books" />
+                        </div>
                     </div>
-                {:else if $currentView.type === "auralis-item"}
+                {:else if $currentView.type === "podcasts"}
+                    <div class="view-container">
+                        <header class="view-header">
+                            <h1>{$_("auralis.podcasts")}</h1>
+                        </header>
+                        <div class="view-content">
+                            <SpokenGrid which="podcasts" />
+                        </div>
+                    </div>
+                {:else if $currentView.type === "requests"}
+                    <div class="view-container">
+                        <header class="view-header">
+                            <h1>{$_("auralis.requests")}</h1>
+                        </header>
+                        <div class="view-content">
+                            <Requests />
+                        </div>
+                    </div>
+                {:else if $currentView.type === "item"}
                     <div class="view-container no-padding">
-                        <AuralisItem key={$currentView.itemKey ?? ""} />
+                        <ItemPage key={$currentView.itemKey ?? ""} />
                     </div>
                 {:else if $currentView.type === "subsonic"}
                     <div class="view-container no-padding">
@@ -1699,6 +1753,15 @@
 
     .mobile-library-tabs::-webkit-scrollbar {
         display: none;
+    }
+
+    .lib-tab-count {
+        margin-left: 6px;
+        padding: 1px 7px;
+        border-radius: var(--radius-full);
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #fff);
+        font-size: var(--font-size-xs);
     }
 
     .lib-tab {

@@ -1,0 +1,103 @@
+/**
+ * What Auralis found for what is searched for in Discover, and the requests made from it. Kept while the app runs,
+ * so coming back to Discover shows it again.
+ */
+import { get, writable } from 'svelte/store';
+import { addToast } from '$lib/stores/toast';
+import {
+    follow, search, session,
+    type FoundAlbum, type FoundBook, type FoundShow, type Request, type RequestMedium, type RequestRef, type SearchAnswer,
+} from './api';
+import { ask, requests, requestFor } from './requests';
+
+export const found = writable<SearchAnswer | null>(null);
+export const foundError = writable('');
+
+let asked = '';
+let answer: Promise<SearchAnswer> | null = null;
+
+/** Searches, or gives the answer there is to the same words. A search still being typed leaves no recent one. */
+export function find(text: string, { typing = false, again = false } = {}): Promise<SearchAnswer> {
+    if (answer && asked === text && !again) return answer;
+    asked = text;
+    foundError.set('');
+    // The answer is for the words as typed, which the server trims and folds.
+    const mine = (answer = search(text, { quiet: typing || again }).then((got) => ({ ...got, query: text })));
+    if (!again) found.set(null);
+    mine.then(
+        (got) => answer === mine && found.set(got),
+        (e) => {
+            if (answer !== mine) return;
+            answer = null;
+            if (!again) foundError.set(e instanceof Error ? e.message : String(e));
+        },
+    );
+    return mine;
+}
+
+export function forget(): void {
+    asked = '';
+    answer = null;
+    found.set(null);
+    foundError.set('');
+}
+
+const again = () => (get(found) ? find(asked, { again: true }).then(() => {}, () => {}) : Promise.resolve());
+
+session.subscribe((s) => {
+    if (!s.signed_in) forget();
+});
+
+// A request that leaves the list is done or cancelled, so what was found has changed.
+let before = 0;
+requests.subscribe((list) => {
+    const count = list?.length ?? 0;
+    if (list && count < before) void again();
+    before = count;
+});
+
+/** The requests made from here, by what each asked for. */
+export const made = writable<Record<string, string>>({});
+
+/** Makes a request with `act`, and remembers it under `row`. */
+export async function request(row: string, act: () => Promise<Request | null>): Promise<void> {
+    const got = await act();
+    if (!got) return;
+    made.update((m) => ({ ...m, [row]: got.id }));
+    // One that is done by the time it is answered, as a podcast can be, never shows on the list.
+    if (got.status === 'inLibrary') await again();
+}
+
+export const rowOf = (ref: RequestRef) => JSON.stringify(ref.target.ids);
+export const askFor = (ref: RequestRef) => request(rowOf(ref), () => ask(ref));
+
+export async function setFollow(show: FoundShow): Promise<void> {
+    if (!show.item) return;
+    const following = !show.following;
+    try {
+        await follow(show.item, following);
+        found.update((f) => f && { ...f, podcasts: f.podcasts.map((s) => (s.item === show.item ? { ...s, following } : s)) });
+    } catch (e) {
+        addToast(e instanceof Error ? e.message : String(e), 'error');
+    }
+}
+
+const line = (...parts: (string | number | null | undefined)[]) => parts.filter(Boolean).join(' • ');
+const TYPES: Record<string, string> = { ep: 'EP', single: 'Single', broadcast: 'Broadcast' };
+
+export type Outside = 'albums' | 'books' | 'podcasts';
+export const MEDIUM: Record<Outside, RequestMedium> = { albums: 'album', books: 'book', podcasts: 'podcast' };
+
+/** One shape for the three kinds of thing the library lacks and can be asked for. */
+export function outside(which: Outside, f: SearchAnswer | null, list: Request[] | null, mine: Record<string, string>) {
+    const rows = !f ? [] : which === 'albums'
+        ? f.albums.map((a: FoundAlbum) => ({ ...a, meta: line(TYPES[a.type ?? ''], a.artist, a.year), show: null }))
+        : which === 'books'
+            ? f.books.map((b: FoundBook) => ({ ...b, meta: line(b.author, b.year), show: null }))
+            : f.podcasts.map((s: FoundShow) => ({ ...s, progress: null, show: s, year: null,
+                meta: line(s.host, s.episodes === null ? null : `${s.episodes} ${s.episodes === 1 ? 'episode' : 'episodes'}`) }));
+    return rows.map((row) => {
+        const live = requestFor(list, mine[rowOf(row.ref)], !!row.status, MEDIUM[which], row.ref.target.title, row.ref.target.creator);
+        return { ...row, status: live?.status ?? row.status, progress: live?.progress ?? row.progress, reason: live?.reason ?? null };
+    });
+}

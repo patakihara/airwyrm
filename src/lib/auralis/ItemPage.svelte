@@ -1,0 +1,321 @@
+<script lang="ts">
+  /** A book, a podcast or an episode, laid out as Audion's album page is. */
+  import { _ } from 'svelte-i18n';
+  import EmptyState from '$lib/components/EmptyState.svelte';
+  import Icon from '$lib/components/Icon.svelte';
+  import { longpress } from '$lib/actions/longpress';
+  import { extractPalette } from '$lib/stores/palette';
+  import { isMobile } from '$lib/stores/mobile';
+  import { isPlaying, togglePlay } from '$lib/stores/player';
+  import { contextMenu } from '$lib/stores/ui';
+  import { goBack, goToItem } from '$lib/stores/view';
+  import { artUrl, item, refKey, session, startSignIn, type Episode, type Item } from './api';
+  import { clock, day, length, words } from './format';
+  import { chapterAt, itemTime, opening, playItem, playingKey, seekItem, skip } from './play';
+  import { itemMenu, playCard } from './spoken';
+  import Cover from './Cover.svelte';
+
+  export let key: string;
+
+  let it: Item | null = null;
+  let error = '';
+  let scrolled = false;
+  let header: HTMLElement;
+  let more = false;
+
+  async function load(wanted: string) {
+    error = '';
+    if (it && refKey(it.ref) !== wanted) it = null;
+    try {
+      const answer = await item(wanted);
+      if (wanted === key) it = answer;
+    } catch (e) {
+      if (wanted === key && !it) error = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  $: if ($session.signed_in) void load(key);
+
+  $: show = it?.kind === 'show';
+  $: here = $playingKey === key || (show && it!.episodes.some((e) => refKey(e.ref) === $playingKey));
+  $: running = here && $isPlaying;
+  $: chapter = here && it ? chapterAt(it.chapters, $itemTime) : -1;
+  $: left = it?.duration && it.progress ? it.duration * (1 - it.progress) : 0;
+  $: about = words(it?.episode?.description);
+  $: kindName = it ? $_({ book: 'auralis.audiobook', show: 'auralis.podcast', episode: 'auralis.episode', album: 'album.type' }[it.kind]) : '';
+  $: facts = !it
+    ? []
+    : show
+      ? [$_('auralis.episodeCount', { values: { count: it.episodes.length } })]
+      : [day(it.episode?.publishedAt ?? null), length(it.duration),
+         here && it.duration ? `${clock($itemTime)} / ${clock(it.duration)}` : left && it.progress! < 1 ? $_('auralis.left', { values: { time: length(left) } }) : ''].filter(Boolean);
+  $: playWord = running ? $_('common.pause') : !show && it?.progress && it.progress < 1 ? $_('common.resume') : $_('common.play');
+
+  function toggle() {
+    if (here) void togglePlay();
+    else if (it) void playCard(it);
+  }
+
+  function toChapter(start: number) {
+    if (here) {
+      void seekItem(start);
+      if (!$isPlaying) void togglePlay();
+    } else void playItem(key, { at: start });
+  }
+
+  function toEpisode(episode: string) {
+    if ($playingKey === episode) void togglePlay();
+    else void playItem(episode);
+  }
+
+  function episodeMenu(e: Episode, x: number, y: number) {
+    contextMenu.set({ visible: true, x, y, items: itemMenu({ ref: e.ref, kind: 'episode', progress: e.progress }, $_) });
+  }
+
+  // The colour behind the header is the cover's own, as on an album.
+  let accent = '';
+  let light = false;
+  async function tint(src: string | null) {
+    accent = '';
+    light = false;
+    const [colour] = (src && (await extractPalette(src).catch(() => null))) || [];
+    if (!colour || src !== artUrl(it?.art)) return;
+    accent = colour.hex;
+    light = !colour.isDark;
+  }
+  $: void tint(artUrl(it?.art));
+</script>
+
+{#if !$session.signed_in}
+  <EmptyState icon="headphones" title={$_('auralis.signInTitle')} description={$_('auralis.signInHint')}
+    actionLabel={$_('auralis.signIn')} onAction={startSignIn} />
+{:else if error}
+  <EmptyState icon="cloud-off" title={$_('auralis.notLoaded')} description={error}
+    actionLabel={$_('auralis.tryAgain')} onAction={() => load(key)} />
+{:else}
+  <div class="page" on:scroll={(e) => (scrolled = e.currentTarget.scrollTop >= Math.max(120, (header?.offsetHeight ?? 236) - 56))}>
+    <div class="top" class:visible={scrolled}>
+      <button class="top-btn" on:click={goBack} aria-label={$_('common.back', { default: 'Back' })}><Icon name="arrow-left" size={22} /></button>
+      <span class="top-title" class:revealed={scrolled}>{it?.title ?? ''}</span>
+      {#if scrolled && it}
+        <button class="top-play" on:click={toggle} aria-label={playWord}><Icon name={running ? 'pause' : 'play'} size={18} /></button>
+      {/if}
+    </div>
+
+    <header bind:this={header} class:light style="--hero: {accent || 'var(--bg-surface)'}">
+      <div class="art">{#if it}<Cover art={it.art} kind={it.kind} size={64} progress={show ? null : it.progress} />{/if}</div>
+      <div class="info">
+        {#if it}
+          <span class="kind">{kindName}</span>
+          <h1>{it.title}</h1>
+          <div class="meta">
+            {#if it.sub}
+              {#if it.episode}
+                <button class="by link" on:click={() => goToItem(refKey(it!.episode!.show))}>{it.sub}</button>
+              {:else}
+                <span class="by">{it.sub}</span>
+              {/if}
+            {/if}
+            {#each facts as fact, i (i)}
+              {#if i || it.sub}<span class="dot" aria-hidden="true">•</span>{/if}<span>{fact}</span>
+            {/each}
+          </div>
+          <div class="actions">
+            {#if $isMobile}
+              <div class="left">
+                {#if here}
+                  <button class="round" aria-label={$_('auralis.back15')} on:click={() => skip(-15)}><Icon name="rotate-ccw" size={22} /></button>
+                  <button class="round" aria-label={$_('auralis.forward30')} on:click={() => skip(30)}><Icon name="rotate-cw" size={22} /></button>
+                {/if}
+              </div>
+              <button class="fab" disabled={$opening !== null} on:click={toggle} aria-label={playWord} title={playWord}>
+                <Icon name={running ? 'pause' : 'play'} size={24} />
+              </button>
+            {:else}
+              <button class="btn-primary play" disabled={$opening !== null} on:click={toggle}><Icon name={running ? 'pause' : 'play'} size={24} />{playWord}</button>
+              {#if here}
+                <button class="round" aria-label={$_('auralis.back15')} on:click={() => skip(-15)}><Icon name="rotate-ccw" size={22} /></button>
+                <button class="round" aria-label={$_('auralis.forward30')} on:click={() => skip(30)}><Icon name="rotate-cw" size={22} /></button>
+              {/if}
+            {/if}
+          </div>
+        {/if}
+      </div>
+    </header>
+
+    {#if it}
+      {#if about}
+        <div class="about">
+          <p class:short={!more}>{about}</p>
+          {#if about.length > 240}
+            <button class="link small" on:click={() => (more = !more)}>{$_(more ? 'auralis.showLess' : 'auralis.showMore')}</button>
+          {/if}
+        </div>
+      {/if}
+      {#if show}
+        <ol>
+          {#each it.episodes as e (refKey(e.ref))}
+            {@const episode = refKey(e.ref)}
+            {@const now = $playingKey === episode}
+            <li
+              class:now
+              class:done={e.finished}
+              use:longpress={{ onLongPress: ({ clientX, clientY }) => episodeMenu(e, clientX, clientY) }}
+              on:contextmenu|preventDefault={(ev) => episodeMenu(e, ev.clientX, ev.clientY)}
+            >
+              <button class="row" aria-label={e.title} on:click={() => toEpisode(episode)}>
+                <span class="no" class:busy={$opening === episode}>
+                  <Icon name={now && $isPlaying ? 'pause' : e.finished ? 'check' : 'play'} size={18} />
+                </span>
+                <span class="name">
+                  <span class="truncate">{e.title}</span>
+                  <small class="truncate">
+                    {[day(e.publishedAt), length(e.duration),
+                      e.progress && !e.finished && e.duration ? $_('auralis.left', { values: { time: length(e.duration * (1 - e.progress)) } }) : '']
+                      .filter(Boolean).join(' • ')}
+                  </small>
+                </span>
+              </button>
+              <button class="more" aria-label={$_('playlist.moreOptions')} on:click={(ev) => {
+                const box = ev.currentTarget.getBoundingClientRect();
+                episodeMenu(e, box.left, box.bottom);
+              }}><Icon name="more-vertical" size={20} /></button>
+            </li>
+          {/each}
+        </ol>
+      {:else if it.chapters.length > 1}
+        <h2>{$_('auralis.chapters')}</h2>
+        <ol>
+          {#each it.chapters as c, i (i)}
+            <li class:now={chapter === i}>
+              <button class="row" on:click={() => toChapter(c.start)}>
+                <span class="no">{i + 1}</span>
+                <span class="name"><span class="truncate">{c.title}</span></span>
+                <span class="time">{clock(c.end - c.start)}</span>
+              </button>
+            </li>
+          {/each}
+        </ol>
+      {/if}
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .page { position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden auto; overscroll-behavior-y: contain; }
+  .top {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-sticky, 100);
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    gap: var(--spacing-xs);
+    height: 56px;
+    margin-bottom: -56px;
+    padding: 0 var(--spacing-sm);
+    border-bottom: 1px solid transparent;
+    transition: background-color 0.22s ease, border-color 0.22s ease;
+  }
+  .top.visible { background: color-mix(in srgb, var(--bg-base) 96%, transparent); border-bottom-color: var(--border-subtle, var(--border-color)); }
+  .top-btn, .top-play, .round {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 44px;
+    height: 44px;
+    border: none;
+    border-radius: var(--radius-full);
+    background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+  .top.visible .top-btn, .round { background: transparent; }
+  .top-btn:hover, .round:hover { background: var(--surface-subtle-hover, rgba(255, 255, 255, 0.12)); }
+  .top-play { background: var(--accent-primary); color: var(--text-on-accent, #fff); }
+  .top-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    opacity: 0;
+    color: var(--text-primary);
+    font-size: var(--font-size-md);
+    font-weight: var(--font-weight-bold);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: opacity 0.2s ease;
+  }
+  .top-title.revealed { opacity: 1; }
+  header {
+    position: relative;
+    display: flex;
+    flex-shrink: 0;
+    gap: var(--spacing-lg);
+    padding: calc(56px + var(--spacing-md)) var(--spacing-lg) var(--spacing-lg);
+    overflow: hidden;
+    background: linear-gradient(180deg,
+      color-mix(in srgb, var(--hero) 74%, var(--bg-surface) 26%) 0%,
+      color-mix(in srgb, var(--hero) 36%, var(--bg-base) 64%) 58%,
+      var(--bg-base) 100%);
+    transition: background 0.4s ease;
+  }
+  header > * { position: relative; z-index: 2; }
+  header.light::after { content: ''; position: absolute; inset: 0; z-index: 1; background: linear-gradient(180deg, rgba(0, 0, 0, 0.28) 0%, rgba(0, 0, 0, 0.52) 100%); }
+  .art { width: 232px; height: 232px; flex-shrink: 0; overflow: hidden; border-radius: var(--radius-sm); background: var(--bg-highlight); box-shadow: var(--shadow-lg); }
+  .info { display: flex; flex: 1; flex-direction: column; align-items: flex-start; justify-content: flex-end; min-width: 0; }
+  .kind { color: var(--text-primary); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); text-transform: uppercase; }
+  h1 { margin: var(--spacing-sm) 0; color: var(--text-primary); font-size: 2.25rem; font-weight: var(--font-weight-bold); line-height: 1.1; overflow-wrap: anywhere; }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm); margin-bottom: var(--spacing-lg); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .by { color: var(--text-primary); font-weight: var(--font-weight-semibold); }
+  .link { padding: 0; border: none; background: none; font: inherit; cursor: pointer; }
+  .by.link { font-weight: var(--font-weight-semibold); }
+  .link:hover { text-decoration: underline; }
+  .dot { color: var(--text-subdued); }
+  .actions { display: flex; align-items: center; gap: var(--spacing-md); }
+  .play { display: inline-flex; align-items: center; gap: var(--spacing-sm); padding: var(--spacing-sm) var(--spacing-xl); font-size: var(--font-size-md); }
+  .left { display: flex; gap: 4px; }
+  .fab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    border: none;
+    border-radius: var(--radius-full);
+    background: var(--accent-primary);
+    box-shadow: var(--shadow-md);
+    color: var(--text-on-accent, #000);
+    cursor: pointer;
+  }
+  .fab:active { transform: scale(0.95); }
+  .about { padding: var(--spacing-sm) var(--spacing-lg); }
+  .about p { margin: 0; color: var(--text-secondary); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
+  .about .short { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
+  .small { min-height: 40px; color: var(--text-primary); font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); }
+  h2 { margin: var(--spacing-md) var(--spacing-lg) var(--spacing-xs); color: var(--text-primary); font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); }
+  ol { margin: 0; padding: 0 var(--spacing-md) var(--spacing-lg); list-style: none; }
+  li { display: flex; align-items: center; border-radius: var(--radius-sm); }
+  li:hover { background: var(--bg-elevated); }
+  .row { display: flex; flex: 1; align-items: center; gap: var(--spacing-md); min-width: 0; min-height: 56px; padding: var(--spacing-xs) var(--spacing-sm); border: none; background: none; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; }
+  .no { display: flex; justify-content: center; flex-shrink: 0; width: 24px; color: var(--text-subdued); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
+  .busy { opacity: 0.4; }
+  .name { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; font-size: 0.9375rem; font-weight: var(--font-weight-medium); }
+  .name small { color: var(--text-secondary); font-size: var(--font-size-sm); font-weight: normal; }
+  .time { color: var(--text-subdued); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+  .now .name > :first-child, .now .no { color: var(--accent-primary); }
+  .done .name > :first-child { color: var(--text-secondary); }
+  .more { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 44px; height: 44px; border: none; background: none; color: var(--text-subdued); cursor: pointer; }
+  .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :global(html.layout-mobile) .top { height: calc(56px + var(--safe-area-top, 0px)); padding-top: var(--safe-area-top, 0px); }
+  :global(html.layout-mobile) header { flex-direction: column; gap: var(--spacing-md); padding: calc(56px + var(--safe-area-top, 0px) + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm); }
+  :global(html.layout-mobile) .art { align-self: center; width: 180px; height: 180px; }
+  :global(html.layout-mobile) .info { width: 100%; }
+  :global(html.layout-mobile) .kind { display: none; }
+  :global(html.layout-mobile) h1 { font-size: 1.375rem; line-height: 1.2; }
+  :global(html.layout-mobile) .meta { margin-bottom: var(--spacing-sm); }
+  :global(html.layout-mobile) .actions { justify-content: space-between; width: 100%; }
+  :global(html.layout-mobile) .about { padding: var(--spacing-sm) var(--spacing-md); }
+  :global(html.layout-mobile) h2 { margin-inline: var(--spacing-md); }
+  :global(html.layout-mobile) ol { padding: 0 var(--spacing-xs) calc(var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px) + var(--spacing-md)); }
+</style>
