@@ -712,6 +712,8 @@ impl AudioEngine {
             info.started = Instant::now();
         }
         self.paused_flag.store(true, Ordering::Relaxed);
+        // a track still being opened has no slot to pause: it starts paused instead
+        self.pending_paused = self.current_info.is_some() && self.decision.current().is_none();
         self.paused_at = Some(self.gated_clock.now());
         if self.paused_since.is_none() {
             self.paused_since = Some(Instant::now());
@@ -744,6 +746,7 @@ impl AudioEngine {
             info.started = Instant::now();
         }
         self.paused_flag.store(false, Ordering::Relaxed);
+        self.pending_paused = false;
         self.exclusive_idle_deadline = None;
 
         if let Some(paused_at) = self.paused_at.take() {

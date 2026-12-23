@@ -1461,6 +1461,8 @@ export async function pause(): Promise<void> {
         } else if (get(activeBackend) === 'native') {
             _awaitingNativeStreamReady = false;
             await nativeAudioPause();
+            // one paused while it opens says nothing more until it is resumed
+            isTrackLoading.set(false);
             _stopReckoning(get(currentTime));
         }
         isPlaying.set(false);

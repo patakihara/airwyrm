@@ -128,18 +128,25 @@ export async function seekItem(time: number): Promise<void> {
     if (within >= 0 && within < length && !get(isTrackLoading)) return seek(within / length);
     const file = filesOf(key).find((f) => time < f.end);
     if (!file) return playItem(key, { at: Math.max(0, time) });
-    if (!get(isPlaying) && !get(isTrackLoading)) pauseOnceStarted();
+    if (pausing || (!get(isPlaying) && !get(isTrackLoading))) pauseOnceStarted();
     playFromQueue(file.index, Math.max(0, time - file.start));
 }
 
-/** Another file starts by playing. One moved to while paused stays paused. */
+let pausing = false;
+
+/** Another file starts by playing. One moved to while paused stays paused, and the engine opens it so. */
 function pauseOnceStarted(): void {
+    if (pausing) return;
+    pausing = true;
+    const key = get(playingKey);
     let first = true;
     const stop = isPlaying.subscribe((playing) => {
         if (first || !playing) return;
-        queueMicrotask(() => {
+        queueMicrotask(async () => {
             stop();
-            void pause();
+            // another thing chosen meanwhile plays
+            if (get(playingKey) === key) await pause();
+            pausing = false;
         });
     });
     first = false;
