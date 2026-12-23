@@ -37,11 +37,11 @@ A new screen or store is only for what Audion has no place for. A merge that is 
    1. **Home, Library and Discover hold what Auralis has,** and the Listen tab goes. Built.
    2. **Shelves on Home that recommend** (from M4): Up next, quick picks, and things not in the library, each card
       with its reason. They start from ready-made "people also liked" lists, ranked simply. Customize lists them too. Built.
-6. **Playback speed.** The native engine has none, and it tracks the position by the clock, so both change.
-7. **Android Auto:** Books and Podcasts tabs, and 30-second skips.
+6. **Skips by time and playback speed,** which Sofia asked for on 24 December 2026. Built.
+7. **Android Auto:** Books and Podcasts tabs.
 8. **Smarter Browse** (the rest of M4): listening history, previews, and learning from skips and finishes.
 
-Each step from 6 on waits for a yes.
+Each step from 7 on waits for a yes.
 
 ## How Auralis fits into Audion
 
@@ -76,7 +76,14 @@ Each step from 6 on waits for a yes.
 - **Changes to Audion's engine:** it seeks by seconds; it keeps its place when it reopens the output after a
   pause of a minute; a file it saved on disk no longer shows a stopped clock; and it tries Opus when the codec is
   refused, as an Auralis address has no extension to know it by.
-- **Changes to its Android side:** earbuds' play and pause keys work, and their Next moves one chapter, not two steps.
+- **Changes to its Android side:** earbuds' play and pause keys work, and one press of Next is one step, not two.
+- **In a book or an episode, Next and Back skip** 30 seconds forward and 15 back, wherever they are pressed: on each
+  screen, in the notification, on the lock screen and on a headset. `play.ts` does it for all of them. A skip goes on into the
+  next file of a book, stops at the book's ends, and adds to one that has not landed yet. The chapter list and the
+  arrows beside the chapter's name change chapter. Music keeps its next and previous song.
+- **Speed keeps the pitch** (`audio/stretch.rs`), from 0.8× to 3×. Books and podcasts share one that is remembered; music's own
+  starts at 1× each time. The stretch sits behind the point where the engine counts what has played, so only what
+  reckons a position from the clock has to know the speed.
 - **Known fault:** a jump into the last few seconds of a streamed song ends it. The engine's WebM reader stops there
   after such a jump, though playing through to the end works.
 
