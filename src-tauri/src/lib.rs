@@ -4,6 +4,7 @@
 mod commands;
 mod db;
 mod android_auto;
+mod auralis;
 #[cfg(any(desktop, target_os = "ios"))]
 mod integrations;
 mod scanner;
@@ -256,7 +257,7 @@ fn redact_deep_link_url(url_str: &str) -> String {
                     .query_pairs()
                     .map(|(k, v)| {
                         let k_str = k.into_owned();
-                        if matches!(k_str.as_str(), "access_token" | "refresh_token" | "token") {
+                        if matches!(k_str.as_str(), "access_token" | "refresh_token" | "token" | "code") {
                             (k_str, "[REDACTED]".to_string())
                         } else {
                             (k_str, v.into_owned())
@@ -271,10 +272,18 @@ fn redact_deep_link_url(url_str: &str) -> String {
     }
 }
 
+fn is_app_link(url: &str) -> bool {
+    url.starts_with("audion://") || auralis::is_callback(url)
+}
+
 /// Handle a deep link URL â€” extract tokens, store them, fetch profile, trigger sync.
 /// Called from both the deep-link event listener (macOS) and the single-instance
 /// callback (Windows/Linux).
 fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
+    if auralis::is_callback(url_str) {
+        auralis::finish_sign_in(url_str);
+        return;
+    }
     tracing::info!("Processing deep link: {}", redact_deep_link_url(url_str));
 
     let url = match url::Url::parse(url_str) {
@@ -850,7 +859,7 @@ pub fn run() {
             let redacted_argv: Vec<String> = argv
                 .iter()
                 .map(|arg| {
-                    if arg.starts_with("audion://") {
+                    if is_app_link(arg) {
                         redact_deep_link_url(arg)
                     } else {
                         arg.clone()
@@ -864,7 +873,7 @@ pub fn run() {
 
             // On Windows/Linux, deep links arrive as command-line arguments
             for arg in argv.iter().skip(1) {
-                if arg.starts_with("audion://") {
+                if is_app_link(arg) {
                     handle_deep_link_url(app, arg);
                 } else if is_associated_audio_file(arg) {
                     handle_open_file(app, arg);
@@ -1068,6 +1077,7 @@ pub fn run() {
                     tracing::info!("Library watcher started");
                 });
             }
+            auralis::start(app.handle());
             app.manage(commands::listenbrainz::ListenBrainzState::new());
             {
                 let subsonic_state = commands::subsonic::SubsonicState::new();
@@ -1219,7 +1229,7 @@ pub fn run() {
                             urls.iter().map(|u| redact_deep_link_url(u)).collect();
                         tracing::info!("Deep link event received: {:?}", redacted);
                         for url_str in &urls {
-                            if url_str.starts_with("audion://") {
+                            if is_app_link(&url_str) {
                                 handle_deep_link_url(&app_handle, url_str);
                             }
                         }
@@ -1240,7 +1250,7 @@ pub fn run() {
                     tracing::info!("App started with deep link: {:?}", redacted);
                     for url in &urls {
                         let url_str = url.to_string();
-                        if url_str.starts_with("audion://") {
+                        if is_app_link(&url_str) {
                             handle_deep_link_url(app.handle(), &url_str);
                         }
                     }
@@ -1719,6 +1729,12 @@ pub fn run() {
                     // Subsonic commands
                     commands::subsonic_save_config,
                     commands::subsonic_get_config,
+                    auralis::auralis_status,
+                    auralis::auralis_sign_in,
+                    auralis::auralis_sign_out,
+                    auralis::auralis_request,
+                    auralis::auralis_play,
+                    auralis::auralis_webview_plays,
                     commands::subsonic_test_connection,
                     commands::subsonic_ping,
                     commands::subsonic_get_indexes,
@@ -2027,6 +2043,12 @@ pub fn run() {
                     // Subsonic commands
                     commands::subsonic_save_config,
                     commands::subsonic_get_config,
+                    auralis::auralis_status,
+                    auralis::auralis_sign_in,
+                    auralis::auralis_sign_out,
+                    auralis::auralis_request,
+                    auralis::auralis_play,
+                    auralis::auralis_webview_plays,
                     commands::subsonic_test_connection,
                     commands::subsonic_ping,
                     commands::subsonic_get_indexes,

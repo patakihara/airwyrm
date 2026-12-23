@@ -552,11 +552,11 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 }
                 override fun onSkipToPrevious() {
                     evaluateJs("window.__audionMediaAction?.('previous')")
-                    AudionLibraryBridge.previous()
+                    if (webViewRef == null) AudionLibraryBridge.previous()
                 }
                 override fun onSkipToNext() {
                     evaluateJs("window.__audionMediaAction?.('next')")
-                    AudionLibraryBridge.next()
+                    if (webViewRef == null) AudionLibraryBridge.next()
                 }
                 override fun onStop() {
                     evaluateJs("window.__audionMediaAction?.('stop')")
@@ -644,6 +644,9 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         val positionMs = parseTimeToMillis(currentTime) ?: PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN
         val stateBuilder = PlaybackStateCompat.Builder()
             .setActions(
+                // earbuds send play and pause as keys of their own, and Android drops a key that is not listed
+                PlaybackStateCompat.ACTION_PLAY or
+                PlaybackStateCompat.ACTION_PAUSE or
                 PlaybackStateCompat.ACTION_PLAY_PAUSE or
                 PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
                 PlaybackStateCompat.ACTION_SKIP_TO_NEXT or

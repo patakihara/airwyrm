@@ -92,7 +92,6 @@ pub struct AudioEngine {
     pub preload_abort: Arc<AtomicBool>,
 
     pub pending_seek: Option<Duration>,
-    pub pending_seek_fraction: Option<f64>,
     pub pending_paused: bool,
     pub pending_track_advanced: bool,
 
@@ -484,7 +483,6 @@ impl AudioEngine {
                 play_abort: Arc::new(AtomicBool::new(false)),
                 preload_abort: Arc::new(AtomicBool::new(false)),
                 pending_seek: None,
-                pending_seek_fraction: None,
                 pending_paused: false,
                 pending_track_advanced: false,
                 gated_clock,
@@ -582,7 +580,6 @@ impl AudioEngine {
         self.paused_at = None;
         self.pending_track_advanced = false;
         self.pending_seek = None;
-        self.pending_seek_fraction = None;
         self.pending_paused = false;
         // 0 is never a real generation (generation_counter is pre-incremented before use)
         // so this can't accidentally match a genuinely in-flight preload result
@@ -644,16 +641,16 @@ impl AudioEngine {
     /// re-deriving target_frame from the current clock and the new seek position restores
     /// the invariant: clock_now - target_frame == seek position again, exactly as if the
     /// track had been playing from that position all along
-    pub fn seek(&mut self, position_fraction: f64) -> Result<(), String> {
+    pub fn seek_absolute(&mut self, position_secs: f64) -> Result<(), String> {
+        let pos = Duration::try_from_secs_f64(position_secs.max(0.0)).map_err(|e| e.to_string())?;
         let info = self.current_info.as_mut().ok_or("No track loaded")?;
 
         let Some(current) = self.decision.current() else {
-            self.pending_seek_fraction = Some(position_fraction.clamp(0.0, 1.0));
+            self.pending_seek = Some(pos);
             return Ok(());
         };
 
-        let duration = info.duration.ok_or("Track duration unknown")?;
-        let pos = Duration::from_secs_f64(duration.as_secs_f64() * position_fraction.clamp(0.0, 1.0));
+        let pos = info.duration.map_or(pos, |duration| pos.min(duration));
 
         let _ = current.handle.seek_tx.send(pos);
 
@@ -664,7 +661,7 @@ impl AudioEngine {
             .target_frame
             .store(clock_now.saturating_sub(seek_frames), Ordering::Release);
 
-        // seek() just re-anchored target_frame to "clock_now - seek_frames"
+        // seek_absolute() just re-anchored target_frame to "clock_now - seek_frames"
         // i.e. exactly the position playback would be at if it resumed this instant
         // if we're currently paused, that anchor is now current as of clock_now, not as of
         // the original pause() call
@@ -683,22 +680,14 @@ impl AudioEngine {
         Ok(())
     }
 
-    /// same as seek(),
-    /// but takes an absolute position in seconds rather than a 0.0-1.0 fraction =>
-    /// added for android_auto's jni bridge
-    pub fn seek_absolute(&mut self, position_secs: f64) -> Result<(), String> {
-        let duration = self
-            .current_info
-            .as_ref()
-            .and_then(|info| info.duration)
-            .ok_or("No track loaded or duration unknown")?;
-
-        let duration_secs = duration.as_secs_f64();
-        if duration_secs <= 0.0 {
-            return Err("Track duration is zero".to_string());
-        }
-
-        self.seek((position_secs / duration_secs).clamp(0.0, 1.0))
+    /// where the current track is: `TrackInfo` counts by the clock, which runs on through a pause
+    pub fn position_secs(&self) -> Option<f64> {
+        let info = self.current_info.as_ref()?;
+        Some(if self.paused_flag.load(Ordering::Relaxed) {
+            info.offset.as_secs_f64()
+        } else {
+            info.position_secs()
+        })
     }
 
     /// pauses both gated slots, not just current
@@ -709,8 +698,9 @@ impl AudioEngine {
     /// GatedSource is already silent, and paused gating takes priority over the
     /// target-frame check either way (see gated.rs), so this never causes it to start early or skip ahead
     pub fn pause(&mut self) {
+        let position = self.position_secs();
         if let Some(ref mut info) = self.current_info {
-            info.offset = Duration::from_secs_f64(info.position_secs());
+            info.offset = Duration::from_secs_f64(position.unwrap_or(0.0));
             info.started = Instant::now();
         }
         self.paused_flag.store(true, Ordering::Relaxed);
@@ -799,7 +789,6 @@ impl AudioEngine {
 
         self.pending_track_advanced = false;
         self.pending_seek = None;
-        self.pending_seek_fraction = None;
         self.pending_paused = false;
 
         tracing::info!("[AUDIO] Stopped");
@@ -1113,7 +1102,7 @@ impl AudioEngine {
             None
         } else {
             self.current_info.as_ref().map(|info| {
-                (info.path.clone(), Duration::from_secs_f64(info.position_secs()))
+                (info.path.clone(), Duration::from_secs_f64(self.position_secs().unwrap_or(0.0)))
             })
         };
         let was_paused = self.paused_flag.load(Ordering::Relaxed);
@@ -1245,7 +1234,6 @@ impl AudioEngine {
         if let Some((out_path, out_pos_frames, in_path, in_pos_frames, fade_elapsed_frames, fade_total_frames)) = mid_crossfade {
             new_engine.pending_track_advanced = false;
             new_engine.pending_seek = None;
-            new_engine.pending_seek_fraction = None;
             new_engine.pending_paused = false;
             new_engine.paused_flag.store(false, Ordering::Relaxed);
 
@@ -1297,8 +1285,8 @@ impl AudioEngine {
             );
         } else if let Some((path, position)) = snapshot {
             new_engine.pending_track_advanced = false;
-            new_engine.pending_seek = None;
-            new_engine.pending_seek_fraction = None;
+            // the reopened file starts here, and is counted from here: from zero, the place in it was lost
+            new_engine.pending_seek = Some(position);
             new_engine.pending_paused = false;
             new_engine.paused_flag.store(false, Ordering::Relaxed);
 

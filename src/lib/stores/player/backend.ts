@@ -40,7 +40,7 @@ import {
     togglePlay, pause, resume, setPlayerNativeAudioUsed,
     getPlayerNativeAudioUsed, incrementPlayerNativeErrorCount,
     resetPlayerNativeErrorCount,
-    PLAYER_NATIVE_ERROR_FALLBACK_THRESHOLD, fallbackCurrentTrackToHtml5, syncPlayerQueue,
+    PLAYER_NATIVE_ERROR_FALLBACK_THRESHOLD, noteNativeStreamStarted, fallbackCurrentTrackToHtml5, syncPlayerQueue,
     trySkipOnPlaybackError, resetPlaybackErrorSkipCount,
     isAwaitingNativeStreamReady, clearNativeStreamAwaiting, onNativeStreamReady,
     retryCurrentStreamTrackOnNative, recordStreamFallback,
@@ -222,6 +222,7 @@ export async function initAudioBackend(): Promise<void> {
                     if (secs > 0 && !isNaN(secs)) duration.set(secs);
                 }
             } else if (event.type === 'StateChanged') {
+                noteNativeStreamStarted();
                 if (get(activeBackend) !== 'native') return;
                 onNativeStreamReady(event.data.position);
                 if (event.data.position === 0) {

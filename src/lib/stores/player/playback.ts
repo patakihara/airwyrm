@@ -76,6 +76,8 @@ let _activeLoadAbort: AbortController | null = null;
 let _playStartTime: number = 0;
 let _nativeAudioUsed = false;
 let _awaitingNativeStreamReady = false;
+/** The stream asked for last already plays: one saved on disk starts before the request for it returns. */
+let _nativeStreamStarted = false;
 let _nativeErrCount = 0;
 let _autoSkipCount = 0;
 let _errorSkipCount = 0;
@@ -99,6 +101,21 @@ function _withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promis
 
 let _sleepTimerCheck: (() => boolean) | null = null;
 let _sleepTimerExpire: (() => Promise<void>) | null = null;
+
+/**
+ * What Auralis changes: Next and Back move by chapter in a book, it says what follows a finished item, and a
+ * book or episode that is not loaded, as after a restart, starts where the server says it was left. Each
+ * answers whether it did so.
+ */
+let _itemHooks: {
+    step(direction: 1 | -1): boolean;
+    ended(): boolean;
+    restart(track: Track): boolean;
+} | null = null;
+
+export function registerItemHooks(hooks: NonNullable<typeof _itemHooks>): void {
+    _itemHooks = hooks;
+}
 
 export function registerSleepTimerHooks(check: () => boolean, expire: () => Promise<void>): void {
     _sleepTimerCheck = check;
@@ -655,7 +672,7 @@ async function _resolveCatalogStream(track: Track, audioPath: string | null | un
     // Local files and offline caches MUST ALWAYS take priority: never hijack local audio
     if (track.local_src) return null;
     if (!track.source_type || track.source_type === 'local') return null;
-    if (track.source_type === 'server' || track.source_type === 'subsonic') return null;
+    if (track.source_type === 'server' || track.source_type === 'subsonic' || track.source_type === 'auralis') return null;
     if (track.source_type === 'radio') return null;
     if (!isStreaming(track)) return null;
     if (audioPath && classifyAudioPath(audioPath) === 'local') return null;
@@ -1107,14 +1124,15 @@ export async function playTrack(
                     await nativeAudioSetVolume(vol);
                     if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return false;
 
-                    if (startTime > 0 && track.duration) {
-                        await nativeAudioSeek(startTime / track.duration);
+                    if (startTime > 0) {
+                        await nativeAudioSeek(startTime);
                         if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return false;
                     }
 
                     _schedulePreload();
                     _nativeErrCount = 0;
                     _awaitingNativeStreamReady = true;
+                    if (_nativeStreamStarted) onNativeStreamReady(startTime);
                     return true;
                 };
 
@@ -1128,6 +1146,7 @@ export async function playTrack(
                     try {
                         html5Stop();
                         await _registerTrackStreamHeaders(audioPath, initialHeaders);
+                        _nativeStreamStarted = false;
                         await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
                         if (!(await configureNativePlaybackAfterStart())) return;
                         playedViaNative = true;
@@ -1232,8 +1251,8 @@ export async function playTrack(
                     await nativeAudioSetVolume(vol);
                     if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return;
 
-                    if (startTime > 0 && track.duration) {
-                        await nativeAudioSeek(startTime / track.duration);
+                    if (startTime > 0) {
+                        await nativeAudioSeek(startTime);
                         if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return;
                     }
 
@@ -1353,7 +1372,8 @@ export async function playTrackById(trackId: number): Promise<void> {
 export function playTracks(
     tracks: Track[],
     startIndex: number = 0,
-    context?: PlaybackContext
+    context?: PlaybackContext,
+    startTime: number = 0,
 ): void {
     const currentQueue = get(queue);
 
@@ -1400,7 +1420,7 @@ export function playTracks(
     syncPlayerQueue();
 
     if (tracks.length > 0 && startIndex < tracks.length) {
-        playTrack(tracks[startIndex]);
+        playTrack(tracks[startIndex], false, startTime);
     }
 }
 
@@ -1501,7 +1521,10 @@ export async function resume(): Promise<void> {
         const track = get(currentTrack);
         if (!track) return;
 
-        if (get(currentTime) >= get(duration) && get(duration) > 0) {
+        const ended = get(currentTime) >= get(duration) && get(duration) > 0;
+        if ((ended || get(activeBackend) === 'none') && _itemHooks?.restart(track)) return;
+
+        if (ended) {
             await playTrack(track);
         } else if (get(activeBackend) === 'none') {
             await playTrack(track, false, get(currentTime));
@@ -1531,6 +1554,8 @@ export function nextTrack(): void {
         }
         return;
     }
+
+    if (_itemHooks?.step(1)) return;
 
     const q = get(queue);
     const settings = get(appSettings);
@@ -1563,6 +1588,10 @@ export function nextTrack(): void {
 }
 
 function playRandomFromLibrary(): void {
+    if (_itemHooks?.ended()) {
+        _stopAtQueueEnd();
+        return;
+    }
     const allTracks = get(libraryTracks);
     if (allTracks.length === 0) {
         isPlaying.set(false);
@@ -1595,6 +1624,8 @@ export async function previousTrack(): Promise<void> {
         }
         return;
     }
+
+    if (_itemHooks?.step(-1)) return;
 
     const q = get(queue);
     if (q.length === 0) return;
@@ -1669,7 +1700,7 @@ export async function seek(position: number, previousPositionOverride?: number):
         } else if (get(activeBackend) === 'native') {
             _stopReckoning(targetSecs);
             currentTime.set(targetSecs);
-            await nativeAudioSeek(position);
+            await nativeAudioSeek(targetSecs);
             if (get(isPlaying)) {
                 _startReckoning(targetSecs);
             } else {
@@ -2366,6 +2397,7 @@ export function setPlayerNativeAudioUsed(val: boolean): void { _nativeAudioUsed 
 export function getPlayerNativeAudioUsed(): boolean { return _nativeAudioUsed; }
 export function isAwaitingNativeStreamReady(): boolean { return _awaitingNativeStreamReady; }
 export function clearNativeStreamAwaiting(): void { _awaitingNativeStreamReady = false; }
+export function noteNativeStreamStarted(): void { _nativeStreamStarted = true; }
 export function onNativeStreamReady(positionSecs: number): void {
     const wasAwaiting = _awaitingNativeStreamReady;
     _awaitingNativeStreamReady = false;

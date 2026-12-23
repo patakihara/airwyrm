@@ -1,6 +1,7 @@
 import { get } from 'svelte/store';
 import { activeBackend, currentTrack, isPlaying, togglePlay, nextTrack, previousTrack, currentTime, duration, shuffle, repeat, toggleShuffle, cycleRepeat, playTrackById } from '$lib/stores/player';
 import { nativeAudioStop } from '$lib/services/native-audio';
+import { catchUpReckoning } from '$lib/stores/player/reckoning';
 import { html5Stop } from '$lib/services/html5-audio';
 import { resolveTrackCover } from '$lib/stores/library';
 import { formatDuration } from '$lib/api/tauri';
@@ -72,6 +73,7 @@ export async function initAndroidNotification() {
     // Setup action handler (called from Android)
     window.__audionMediaAction = (action) => {
         console.log('[Android Notification] Action received:', action);
+        catchUpReckoning();
         switch (action) {
             case 'playPause':
                 togglePlay();

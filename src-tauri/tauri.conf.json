@@ -209,13 +209,15 @@
     "deep-link": {
       "desktop": {
         "schemes": [
-          "audion"
+          "audion",
+          "auralis"
         ]
       },
       "mobile": [
         {
           "scheme": [
-            "audion"
+            "audion",
+            "auralis"
           ],
           "appLink": false
         }

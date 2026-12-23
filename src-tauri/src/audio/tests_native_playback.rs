@@ -404,7 +404,7 @@ fn native_crossfade_actually_overlaps_before_natural_end() {
 /// regression test: a single seek() mid-playback must not silently disable auto-crossfade for the rest of the track
 /// position_frames() is clock_now - target_frame,
 /// correct only if target_frame reflects where the decoder actually is => seek() must rewrite it, not just jump the decoder
-/// runs the same real play()/preload()/set_crossfade_seconds()/ maybe_auto_crossfade() sequence as the sibling test above, with one engine.seek() inserted shortly after playback starts
+/// runs the same real play()/preload()/set_crossfade_seconds()/ maybe_auto_crossfade() sequence as the sibling test above, with one engine.seek_absolute() inserted shortly after playback starts
 #[test]
 fn native_crossfade_still_fires_after_a_seek() {
     let _guard = DEVICE_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
@@ -450,10 +450,10 @@ fn native_crossfade_still_fires_after_a_seek() {
     // let it play for real for a moment, like a listener would before touching seek
     std::thread::sleep(Duration::from_millis(500));
 
-    // seek to the 50% mark (~7.5s in)
+    // seek about half way in
     engine
-        .seek(0.5)
-        .unwrap_or_else(|e| panic!("seek() failed: {e}"));
+        .seek_absolute(7.5)
+        .unwrap_or_else(|e| panic!("seek_absolute() failed: {e}"));
 
     let current_target_after_seek = engine
         .decision

@@ -162,10 +162,10 @@ export async function nativeAudioSetVolume(volume: number): Promise<void> {
 }
 
 /**
- * Seek to position (0.0 to 1.0 as fraction of duration)
+ * Seek to a time in the file. Seconds, as the engine's idea of the file's length can differ from ours.
  */
-export async function nativeAudioSeek(position: number): Promise<void> {
-    await invoke('audio_seek', { position });
+export async function nativeAudioSeek(seconds: number): Promise<void> {
+    await invoke('audio_seek', { seconds });
 }
 
 /**

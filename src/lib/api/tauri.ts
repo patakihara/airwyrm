@@ -174,6 +174,7 @@ export interface Track {
     source_type?: string | null;  // 'local', 'tidal', 'url'
     external_id?: string | null;  // Source-specific ID
     local_src?: string | null; // Local file path for offline playback
+    spoken?: boolean; // A book or an episode: no lyrics are looked for
     disc_number?: number | null;
     genre?: string | null;
     metadata_json?: string | null;

@@ -18,7 +18,7 @@ export {
     seek, setVolume,
     toggleShuffle, cycleRepeat,
     stripFetchedCoversFromPlayer,
-    registerSleepTimerHooks,
+    registerSleepTimerHooks, registerItemHooks,
 } from './playback';
 
 // Queue management

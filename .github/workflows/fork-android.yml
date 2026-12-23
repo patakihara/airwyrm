@@ -19,6 +19,7 @@ jobs:
     env:
       GRADLE_OPTS: -Xmx4096m
       ANDROID_DIR: src-tauri/gen/android
+      AURALIS_SERVER: ${{ secrets.AURALIS_SERVER }}
     steps:
       - uses: actions/checkout@v7
         with:

@@ -71,6 +71,8 @@
   import SkinStudioModal from "$lib/components/settings/SkinStudioModal.svelte";
   import { initSync, destroySync } from "$lib/stores/sync";
   import { initSubsonic } from "$lib/stores/subsonic";
+  import { initAuralis } from "$lib/auralis/api";
+  import { initAuralisPlayback } from "$lib/auralis/play";
   import { browser } from "$app/environment";
   import { onNavigate } from "$app/navigation";
   import { setupI18n } from "$lib/i18n";
@@ -317,6 +319,8 @@
 
     // Load Subsonic config from app-data disk into store
     await initSubsonic();
+    await initAuralis();
+    initAuralisPlayback();
 
     // forward console output into the backend's unified log file
     // (no-ops outside Tauri)

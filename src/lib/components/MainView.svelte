@@ -54,6 +54,8 @@
     import Recommendations from "./Recommendations.svelte";
     import MbDiscover from "./MbDiscover.svelte";
     import SubsonicHome from "./SubsonicHome.svelte";
+    import AuralisHome from "$lib/auralis/AuralisHome.svelte";
+    import AuralisItem from "$lib/auralis/AuralisItem.svelte";
     import SubsonicAlbumDetail from "./SubsonicAlbumDetail.svelte";
     import SubsonicArtistDetail from "./SubsonicArtistDetail.svelte";
     import Icon from "$lib/components/Icon.svelte";
@@ -170,6 +172,7 @@
         $navigationHistory.canGoBack &&
         ($currentView.type === "settings" ||
             $currentView.type === "listenbrainz" ||
+            $currentView.type === "auralis-item" ||
             $currentView.type === "subsonic" ||
             $currentView.type === "subsonic-album" ||
             $currentView.type === "subsonic-artist");
@@ -195,6 +198,9 @@
                 return $_("sidebar.likedSongs");
             case "listenbrainz":
                 return $_("sidebar.recommendations");
+            case "auralis":
+            case "auralis-item":
+                return $_("sidebar.listen", { default: "Listen" });
             case "subsonic":
             case "subsonic-album":
             case "subsonic-artist":
@@ -973,7 +979,7 @@
     {/if}
 
     <div class="view-transition-container">
-        {#key `${$currentView.type}:${$currentView.id ?? ""}:${$currentView.name ?? ""}:${$currentView.subsonicId ?? ""}:${isSearching}`}
+        {#key `${$currentView.type}:${$currentView.id ?? ""}:${$currentView.name ?? ""}:${$currentView.subsonicId ?? $currentView.itemKey ?? ""}:${isSearching}`}
             <div
                 class="transition-wrapper"
                 in:pageIn
@@ -1183,6 +1189,14 @@
                 {:else if $currentView.type === "discover"}
                     <div class="view-container no-padding">
                         <MbDiscover />
+                    </div>
+                {:else if $currentView.type === "auralis"}
+                    <div class="view-container no-padding">
+                        <AuralisHome />
+                    </div>
+                {:else if $currentView.type === "auralis-item"}
+                    <div class="view-container no-padding">
+                        <AuralisItem key={$currentView.itemKey ?? ""} />
                     </div>
                 {:else if $currentView.type === "subsonic"}
                     <div class="view-container no-padding">

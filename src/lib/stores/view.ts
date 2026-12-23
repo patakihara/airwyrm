@@ -18,6 +18,8 @@ export type ViewType =
     | 'settings'
     | 'listenbrainz'
     | 'discover'
+    | 'auralis'
+    | 'auralis-item'
     | 'subsonic'
     | 'subsonic-album'
     | 'subsonic-artist';
@@ -29,6 +31,7 @@ export interface ViewState {
     query?: string;    // For discovery search
     subsonicId?: string;   // For subsonic album/artist detail views
     subsonicName?: string; // Display name for subsonic detail views
+    itemKey?: string;      // For an Auralis item's page
 }
 
 export const navDirection = writable<'forward' | 'back'>('forward');
@@ -60,6 +63,8 @@ const KNOWN_VIEW_TYPES: ReadonlySet<ViewType> = new Set<ViewType>([
     'settings',
     'listenbrainz',
     'discover',
+    'auralis',
+    'auralis-item',
     'subsonic',
     'subsonic-album',
     'subsonic-artist',
@@ -149,7 +154,8 @@ currentView.subscribe(view => {
         current.type === view.type &&
         current.id === view.id &&
         current.name === view.name &&
-        current.subsonicId === view.subsonicId) {
+        current.subsonicId === view.subsonicId &&
+        current.itemKey === view.itemKey) {
         return;
     }
 
@@ -249,6 +255,14 @@ export function goToListenBrainz(): void {
 
 export function goToDiscover(query?: string): void {
     currentView.set({ type: 'discover', query });
+}
+
+export function goToAuralis(): void {
+    currentView.set({ type: 'auralis' });
+}
+
+export function goToAuralisItem(itemKey: string): void {
+    currentView.set({ type: 'auralis-item', itemKey });
 }
 
 export function goToSubsonic(): void {

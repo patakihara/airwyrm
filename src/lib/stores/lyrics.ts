@@ -1104,10 +1104,10 @@ export function initLyricsSync(): void {
         selectedSource.set(null);
 
         if (track) {
-            if (get(appSettings).lyricsAutoFetch) {
+            if (get(appSettings).lyricsAutoFetch && !track.spoken) {
                 fetchLyricsForTrack();
             } else {
-                // Auto-fetch disabled: clear stale lyrics but don't search
+                // Auto-fetch disabled, or nothing sung: clear stale lyrics but don't search
                 lyricsData.set(null);
                 lyricsError.set(null);
                 availableSources.set([]);

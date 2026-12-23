@@ -58,6 +58,14 @@ export function _stopReckoning(snapshotSecs?: number): void {
     }
 }
 
+/** The ticker rests while the window is hidden. This brings `currentTime` up to now. */
+export function catchUpReckoning(): void {
+    if (!_reckoningActive) return;
+    const dur = get(duration);
+    const pos = _reckoningOffset + (performance.now() - _reckoningStartedAt) / 1000;
+    currentTime.set(dur > 0 ? Math.min(pos, dur) : pos);
+}
+
 export function _correctReckoning(confirmedSecs: number): void {
     // snap the baseline to the backend-confirmed position if the drift exceeds 1 second
     const estimated = _reckoningOffset + (performance.now() - _reckoningStartedAt) / 1000;
@@ -165,10 +173,7 @@ isWindowHidden.subscribe((hidden) => {
     } else {
         clearHtml5HiddenTimer();
         if (_reckoningActive && _reckoningRafId === null) {
-            const elapsed = (performance.now() - _reckoningStartedAt) / 1000;
-            const dur = get(duration);
-            const pos = _reckoningOffset + elapsed;
-            currentTime.set(dur > 0 ? Math.min(pos, dur) : pos);
+            catchUpReckoning();
             _reckoningLastStoreUpdate = 0;
             _reckoningRafId = requestAnimationFrame(_reckoningTick);
         }
