@@ -183,8 +183,8 @@
   {#if notInTauri}
     <div class="loading-screen">
       <div class="logo">
-        <img src="/logo.png" alt={$_('app.logoAlt', { default: 'airwyrm logo' })} width="48" height="48" />
-        <span>airwyrm</span>
+        <img src="/logo.png" alt={$_('app.logoAlt', { default: 'Airwyrm logo' })} width="48" height="48" />
+        <span>Airwyrm</span>
       </div>
       <p
         style="color: var(--text-primary); font-size: 1.1rem; margin-top: 1rem;"
@@ -203,12 +203,12 @@
       <div class="logo">
         <img
           src="/logo.png"
-          alt={$_('app.logoAlt', { default: 'airwyrm logo' })}
+          alt={$_('app.logoAlt', { default: 'Airwyrm logo' })}
           width="48"
           height="48"
           style="view-transition-name: app-logo-icon;"
         />
-        <span style="view-transition-name: app-logo-text;">airwyrm</span>
+        <span style="view-transition-name: app-logo-text;">Airwyrm</span>
       </div>
       <div class="loading-spinner"></div>
       <p>{$_('app.loadingLibrary')}</p>

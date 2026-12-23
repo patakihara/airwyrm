@@ -161,6 +161,10 @@ export async function nativeAudioSetVolume(volume: number): Promise<void> {
     await invoke('audio_set_volume', { volume });
 }
 
+export async function nativeAudioSetSpeed(speed: number): Promise<void> {
+    await invoke('audio_set_speed', { speed });
+}
+
 /**
  * Seek to a time in the file. Seconds, as the engine's idea of the file's length can differ from ours.
  */

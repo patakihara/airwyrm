@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { chapterAt, chapters, itemTime, skipsByTime, stepChapter } from '$lib/auralis/play';
+  import SpeedButton from "$lib/components/SpeedButton.svelte";
+  import { sleepTimerActive } from "$lib/stores/sleepTimer";
   import { get } from "svelte/store";
   import { _ } from "svelte-i18n";
   import { fade, fly } from "svelte/transition";
@@ -767,6 +770,24 @@
 
         {#if !$lyricsVisible || $isWideMobile}
         <div class="player-controls">
+          {#if $skipsByTime && $chapters.length > 1}
+            {@const now = chapterAt($chapters, $itemTime)}
+            <div class="chapter-row">
+              <button type="button" class="icon-btn" on:click={() => stepChapter(-1)} aria-label={$_('auralis.previousChapter')}>
+                <Icon name="chevron-left" size={20} />
+              </button>
+              <span>{$chapters[now]?.title ?? ''}</span>
+              <button
+                type="button"
+                class="icon-btn"
+                disabled={now >= $chapters.length - 1}
+                on:click={() => stepChapter(1)}
+                aria-label={$_('auralis.nextChapter')}
+              >
+                <Icon name="chevron-right" size={20} />
+              </button>
+            </div>
+          {/if}
           <div class="progress-bar-container">
             <span class="time">{formatDuration(displayCurrentTime)}</span>
             <div
@@ -809,6 +830,9 @@
           </div>
 
           <div class="buttons">
+            {#if $skipsByTime}
+              <SpeedButton class="icon-btn" />
+            {:else}
             <button
               type="button"
               class="icon-btn shuffle-repeat"
@@ -822,13 +846,14 @@
                 </span>
               {/key}
             </button>
+            {/if}
             <button
               type="button"
               class="icon-btn large"
               on:click={previousTrack}
-              aria-label={$_('player.previous')}
+              aria-label={$_($skipsByTime ? 'auralis.back15' : 'player.previous')}
             >
-              <Icon name="skip-back" size={32} />
+              <Icon name={$skipsByTime ? "back-15" : "skip-back"} size={32} />
             </button>
             <button
               type="button"
@@ -850,10 +875,21 @@
               type="button"
               class="icon-btn large"
               on:click={nextTrack}
-              aria-label={$_('player.next')}
+              aria-label={$_($skipsByTime ? 'auralis.forward30' : 'player.next')}
             >
-              <Icon name="skip-forward" size={32} />
+              <Icon name={$skipsByTime ? "forward-30" : "skip-forward"} size={32} />
             </button>
+            {#if $skipsByTime}
+              <button
+                type="button"
+                class="icon-btn"
+                class:active={$sleepTimerActive}
+                on:click={() => (showMobileMenu = true)}
+                aria-label={$_('player.sleepTimer')}
+              >
+                <Icon name="sleep-timer" size={22} />
+              </button>
+            {:else}
             <button
               type="button"
               class="icon-btn shuffle-repeat"
@@ -869,6 +905,7 @@
               {#if $repeat === "one"}<span class="repeat-one-badge">1</span
                 >{/if}
             </button>
+            {/if}
           </div>
         </div>
         {/if}
@@ -2093,6 +2130,25 @@
     min-width: 48px;
     min-height: 48px;
     color: var(--fs-text);
+  }
+
+  .mobile-view .chapter-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    color: var(--fs-text-muted);
+    font-size: 0.85rem;
+  }
+
+  .mobile-view .chapter-row span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mobile-view .icon-btn:disabled {
+    opacity: 0.3;
   }
 
   .mobile-view .icon-btn.active {

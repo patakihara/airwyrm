@@ -1215,7 +1215,7 @@
                 await navigator.share({
                     files: [file],
                     title: `${currentMonthName} Music Recap`,
-                    text: "Check out my airwyrm listening recap",
+                    text: "Check out my Airwyrm listening recap",
                 });
             } else {
                 await copyToClipboard();

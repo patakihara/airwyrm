@@ -7,6 +7,7 @@ import { getAlbumCoverFromTracks, resolveTrackCover } from '$lib/stores/library'
 import { customArtworks, getCustomArtworkSync } from '$lib/stores/customArtwork';
 import type { Track } from '$lib/api/tauri';
 import { invoke } from '@tauri-apps/api/core';
+import { playbackSpeed } from './speed';
 import { activeRemoteDevice } from '$lib/stores/websocket';
 import { throttledRemoteCommand } from './remote';
 import {
@@ -129,6 +130,7 @@ export function initMediaSessionHandlers(): void {
         }
     });
     setHandler('seekbackward', (details) => {
+        if (get(currentTrack)?.spoken) return void _onPrevious();
         const offset = details.seekOffset || 10;
         const cur = get(currentTime);
         const dur = get(duration);
@@ -146,6 +148,7 @@ export function initMediaSessionHandlers(): void {
         }
     });
     setHandler('seekforward', (details) => {
+        if (get(currentTrack)?.spoken) return void _onNext();
         const offset = details.seekOffset || 10;
         const cur = get(currentTime);
         const dur = get(duration);
@@ -258,7 +261,7 @@ export function updateMediaSessionPosition(): void {
         const safePos = Math.max(0, Math.min(pos, dur));
         navigator.mediaSession.setPositionState({
             duration: dur,
-            playbackRate: 1,
+            playbackRate: get(playbackSpeed),
             position: safePos,
         });
     } catch (err) {
@@ -296,10 +299,12 @@ export function dispatchSmtcEvent(payload: { type: string; data?: any }): void {
             void _onSmtcPause();
             break;
         case 'SeekForward':
-            _smtcSeekRelative(10);
+            if (get(currentTrack)?.spoken) _onSmtcNext();
+            else _smtcSeekRelative(10);
             break;
         case 'SeekBackward':
-            _smtcSeekRelative(-10);
+            if (get(currentTrack)?.spoken) void _onSmtcPrevious();
+            else _smtcSeekRelative(-10);
             break;
         case 'SeekByForward':
             _smtcSeekRelative(payload.data.secs);

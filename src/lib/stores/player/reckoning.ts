@@ -3,6 +3,7 @@ import { get } from 'svelte/store';
 import { currentTime, duration, isPlaying, activeBackend, pluginEvents } from './stores';
 import { appSettings } from '$lib/stores/settings';
 import { isWindowHidden } from '$lib/stores/offstage';
+import { playbackSpeed } from './speed';
 
 // How often to push position into Svelte stores (ms).
 // 50ms (20fps update rate) ensures smooth word-by-word lyrics sync without UI jitter.
@@ -11,7 +12,7 @@ const STORE_UPDATE_INTERVAL_MS = 50;
 // =============================================================================
 // DEAD-RECKONING STATE (native backend only)
 // position is computed locally between backend events using:
-//   currentTime = _reckoningOffset + (now - _reckoningStartedAt) / 1000
+//   currentTime = _reckoningOffset + (now - _reckoningStartedAt) / 1000 * speed
 // =============================================================================
 
 let _reckoningOffset: number = 0;
@@ -19,6 +20,9 @@ let _reckoningStartedAt: number = 0;
 let _reckoningActive: boolean = false;
 let _reckoningRafId: number | null = null;
 let _reckoningLastStoreUpdate: number = 0;
+let _speed = 1;
+
+const _reckoned = (): number => _reckoningOffset + ((performance.now() - _reckoningStartedAt) / 1000) * _speed;
 
 // Crossfade flags
 // HTML5 backend owns the "already tried a crossfade for this track" guard locally
@@ -62,14 +66,13 @@ export function _stopReckoning(snapshotSecs?: number): void {
 export function catchUpReckoning(): void {
     if (!_reckoningActive) return;
     const dur = get(duration);
-    const pos = _reckoningOffset + (performance.now() - _reckoningStartedAt) / 1000;
+    const pos = _reckoned();
     currentTime.set(dur > 0 ? Math.min(pos, dur) : pos);
 }
 
 export function _correctReckoning(confirmedSecs: number): void {
     // snap the baseline to the backend-confirmed position if the drift exceeds 1 second
-    const estimated = _reckoningOffset + (performance.now() - _reckoningStartedAt) / 1000;
-    const drift = Math.abs(estimated - confirmedSecs);
+    const drift = Math.abs(_reckoned() - confirmedSecs);
     _reckoningOffset = confirmedSecs;
     _reckoningStartedAt = performance.now();
     if (drift > 1.0) {
@@ -88,8 +91,7 @@ function _reckoningTick(): void {
         return;
     }
     const now = performance.now();
-    const elapsed = (now - _reckoningStartedAt) / 1000;
-    const position = _reckoningOffset + elapsed;
+    const position = _reckoned();
     const dur = get(duration);
 
     // Throttle Svelte store updates — avoids 60fps DOM/CSS rerenders.
@@ -126,6 +128,16 @@ let _onPositionUpdate: (() => void) | null = null;
 export function registerPositionUpdateCallback(cb: () => void): void {
     _onPositionUpdate = cb;
 }
+
+// what has played so far went at the old speed
+playbackSpeed.subscribe((speed) => {
+    if (_reckoningActive) {
+        _reckoningOffset = _reckoned();
+        _reckoningStartedAt = performance.now();
+    }
+    _speed = speed;
+    _onPositionUpdate?.();
+});
 
 function clearHtml5HiddenTimer(): void {
     if (_html5HiddenTimer !== null) {

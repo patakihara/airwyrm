@@ -435,6 +435,12 @@ class MainActivity : TauriActivity() {
   inner class AudioInterface(private val context: Context) {
 
     @JavascriptInterface
+    fun setPlayback(skipsByTime: Boolean, speed: Float) {
+        MediaNotificationService.skipsByTime = skipsByTime
+        MediaNotificationService.playbackSpeed = speed
+    }
+
+    @JavascriptInterface
     fun startNotification(
       title: String,
       artist: String,

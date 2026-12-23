@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { skipsByTime } from '$lib/auralis/play';
+    import SpeedButton from "./SpeedButton.svelte";
     import { _ } from "svelte-i18n";
     import { onMount } from "svelte";
     import { fade, fly } from "svelte/transition";
@@ -568,10 +570,10 @@
                 <button
                     class="icon-btn"
                     on:click={previousTrack}
-                    title={$_('player.previous')}
-                    aria-label={$_('player.previous')}
+                    title={$_($skipsByTime ? 'auralis.back15' : 'player.previous')}
+                    aria-label={$_($skipsByTime ? 'auralis.back15' : 'player.previous')}
                 >
-                    <Icon name="skip-back" size={24} />
+                    <Icon name={$skipsByTime ? "back-15" : "skip-back"} size={24} />
                 </button>
                 <button
                     class="play-btn"
@@ -590,10 +592,10 @@
                 <button
                     class="icon-btn"
                     on:click={nextTrack}
-                    title={$_('player.next')}
-                    aria-label={$_('player.next')}
+                    title={$_($skipsByTime ? 'auralis.forward30' : 'player.next')}
+                    aria-label={$_($skipsByTime ? 'auralis.forward30' : 'player.next')}
                 >
-                    <Icon name="skip-forward" size={24} />
+                    <Icon name={$skipsByTime ? "forward-30" : "skip-forward"} size={24} />
                 </button>
                 <button
                     class="icon-btn btn-repeat"
@@ -740,6 +742,10 @@
                         <div class="device-dot"></div>
                     {/if}
                 </button>
+                {#if $currentTrack}
+                    <SpeedButton class="icon-btn" />
+                {/if}
+
                 <div class="sleep-timer" bind:this={sleepTimerElement}>
                     <button
                         class="icon-btn"

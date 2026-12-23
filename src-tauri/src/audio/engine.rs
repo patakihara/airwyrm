@@ -8,6 +8,7 @@ use super::dsp::{EqSettings, LIMITER_ENABLED_DEFAULT};
 use super::mod_types::{AudioEvent, AudioTelemetry, DeviceList, AudioDeviceInfo, ExclusiveStatus};
 use super::output::{self, OutputSink};
 use super::sources::{ClockAdvancingSource, EqSource, LimiterSource};
+use super::stretch::{StretchSource, MAX_SPEED, MIN_SPEED};
 
 // gated dual source pipeline
 // (gated.rs/dual_track.rs/decision.rs/gated_worker.rs/directive.rs) is the only playback path
@@ -47,8 +48,9 @@ pub struct TrackInfo {
 }
 
 impl TrackInfo {
-    pub fn position_secs(&self) -> f64 {
-        let elapsed = self.offset + self.started.elapsed();
+    /// `speed` is how fast the file has played since `started`.
+    pub fn position_secs(&self, speed: f32) -> f64 {
+        let elapsed = self.offset + self.started.elapsed().mul_f32(speed);
         match self.duration {
             Some(d) => elapsed.as_secs_f64().min(d.as_secs_f64()),
             None => elapsed.as_secs_f64(),
@@ -63,6 +65,8 @@ impl TrackInfo {
 pub struct AudioEngine {
     pub paused_flag: Arc<AtomicBool>,
     pub volume_atomic: Arc<AtomicU32>,
+    /// how fast everything plays, an f32's bits (see stretch.rs)
+    speed: Arc<AtomicU32>,
     pub volume: f32,
     pub eq_tx: Sender<EqSettings>,
     pub eq_settings: EqSettings,
@@ -402,6 +406,7 @@ impl AudioEngine {
 
         let paused_flag = Arc::new(AtomicBool::new(false));
         let volume_atomic = Arc::new(AtomicU32::new(1.0f32.to_bits()));
+        let speed = Arc::new(AtomicU32::new(1.0f32.to_bits()));
         let replay_gain_enabled = Arc::new(AtomicBool::new(true));
         let limiter_enabled = Arc::new(AtomicBool::new(LIMITER_ENABLED_DEFAULT));
         let skip_silence_enabled = Arc::new(AtomicBool::new(false));
@@ -445,6 +450,8 @@ impl AudioEngine {
         // one place every real interleaved sample from every gated track passes through
         // exactly once per pull
         let clocked_src = ClockAdvancingSource::new(gated_mixer_output, Arc::clone(&gated_clock));
+        // outside the clock, so that the clock counts the music's frames and not the output's
+        let clocked_src = StretchSource::new(clocked_src, Arc::clone(&speed));
         if exclusive_active {
             // no EQ, no limiter, no resampling: the chain goes straight to the sink
             attach_chain(&output, clocked_src)?;
@@ -458,6 +465,7 @@ impl AudioEngine {
             Self {
                 paused_flag,
                 volume_atomic,
+                speed,
                 volume: 0.7,
                 eq_tx,
                 eq_settings: eq_settings.clone(),
@@ -686,7 +694,7 @@ impl AudioEngine {
         Some(if self.paused_flag.load(Ordering::Relaxed) {
             info.offset.as_secs_f64()
         } else {
-            info.position_secs()
+            info.position_secs(self.speed())
         })
     }
 
@@ -813,6 +821,21 @@ impl AudioEngine {
         let clamped = v.clamp(0.0, 1.0);
         self.volume = clamped;
         self.volume_atomic.store(clamped.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn speed(&self) -> f32 {
+        f32::from_bits(self.speed.load(Ordering::Relaxed))
+    }
+
+    /// the position so far was counted at the old speed, so counting starts again from it
+    pub fn set_speed(&mut self, speed: f32) {
+        let speed = if speed.is_finite() { speed.clamp(MIN_SPEED, MAX_SPEED) } else { 1.0 };
+        let position = self.position_secs();
+        if let (Some(info), Some(position)) = (self.current_info.as_mut(), position) {
+            info.offset = Duration::from_secs_f64(position);
+            info.started = Instant::now();
+        }
+        self.speed.store(speed.to_bits(), Ordering::Relaxed);
     }
 
     pub fn set_eq(&mut self, settings: &EqSettings) {
@@ -1107,6 +1130,7 @@ impl AudioEngine {
         };
         let was_paused = self.paused_flag.load(Ordering::Relaxed);
         let volume = self.volume;
+        let speed = self.speed();
         let repeat_one = self.repeat_one;
         let replay_gain_enabled = self.replay_gain_enabled.load(Ordering::Relaxed);
         let limiter_enabled = self.limiter_enabled.load(Ordering::Relaxed);
@@ -1206,6 +1230,7 @@ impl AudioEngine {
         );
 
         new_engine.set_volume(volume);
+        new_engine.set_speed(speed);
         new_engine.replay_gain_enabled.store(replay_gain_enabled, Ordering::Relaxed);
         new_engine.limiter_enabled.store(limiter_enabled, Ordering::Relaxed);
         new_engine.skip_silence_enabled.store(self.skip_silence_enabled.load(Ordering::Relaxed), Ordering::Relaxed);
@@ -1463,7 +1488,7 @@ mod tests {
             offset: Duration::ZERO,
         };
         assert_eq!(
-            info.position_secs(), 10.0,
+            info.position_secs(1.0), 10.0,
             "position must never exceed the track's own known duration"
         );
     }
@@ -1479,7 +1504,7 @@ mod tests {
             started: Instant::now() - Duration::from_millis(250),
             offset: Duration::from_secs(1),
         };
-        let pos = info.position_secs();
+        let pos = info.position_secs(1.0);
         assert!(
             pos >= 1.2 && pos < 2.0,
             "expected roughly offset(1.0s) + elapsed(~0.25s) with no clamping, got {}",
@@ -1499,7 +1524,7 @@ mod tests {
             started: Instant::now() - Duration::from_secs(3),
             offset: Duration::from_secs(30),
         };
-        let pos = info.position_secs();
+        let pos = info.position_secs(1.0);
         assert!(
             pos >= 32.5 && pos < 34.0,
             "expected roughly offset(30s) + elapsed(~3s), got {}",

@@ -2,12 +2,12 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branding/airwyrm-lockup-on-dark.svg">
-  <img width="520" alt="airwyrm" src="branding/airwyrm-lockup-on-light.svg">
+  <img width="520" alt="Airwyrm" src="branding/airwyrm-lockup-on-light.svg">
 </picture>
 
 <p>
   One Android player for the music, podcasts and audiobooks on an <a href="https://github.com/patakihara/curly-spoon">Auralis</a> server.<br>
-  A fork of <a href="https://github.com/dupitydumb/Audion">Audion</a>, whose own README follows. <a href="PLAN.md">The plan</a> says what airwyrm adds.
+  A fork of <a href="https://github.com/dupitydumb/Audion">Audion</a>, whose own README follows. <a href="PLAN.md">The plan</a> says what Airwyrm adds.
 </p>
 
 

@@ -31,6 +31,9 @@ export {
 // Backend lifecycle
 export { initAudioBackend, cleanupPlayer, shutdownPlayer, openAssociatedFile } from './backend';
 
+// Speed
+export { playbackSpeed, setSpeed, SPEEDS } from './speed';
+
 // Remote
 export { sendRemoteCommand, transferPlayback, resolveRemoteTrackObject, syncRemoteTicker } from './remote';
 

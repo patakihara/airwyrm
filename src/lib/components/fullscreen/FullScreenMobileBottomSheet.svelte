@@ -10,7 +10,7 @@
   } from "$lib/motion";
   import { sheetDragDismiss } from "$lib/actions/sheetDrag";
   import { get } from "svelte/store";
-  import { currentTrack, addToQueue } from "$lib/stores/player";
+  import { currentTrack, addToQueue, playbackSpeed, setSpeed, SPEEDS } from "$lib/stores/player";
   import { toggleFullScreen, isStatsForNerdsOpen } from "$lib/stores/ui";
   import { lyricsData } from "$lib/stores/lyrics";
   import { likedTrackIds, toggleLike } from "$lib/stores/liked";
@@ -270,6 +270,28 @@
         <Icon name="file-text" size={22} />
         <span>{$_('contextMenu.showMoreInfo')}</span>
       </button>
+    {/if}
+
+    <!-- Playback speed -->
+    {#if $currentTrack}
+      <div class="sheet-item-group">
+        <div class="sheet-item-header">
+          <Icon name="activity" size={22} />
+          <span>{$_('player.speed')}</span>
+        </div>
+        <div class="sheet-timer-presets">
+          {#each SPEEDS as speed}
+            <button
+              type="button"
+              class="sheet-timer-btn"
+              class:active={$playbackSpeed === speed}
+              on:click={() => { setSpeed(speed); showMobileMenu = false; }}
+            >
+              {speed}×
+            </button>
+          {/each}
+        </div>
+      </div>
     {/if}
 
     <!-- Sleep Timer -->

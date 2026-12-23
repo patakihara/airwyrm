@@ -255,7 +255,7 @@ export async function html5Preload(
     preloadReady = false;
     preloadReplayGainDb = replayGainDb;
 
-    preloadAudio = new Audio();
+    preloadAudio = atSpeed(new Audio());
     const preloadElement = preloadAudio;
 
     // Wire up events on the preload element
@@ -658,6 +658,20 @@ export function html5Seek(positionRatio: number): void {
     }
 }
 
+let playbackRate = 1;
+
+/** A file loaded later starts at an element's default rate. */
+function atSpeed(audio: HTMLAudioElement): HTMLAudioElement {
+    audio.defaultPlaybackRate = playbackRate;
+    audio.playbackRate = playbackRate;
+    return audio;
+}
+
+export function html5SetSpeed(speed: number): void {
+    playbackRate = speed;
+    for (const audio of [html5Audio, preloadAudio]) if (audio) atSpeed(audio);
+}
+
 /** volume is already converted (logarithmic), not the raw slider value */
 export function html5SetVolume(audioVolume: number): void {
     activeTargetVolume = audioVolume;
@@ -899,7 +913,7 @@ async function playWithDash(blobUrl: string, audioElement: HTMLAudioElement, sta
 
 function getHtml5Audio(): HTMLAudioElement {
     if (!html5Audio && typeof window !== 'undefined') {
-        html5Audio = new Audio();
+        html5Audio = atSpeed(new Audio());
         html5Audio.disableRemotePlayback = true; // prevent WebView2 from registering a duplicate SMTC entry
         setupHtml5AudioListeners(html5Audio);
     }
@@ -953,7 +967,7 @@ function recreateHtml5AudioElement(): HTMLAudioElement {
 
     cleanupHtml5EqGraph();
 
-    html5Audio = new Audio();
+    html5Audio = atSpeed(new Audio());
     html5Audio.disableRemotePlayback = true; // prevent WebView2 from registering a duplicate SMTC entry
     setupHtml5AudioListeners(html5Audio);
     return html5Audio;

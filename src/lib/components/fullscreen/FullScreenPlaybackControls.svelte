@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { skipsByTime } from '$lib/auralis/play';
   import { get } from "svelte/store";
+  import { _ } from "svelte-i18n";
   import { iconPopTransition } from "$lib/motion";
   import {
     progress,
@@ -22,6 +24,7 @@
     setVolume,
   } from "$lib/stores/player";
   import Icon from "$lib/components/Icon.svelte";
+  import SpeedButton from "$lib/components/SpeedButton.svelte";
   import { formatDuration } from "$lib/api/tauri";
   import { appSettings } from "$lib/stores/settings";
 
@@ -218,6 +221,9 @@
   </div>
 
   <div class="desktop-controls">
+    {#if $skipsByTime}
+      <SpeedButton class="control-btn" />
+    {:else}
     <button
       class="control-btn"
       class:track-active={$shuffle}
@@ -231,13 +237,14 @@
         </span>
       {/key}
     </button>
+    {/if}
     <button
       class="control-btn secondary"
       on:click={previousTrack}
-      title="Previous"
-      aria-label="Previous"
+      title={$skipsByTime ? $_('auralis.back15') : "Previous"}
+      aria-label={$skipsByTime ? $_('auralis.back15') : "Previous"}
     >
-      <Icon name="skip-back" size={22} />
+      <Icon name={$skipsByTime ? "back-15" : "skip-back"} size={22} />
     </button>
     <button
       class="control-btn play-pause-main"
@@ -250,10 +257,10 @@
     <button
       class="control-btn secondary"
       on:click={nextTrack}
-      title="Next"
-      aria-label="Next"
+      title={$skipsByTime ? $_('auralis.forward30') : "Next"}
+      aria-label={$skipsByTime ? $_('auralis.forward30') : "Next"}
     >
-      <Icon name="skip-forward" size={22} />
+      <Icon name={$skipsByTime ? "forward-30" : "skip-forward"} size={22} />
     </button>
     <button
       class="control-btn"
@@ -307,6 +314,10 @@
 </div>
 
 <style>
+  .desktop-controls :global(.speed) {
+    width: auto;
+  }
+
   .desktop-playback-area {
     display: flex;
     flex-direction: column;

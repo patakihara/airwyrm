@@ -104,7 +104,7 @@ let _sleepTimerCheck: (() => boolean) | null = null;
 let _sleepTimerExpire: (() => Promise<void>) | null = null;
 
 /**
- * What Auralis changes: Next and Back move by chapter in a book, it says what follows a finished item, and a
+ * What Auralis changes: Next and Back skip by time in a book or an episode, it says what follows a finished item, and a
  * book or episode that is not loaded, as after a restart, starts where the server says it was left. Each
  * answers whether it did so.
  */
@@ -970,7 +970,7 @@ export async function playTrack(
                 return;
             }
             addToast(`No full stream found for "${track.title}" — skipping`, 'warning');
-            nextTrack();
+            playNext();
             return;
         }
 
@@ -1102,7 +1102,7 @@ export async function playTrack(
                         return;
                     }
                     addToast(`No full stream found for "${track.title}" — skipping`, 'warning');
-                    nextTrack();
+                    playNext();
                     return;
                 }
 
@@ -1558,7 +1558,11 @@ export function nextTrack(): void {
     }
 
     if (_itemHooks?.step(1)) return;
+    playNext();
+}
 
+/** The next in the queue, whatever Next means for what is playing. */
+function playNext(): void {
     const q = get(queue);
     const settings = get(appSettings);
 
@@ -1873,7 +1877,7 @@ export function cycleRepeat(): void {
     updateSmtcPlaybackState(get(isPlaying) ? 'playing' : 'paused', { repeatMode });
 }
 
-export function playFromQueue(index: number): void {
+export function playFromQueue(index: number, startTime = 0): void {
     const q = get(queue);
     const currentIdx = get(queueIndex);
     const userCount = get(userQueueCount);
@@ -1888,7 +1892,7 @@ export function playFromQueue(index: number): void {
         }
 
         queueIndex.set(index);
-        playTrack(q[index]);
+        playTrack(q[index], false, startTime);
 
         if (get(shuffle)) {
             const ptr = get(shuffledIndices).indexOf(index);
@@ -2466,7 +2470,7 @@ export function trySkipOnPlaybackError(reason: string): boolean {
     _errorSkipCount += 1;
     _skippingFromError = true;
     addToast(`Skipping track: ${reason}`, 'warning');
-    nextTrack();
+    playNext();
     return true;
 }
 

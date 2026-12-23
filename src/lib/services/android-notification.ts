@@ -1,5 +1,6 @@
-import { get } from 'svelte/store';
-import { activeBackend, currentTrack, isPlaying, togglePlay, nextTrack, previousTrack, currentTime, duration, shuffle, repeat, toggleShuffle, cycleRepeat, playTrackById } from '$lib/stores/player';
+import { derived, get } from 'svelte/store';
+import { skipsByTime } from '$lib/auralis/play';
+import { activeBackend, currentTrack, isPlaying, togglePlay, nextTrack, previousTrack, currentTime, duration, shuffle, repeat, toggleShuffle, cycleRepeat, playTrackById, playbackSpeed } from '$lib/stores/player';
 import { nativeAudioStop } from '$lib/services/native-audio';
 import { catchUpReckoning } from '$lib/stores/player/reckoning';
 import { html5Stop } from '$lib/services/html5-audio';
@@ -9,6 +10,8 @@ import { isAndroid, isTauri } from '$lib/api/tauri';
 import { currentTrackLiked, toggleCurrentTrackLike } from '$lib/stores/liked';
 
 interface AndroidInterface {
+    /** What the next notification goes by: whether Next and Back skip by time, and how fast it plays. */
+    setPlayback(skipsByTime: boolean, speed: number): void;
     startNotification(
         title: string,
         artist: string,
@@ -116,6 +119,11 @@ export async function initAndroidNotification() {
         }
         playTrackById(parseInt(match[1], 10));
     };
+
+    unsubscribers.push(derived([skipsByTime, playbackSpeed], (now) => now).subscribe(([byTime, speed]) => {
+        window.AndroidMediaNotification?.setPlayback(byTime, speed);
+        if (notificationInitialized) pushSessionUpdate();
+    }));
 
     // Subscribe to player state changes
     unsubscribers.push(currentTrack.subscribe(async (track) => {

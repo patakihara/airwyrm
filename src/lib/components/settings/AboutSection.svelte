@@ -101,7 +101,7 @@
           <img src="/logo.png" alt="" width="56" height="56" />
           <div class="about-details">
             <div class="about-version-line">
-              <span class="setting-title" style="font-size: 1.1rem; font-weight: 700;">airwyrm</span>
+              <span class="setting-title" style="font-size: 1.1rem; font-weight: 700;">Airwyrm</span>
               <button
                 type="button"
                 class="about-version-pill"

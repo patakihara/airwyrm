@@ -7,8 +7,8 @@ import { derived, get, writable } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/api/tauri';
 import {
-    activeBackend, currentTime, currentTrack, duration, isPlaying, playTracks, registerItemHooks, seek, shuffle,
-    toggleShuffle,
+    activeBackend, currentTime, currentTrack, duration, isPlaying, isTrackLoading, pause, playbackSpeed, playFromQueue,
+    playTracks, queue, registerItemHooks, seek, shuffle, toggleShuffle,
 } from '$lib/stores/player';
 import { addToast } from '$lib/stores/toast';
 import { artUrl, plan, refKey, type Chapter, type Plan } from './api';
@@ -99,30 +99,81 @@ export async function playItem(key: string, from: { at?: number } = {}): Promise
     }
 }
 
+/** Where the last seek is going, until playback has had time to get there: a skip pressed meanwhile adds to it. */
+let aim: { key: string; time: number; at: number } | null = null;
+
+function here(key: string): number {
+    const settling = aim?.key === key && (get(isTrackLoading) || Date.now() - aim.at < 700);
+    return settling ? aim!.time : get(itemTime);
+}
+
+/** The files of the item playing, as the queue has them. */
+function filesOf(key: string) {
+    return get(queue).flatMap((track, index) => {
+        if (itemOf(track) !== key) return [];
+        const start = offsetOf(track);
+        return [{ index, track, start, end: start + (track.duration ?? 0) }];
+    });
+}
+
 /** Moves to `time` in the whole item playing, in another of its files if need be. */
 export async function seekItem(time: number): Promise<void> {
     const key = get(playingKey);
-    if (!key) return;
-    const start = offsetOf(get(currentTrack));
+    const now = get(currentTrack);
+    if (!key || !now) return;
+    aim = { key, time, at: Date.now() };
+    const start = offsetOf(now);
     const length = get(duration);
     const within = time - start;
-    if (within >= 0 && within < length) await seek(within / length);
-    else await playItem(key, { at: Math.max(0, time) });
+    if (within >= 0 && within < length && !get(isTrackLoading)) return seek(within / length);
+    const file = filesOf(key).find((f) => time < f.end);
+    if (!file) return playItem(key, { at: Math.max(0, time) });
+    if (!get(isPlaying) && !get(isTrackLoading)) pauseOnceStarted();
+    playFromQueue(file.index, Math.max(0, time - file.start));
 }
 
-export const skip = (seconds: number) => seekItem(get(itemTime) + seconds);
+/** Another file starts by playing. One moved to while paused stays paused. */
+function pauseOnceStarted(): void {
+    let first = true;
+    const stop = isPlaying.subscribe((playing) => {
+        if (first || !playing) return;
+        queueMicrotask(() => {
+            stop();
+            void pause();
+        });
+    });
+    first = false;
+}
 
-/** Next and Back move by chapter inside a book. False when that does not apply. */
-function stepChapter(direction: 1 | -1): boolean {
-    const list = get(chapters);
-    const time = get(itemTime);
-    const now = chapterAt(list, time);
-    if (list.length < 2 || now < 0) return false;
-    let to = now + direction;
-    if (direction < 0 && time - list[now].start > 3) to = now;
-    if (to >= list.length) return false;
-    void seekItem(list[Math.max(0, to)].start);
+/** Skips by time through the whole item, and no further than its ends. */
+export async function skip(seconds: number): Promise<void> {
+    const key = get(playingKey);
+    if (!key) return;
+    const from = here(key);
+    const end = Math.max(...filesOf(key).map((f) => f.end)) - 1;
+    const to = seconds < 0 ? Math.max(0, from + seconds) : Math.max(from, Math.min(end, from + seconds));
+    await seekItem(to);
+}
+
+/** Whether Next and Back skip by time now, as they do in a book or an episode, and not by song. */
+export const skipsByTime = derived(currentTrack, (track) => track?.spoken === true && itemOf(track) !== null);
+
+function stepByTime(direction: 1 | -1): boolean {
+    if (!get(skipsByTime)) return false;
+    void skip(direction > 0 ? 30 : -15);
     return true;
+}
+
+/** To the next chapter, or to the start of this one and then the one before. */
+export function stepChapter(direction: 1 | -1): void {
+    const key = get(playingKey);
+    if (!key) return;
+    const list = get(chapters);
+    const time = here(key);
+    const now = chapterAt(list, time);
+    let to = now + direction;
+    if (direction < 0 && now >= 0 && time - list[now].start > 3) to = now;
+    if (to < list.length) void seekItem(list[Math.max(0, to)].start);
 }
 
 /** Plays the book or episode `track` belongs to from where it was left, as its queue does not know. */
@@ -143,7 +194,7 @@ function playNextItem(): boolean {
 }
 
 export function initAuralisPlayback(): void {
-    registerItemHooks({ step: stepChapter, ended: playNextItem, restart });
+    registerItemHooks({ step: stepByTime, ended: playNextItem, restart });
     reportWebviewPlayback();
 }
 
@@ -159,6 +210,7 @@ function reportWebviewPlayback(): void {
         last = Date.now();
         void invoke('auralis_webview_plays', {
             url: here && !track.local_src ? streamUrl(track.path) : null, position: get(currentTime), playing: here && get(isPlaying),
+            speed: get(playbackSpeed),
         }).catch(() => {});
     };
     activeBackend.subscribe(tell);

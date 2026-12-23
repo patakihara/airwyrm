@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { skipsByTime } from '$lib/auralis/play';
   import { _ } from "svelte-i18n";
   import { onDestroy, tick } from "svelte";
   import { get } from "svelte/store";
@@ -685,7 +686,7 @@
             style="opacity: {Math.min(1, Math.abs(dragX) / 56)}"
             aria-hidden="true"
           >
-            <Icon name={dragX < 0 ? "skip-forward" : "skip-back"} size={18} />
+            <Icon name={$skipsByTime ? (dragX < 0 ? "forward-30" : "back-15") : dragX < 0 ? "skip-forward" : "skip-back"} size={18} />
           </div>
         {/if}
         {#key $currentTrack?.id}
@@ -739,9 +740,9 @@
           type="button"
           class="control-btn prev-btn"
           on:click={handlePrevious}
-          aria-label={$_('player.previous')}
+          aria-label={$_($skipsByTime ? 'auralis.back15' : 'player.previous')}
         >
-          <Icon name="skip-back" size={20} />
+          <Icon name={$skipsByTime ? "back-15" : "skip-back"} size={20} />
         </button>
 
         <button
@@ -775,9 +776,9 @@
           type="button"
           class="control-btn next-btn"
           on:click={handleNext}
-          aria-label={$_('player.next')}
+          aria-label={$_($skipsByTime ? 'auralis.forward30' : 'player.next')}
         >
-          <Icon name="skip-forward" size={20} />
+          <Icon name={$skipsByTime ? "forward-30" : "skip-forward"} size={20} />
         </button>
       </div>
 

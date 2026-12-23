@@ -16,6 +16,7 @@ pub mod replaygain;
 pub mod resampler;
 pub mod sources;
 pub mod stream_source;
+pub mod stretch;
 pub mod symphonia;
 pub mod worker;
 
@@ -605,6 +606,11 @@ pub fn audio_seek(seconds: f64, state: State<'_, PlaybackStateSync>) -> Result<(
 #[tauri::command]
 pub fn audio_set_volume(volume: f32, state: State<'_, PlaybackStateSync>) -> Result<(), String> {
     state.send(AudioCommand::SetVolume(volume))
+}
+
+#[tauri::command]
+pub fn audio_set_speed(speed: f32, state: State<'_, PlaybackStateSync>) -> Result<(), String> {
+    state.send(AudioCommand::SetSpeed(speed))
 }
 
 #[tauri::command]

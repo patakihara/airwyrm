@@ -163,7 +163,7 @@
     "folderUriUnsupported": "Folder URI not supported yet. Please pick a local Music folder.",
     "scanCompleteNoTracks": "Scan complete — no new tracks found",
     "welcomeDescription": "Add a music folder to start listening",
-    "welcomeTitle": "Welcome to airwyrm",
+    "welcomeTitle": "Welcome to Airwyrm",
     "recentlyPlayed": "Recently Played"
   },
   "common": {
@@ -221,6 +221,7 @@
     "noTrack": "No track playing",
     "live": "LIVE",
     "sleepTimer": "Sleep timer",
+    "speed": "Playback speed",
     "cancelTimer": "Cancel timer",
     "queue": "Queue",
     "queueEmpty": "Queue is empty",
@@ -924,7 +925,7 @@
     "capabilityLyrics": "Lyrics"
   },
   "app": {
-    "logoAlt": "airwyrm logo",
+    "logoAlt": "Airwyrm logo",
     "loadingLibrary": "Loading your music library...",
     "tauriRequired": "Please open the Tauri desktop app",
     "tauriRequiredDesc": "This app requires the Tauri desktop window to function.",
@@ -1295,7 +1296,7 @@
     "inMusic": "in Music",
     "yourSound": "Your Sound",
     "yourTop": "Your Top",
-    "aboardAudion": "{month} aboard airwyrm",
+    "aboardAudion": "{month} aboard Airwyrm",
     "recapYear": "RECAP {year}",
     "topArtist": "Top Artist"
   },
@@ -1459,6 +1460,8 @@
     "showLess": "Show less",
     "back15": "Back 15 seconds",
     "forward30": "Forward 30 seconds",
+    "previousChapter": "Previous chapter",
+    "nextChapter": "Next chapter",
     "goToBook": "Go to audiobook",
     "goToPodcast": "Go to podcast",
     "goToEpisode": "Go to episode",

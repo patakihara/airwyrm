@@ -106,6 +106,8 @@
   import Github from './icons/Github.svelte';
   import Notch from './icons/Notch.svelte';
   import Floating from './icons/Floating.svelte';
+  import Back15 from './icons/Back15.svelte';
+  import Forward30 from './icons/Forward30.svelte';
 
   export let name:
     | 'cloud'
@@ -121,6 +123,8 @@
     | 'rotate-ccw'
     | 'rotate-cw'
     | 'skip-back'
+    | 'back-15'
+    | 'forward-30'
     | 'skip-forward'
     | 'shuffle'
     | 'repeat'
@@ -245,6 +249,8 @@
     'rotate-ccw': RotateCcw,
     'rotate-cw': RotateCw,
     'skip-back': SkipBack,
+    'back-15': Back15,
+    'forward-30': Forward30,
     'skip-forward': SkipForward,
     shuffle: Shuffle,
     repeat: Repeat,

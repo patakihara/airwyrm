@@ -25,6 +25,7 @@ pub enum AudioCommand {
     /// absolute position in seconds
     SeekAbsolute(f64),
     SetVolume(f32),
+    SetSpeed(f32),
     SetEq(EqSettings),
     SetRepeatOne(bool),
     SetReplayGainEnabled(bool),
@@ -115,6 +116,7 @@ impl PlaybackStateSync {
             'restart: loop {
             let mut engine_opt: Option<AudioEngine> = None;
             let mut eq_settings = EqSettings::default();
+            let mut speed = 1.0f32;
 
             let mut event_rx: Receiver<AudioEvent> = crossbeam::channel::never();
             // carries both play()- and preload()-generation results from the gated pipeline
@@ -147,6 +149,7 @@ impl PlaybackStateSync {
                         path: &info.path,
                         position,
                         playing: !ended && !engine.paused_flag.load(Ordering::Relaxed),
+                        speed: engine.speed() as f64,
                     }));
                 }
                 Some(_) => {}
@@ -327,6 +330,12 @@ impl PlaybackStateSync {
                             Err(_) => break,
                         };
 
+                        // it waits for something to play rather than open the output
+                        if let (AudioCommand::SetSpeed(v), None) = (&cmd, &engine_opt) {
+                            speed = *v;
+                            continue;
+                        }
+
                         if engine_opt.is_none() {
                             let mut last_err = String::new();
                             // a device picked in settings must be honoured
@@ -340,6 +349,9 @@ impl PlaybackStateSync {
                                         event_rx = evt_rx;
                                         gated_open_result_rx = gated_open_rx;
                                         engine_opt = Some(e);
+                                        if let Some(engine) = &mut engine_opt {
+                                            engine.set_speed(speed);
+                                        }
                                         if let Ok(mut cached) = device_list_clone.lock() {
                                             *cached = dl;
                                         }
@@ -444,6 +456,10 @@ impl PlaybackStateSync {
                             AudioCommand::SetVolume(v) => {
                                 engine.set_volume(v);
                                 publish_engine_telemetry(engine);
+                            }
+                            AudioCommand::SetSpeed(v) => {
+                                speed = v;
+                                engine.set_speed(v);
                             }
                             AudioCommand::SetEq(s) => {
                                 eq_settings = s.clone();

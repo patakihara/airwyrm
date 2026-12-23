@@ -1,14 +1,14 @@
-# airwyrm: the plan
+# Airwyrm: the plan
 
-airwyrm is a fork of [Audion](https://github.com/dupitydumb/Audion): one player for music, podcasts and
+Airwyrm is a fork of [Audion](https://github.com/dupitydumb/Audion): one player for music, podcasts and
 audiobooks. It talks only to [Auralis](https://github.com/patakihara/curly-spoon), the backend.
 
-## Decided: airwyrm is the only Android app, and Auralis the only backend
+## Decided: Airwyrm is the only Android app, and Auralis the only backend
 
 - **Auralis stays independent.** Search, requests, recommendations and listening positions live there, and
-  nothing in it depends on airwyrm. airwyrm adds screens and player features.
-- **airwyrm replaces Auralis's own Android app** (Sofia, 23 December 2026). Auralis's website stays.
-- **The old app stays until airwyrm does what it does.** It is retired only after that.
+  nothing in it depends on Airwyrm. Airwyrm adds screens and player features.
+- **Airwyrm replaces Auralis's own Android app** (Sofia, 23 December 2026). Auralis's website stays.
+- **The old app stays until Airwyrm does what it does.** It is retired only after that.
 - **Browse, the pages that recommend things not in the library, follows Auralis's design:**
   the Discovery section and milestone M4 of its `docs/plan`.
 - **The Android app id is `io.github.patakihara.player`.** It never changes, as a new id means reinstalling.
@@ -29,7 +29,7 @@ A new screen or store is only for what Audion has no place for. A merge that is 
 ## Steps: from a plain app on the phone to one that learns what its listener likes
 
 1. **Release Auralis** with requests. Built.
-2. **A plain airwyrm on the phone,** built and signed by `.github/workflows/fork-android.yml`. Built.
+2. **A plain Airwyrm on the phone,** built and signed by `.github/workflows/fork-android.yml`. Built.
    Droid-ify offers each release from Auralis's own source, whose `fdroid-index.yml` looks for one every hour.
 3. **Sign in and play** music, books and podcasts from Auralis, with chapters and positions saved back. Built.
 4. **Search and requests** for all three: progress, and the choice of a release when Auralis is not sure. Built.
@@ -54,7 +54,7 @@ Each step from 6 on waits for a yes.
   is copied after sign-in, at start, on a return after ten minutes and when a request arrives. A song that left the
   server leaves here, and signing out removes them all. A song's path is `auralis://<ref>`, made an address only when it plays.
 - **What Home recommends is Auralis's:** `picks.ts` reads the shelves `GET /api/feed/shelves` composes. A song plays; a
-  book or a podcast is asked for from its card. Songs played in airwyrm are not reported to Auralis yet, so its music
+  book or a podcast is asked for from its card. Songs played in Airwyrm are not reported to Auralis yet, so its music
   shelves start from what was played elsewhere, or from the albums owned.
 - **Books and podcasts are not in that database,** as they are no songs to shuffle. `spoken.ts` reads them from Auralis for
   Library, for Home's shelves, and for Continue Listening, which begins with what the server says is under way.
@@ -95,4 +95,4 @@ Before the fork, a small Audion plugin played books, podcasts and albums from pu
 
 ## Keeping up with Audion: merge its releases, not every commit
 
-What only airwyrm has stays in its own files, so that each merge shows what it touches.
+What only Airwyrm has stays in its own files, so that each merge shows what it touches.

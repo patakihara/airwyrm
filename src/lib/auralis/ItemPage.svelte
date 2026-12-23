@@ -124,8 +124,8 @@
             {#if $isMobile}
               <div class="left">
                 {#if here}
-                  <button class="round" aria-label={$_('auralis.back15')} on:click={() => skip(-15)}><Icon name="rotate-ccw" size={22} /></button>
-                  <button class="round" aria-label={$_('auralis.forward30')} on:click={() => skip(30)}><Icon name="rotate-cw" size={22} /></button>
+                  <button class="round" aria-label={$_('auralis.back15')} on:click={() => skip(-15)}><Icon name="back-15" size={22} /></button>
+                  <button class="round" aria-label={$_('auralis.forward30')} on:click={() => skip(30)}><Icon name="forward-30" size={22} /></button>
                 {/if}
               </div>
               <button class="fab" disabled={$opening !== null} on:click={toggle} aria-label={playWord} title={playWord}>
@@ -134,8 +134,8 @@
             {:else}
               <button class="btn-primary play" disabled={$opening !== null} on:click={toggle}><Icon name={running ? 'pause' : 'play'} size={24} />{playWord}</button>
               {#if here}
-                <button class="round" aria-label={$_('auralis.back15')} on:click={() => skip(-15)}><Icon name="rotate-ccw" size={22} /></button>
-                <button class="round" aria-label={$_('auralis.forward30')} on:click={() => skip(30)}><Icon name="rotate-cw" size={22} /></button>
+                <button class="round" aria-label={$_('auralis.back15')} on:click={() => skip(-15)}><Icon name="back-15" size={22} /></button>
+                <button class="round" aria-label={$_('auralis.forward30')} on:click={() => skip(30)}><Icon name="forward-30" size={22} /></button>
               {/if}
             {/if}
           </div>

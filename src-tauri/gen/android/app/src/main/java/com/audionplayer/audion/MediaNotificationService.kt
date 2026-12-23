@@ -23,6 +23,7 @@ import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.util.Log
+import android.view.KeyEvent
 import android.webkit.WebView
 import androidx.core.app.NotificationCompat
 import androidx.media.MediaBrowserServiceCompat
@@ -53,6 +54,12 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         const val ACTION_PLAY_PAUSE = "com.audionplayer.audion.PLAY_PAUSE"
         const val ACTION_PREVIOUS = "com.audionplayer.audion.PREVIOUS"
         const val ACTION_NEXT = "com.audionplayer.audion.NEXT"
+        const val ACTION_BACK = "com.audionplayer.audion.BACK_15"
+        const val ACTION_FORWARD = "com.audionplayer.audion.FORWARD_30"
+
+        /** A book or an episode plays: every way to go back or on skips 15 s back or 30 s forward. */
+        @Volatile var skipsByTime = false
+        @Volatile var playbackSpeed = 1f
         const val ACTION_LOVE = "com.audionplayer.audion.LOVE"
         const val ACTION_STOP = "com.audionplayer.audion.STOP"
 
@@ -302,7 +309,13 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                     "trackChanged" -> {
                         currentTitle = obj.optString("title", "Unknown Title")
                         currentArtist = obj.optString("artist", "Unknown Artist")
-                        currentAlbum = obj.optString("album", "")
+                        val album = obj.optString("album", "")
+                        // without the app nothing else says that the book is over
+                        if (webViewRef == null && album != currentAlbum) {
+                            skipsByTime = false
+                            playbackSpeed = 1f
+                        }
+                        currentAlbum = album
                         currentDurationSecs = if (obj.has("durationSecs") && !obj.isNull("durationSecs")) {
                             obj.optDouble("durationSecs")
                         } else {
@@ -451,14 +464,8 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                     if (lastKnownIsPlaying) AudionLibraryBridge.pause() else AudionLibraryBridge.resume()
                 }
             }
-            ACTION_PREVIOUS -> {
-                evaluateJs("window.__audionMediaAction?.('previous')")
-                if (webViewRef == null) AudionLibraryBridge.previous()
-            }
-            ACTION_NEXT -> {
-                evaluateJs("window.__audionMediaAction?.('next')")
-                if (webViewRef == null) AudionLibraryBridge.next()
-            }
+            ACTION_PREVIOUS -> step(false)
+            ACTION_NEXT -> step(true)
             ACTION_LOVE -> {
                 evaluateJs("window.__audionMediaAction?.('love')")
                 // no JNI fallback: love/like has no native export
@@ -550,13 +557,34 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                     }
                     lastKnownIsPlaying = false
                 }
-                override fun onSkipToPrevious() {
-                    evaluateJs("window.__audionMediaAction?.('previous')")
-                    if (webViewRef == null) AudionLibraryBridge.previous()
+                override fun onSkipToPrevious() = step(false)
+                override fun onSkipToNext() = step(true)
+                override fun onRewind() = step(false)
+                override fun onFastForward() = step(true)
+                override fun onCustomAction(action: String?, extras: Bundle?) {
+                    when (action) {
+                        ACTION_BACK -> step(false)
+                        ACTION_FORWARD -> step(true)
+                    }
                 }
-                override fun onSkipToNext() {
-                    evaluateJs("window.__audionMediaAction?.('next')")
-                    if (webViewRef == null) AudionLibraryBridge.next()
+
+                // The session lists no next or previous for a book, so that its two buttons are the skips, and
+                // Android would drop those keys of a headset or a car.
+                override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
+                    @Suppress("DEPRECATION")
+                    val key = mediaButtonEvent?.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
+                    if (skipsByTime && key != null) {
+                        val forward = when (key.keyCode) {
+                            KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+                            KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD, KeyEvent.KEYCODE_MEDIA_STEP_FORWARD -> true
+                            KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_REWIND,
+                            KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD, KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD -> false
+                            else -> return super.onMediaButtonEvent(mediaButtonEvent)
+                        }
+                        if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) step(forward)
+                        return true
+                    }
+                    return super.onMediaButtonEvent(mediaButtonEvent)
                 }
                 override fun onStop() {
                     evaluateJs("window.__audionMediaAction?.('stop')")
@@ -648,8 +676,8 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 PlaybackStateCompat.ACTION_PLAY or
                 PlaybackStateCompat.ACTION_PAUSE or
                 PlaybackStateCompat.ACTION_PLAY_PAUSE or
-                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-                PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                (if (skipsByTime) PlaybackStateCompat.ACTION_REWIND or PlaybackStateCompat.ACTION_FAST_FORWARD
+                else PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or PlaybackStateCompat.ACTION_SKIP_TO_NEXT) or
                 PlaybackStateCompat.ACTION_STOP or
                 PlaybackStateCompat.ACTION_SEEK_TO or
                 PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE or
@@ -658,8 +686,15 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
             .setState(
                 if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
                 positionMs,
-                1f
+                playbackSpeed
             )
+
+        // the system fills the places of previous and next with these, as the session lists neither
+        if (skipsByTime) {
+            stateBuilder
+                .addCustomAction(ACTION_BACK, "Back 15 seconds", R.drawable.ic_back_15)
+                .addCustomAction(ACTION_FORWARD, "Forward 30 seconds", R.drawable.ic_forward_30)
+        }
 
         mediaSession?.setPlaybackState(stateBuilder.build())
 
@@ -755,8 +790,8 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
             .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .addAction(
-                R.drawable.ic_skip_previous,
-                "Previous",
+                if (skipsByTime) R.drawable.ic_back_15 else R.drawable.ic_skip_previous,
+                if (skipsByTime) "Back 15 seconds" else "Previous",
                 previousIntent
             )
             .addAction(
@@ -770,8 +805,8 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 playPauseIntent
             )
             .addAction(
-                R.drawable.ic_skip_next,
-                "Next",
+                if (skipsByTime) R.drawable.ic_forward_30 else R.drawable.ic_skip_next,
+                if (skipsByTime) "Forward 30 seconds" else "Next",
                 nextIntent
             )
             .setStyle(
@@ -849,6 +884,20 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
             seconds * 1000
         } catch (e: NumberFormatException) {
             null
+        }
+    }
+
+    /** Next or previous, which the app turns into a skip by time for a book. Without the app, that is done here. */
+    private fun step(forward: Boolean) {
+        if (webViewRef != null) {
+            evaluateJs("window.__audionMediaAction?.('${if (forward) "next" else "previous"}')")
+        } else if (skipsByTime) {
+            val end = currentDurationSecs?.minus(1) ?: Double.MAX_VALUE
+            AudionLibraryBridge.seek((currentPositionSecs + if (forward) 30 else -15).coerceIn(0.0, maxOf(0.0, end)))
+        } else if (forward) {
+            AudionLibraryBridge.next()
+        } else {
+            AudionLibraryBridge.previous()
         }
     }
 

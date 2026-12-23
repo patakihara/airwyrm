@@ -1,4 +1,4 @@
-//! Auralis, the backend airwyrm signs in to (github.com/patakihara/curly-spoon).
+//! Auralis, the backend Airwyrm signs in to (github.com/patakihara/curly-spoon).
 //!
 //! The bearer token stays in this module. The app's pages call Auralis through `auralis_request`, and
 //! everything that takes only an address (the native engine, an `<audio>`, a cover, the notification) uses a
@@ -409,6 +409,7 @@ pub struct Seen<'a> {
     pub path: &'a str,
     pub position: f64,
     pub playing: bool,
+    pub speed: f64,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -456,9 +457,9 @@ impl Tracker {
         let playing_here = seen.and_then(|seen| {
             let url = self.saved_files.get(seen.path).map_or(seen.path, String::as_str);
             let (item, at) = me.belongs_to(url)?;
-            Some((item, at + seen.position, seen.playing))
+            Some((item, at + seen.position, seen.playing, seen.speed))
         });
-        let Some((item, position, playing)) = playing_here else {
+        let Some((item, position, playing, speed)) = playing_here else {
             if self.now.as_ref().is_some_and(|now| now.player == player) {
                 self.leave(&me.jobs);
             }
@@ -487,7 +488,7 @@ impl Tracker {
             return;
         };
         let passed = if now.playing { now.seen.elapsed().as_secs_f64() } else { 0.0 };
-        let jumped = (position - now.position - passed).abs() > 2.0;
+        let jumped = (position - now.position - passed * speed).abs() > 2.0;
         let turned = now.playing != playing;
         now.listened += passed;
         now.player = player;
@@ -538,9 +539,9 @@ pub fn engine_plays(seen: Option<Seen>) {
 
 /// What an `<audio>` plays, for the few files the native engine cannot.
 #[tauri::command]
-pub fn auralis_webview_plays(url: Option<String>, position: f64, playing: bool) -> Result<(), String> {
+pub fn auralis_webview_plays(url: Option<String>, position: f64, playing: bool, speed: f64) -> Result<(), String> {
     let me = auralis()?;
-    let seen = url.as_deref().map(|path| Seen { path, position, playing });
+    let seen = url.as_deref().map(|path| Seen { path, position, playing, speed });
     me.tracker.lock().unwrap().see(Player::Webview, seen, me);
     Ok(())
 }
