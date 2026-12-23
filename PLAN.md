@@ -42,6 +42,7 @@ Sofia has approved steps 1 to 3. Each later step waits for a yes.
 - **The server's address** comes from the repository secret `AURALIS_SERVER` at build time. The repo never names it.
 - **Changes to Audion's engine:** it seeks by seconds; it keeps its place when it reopens the output after a
   pause of a minute; and a file it saved on disk no longer shows a stopped clock.
+- **Changes to its Android side:** earbuds' play and pause keys work, and their Next moves one chapter, not two steps.
 
 To try a change on a Linux computer without Rust, run "Fork desktop test build", then its program next to
 `npm run dev`, against `pnpm --filter @auralis/server e2e:serve` in the Auralis repo.
