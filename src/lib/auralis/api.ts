@@ -34,19 +34,10 @@ export interface Episode {
     finished: boolean;
 }
 
-export interface AlbumTrack {
-    ref: MediaRef;
-    number: number | null;
-    title: string;
-    sub: string | null;
-    duration: number | null;
-}
-
 export interface Item extends Card {
     duration: number | null;
     chapters: Chapter[];
     episodes: Episode[];
-    tracks: AlbumTrack[];
     episode?: { show: MediaRef; description: string | null; publishedAt: number | null; finished: boolean };
 }
 
