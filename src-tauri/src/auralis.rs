@@ -25,6 +25,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
 
+pub mod library;
+
 /// The server a build signs in to unless another is typed in, given at build time.
 const DEFAULT_SERVER: Option<&str> = option_env!("AURALIS_SERVER");
 const CALLBACK: &str = "auralis://auth/callback";
@@ -43,6 +45,8 @@ struct Saved {
     /// The local server's, kept so that addresses in a restored queue still work.
     secret: String,
     port: u16,
+    /// What the last sync of the music library brought, as a digest.
+    library: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -339,8 +343,9 @@ pub async fn auralis_sign_out() -> Result<(), String> {
         s.token = None;
         s.username = None;
     });
+    let cleared = library::clear(me);
     me.tell_status();
-    Ok(())
+    cleared
 }
 
 #[derive(Serialize)]

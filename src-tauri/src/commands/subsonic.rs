@@ -1089,7 +1089,7 @@ fn spawn_subsonic_cover_prefetch(
     });
 }
 
-fn prune_orphaned_library_entities(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+pub(crate) fn prune_orphaned_library_entities(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     conn.execute(
         "DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks WHERE album_id IS NOT NULL)",
         [],

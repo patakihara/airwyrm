@@ -682,7 +682,7 @@ fn resolve_local_path(track: &crate::db::models::Track) -> String {
             return local.clone();
         }
     }
-    track.path.clone()
+    crate::auralis::library::stream_url(&track.path).unwrap_or_else(|| track.path.clone())
 }
 
 /// Java_com_audionplayer_audion_AudionLibraryBridge_playTrackNative
@@ -749,7 +749,7 @@ pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_playTrac
                 id: t.id,
                 path: resolve_local_path(t),
                 duration_secs: t.duration.map(|d| d as f64),
-                is_streaming: t.source_type.as_deref() == Some("server"),
+                is_streaming: matches!(t.source_type.as_deref(), Some("server" | "auralis")),
             })
             .collect();
         let (repeat, shuffle) = *LAST_REPEAT_SHUFFLE.lock().unwrap_or_else(|e| {

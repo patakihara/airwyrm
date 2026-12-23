@@ -83,6 +83,32 @@ pub fn sync_track_artists_for_track(
     Ok(())
 }
 
+/// the track_artists rows of a track whose artists' names are known, so nothing is split
+pub fn set_track_artists(conn: &Connection, track_id: i64, names: &[String]) -> Result<()> {
+    conn.execute("DELETE FROM track_artists WHERE track_id = ?1", params![track_id])?;
+    for (position, name) in names.iter().enumerate() {
+        let artist_id = get_or_create_artist_id(conn, name)?;
+        conn.execute(
+            "INSERT OR IGNORE INTO track_artists (track_id, artist_id, position) VALUES (?1, ?2, ?3)",
+            params![track_id, artist_id, position as i64],
+        )?;
+    }
+    Ok(())
+}
+
+/// the same for an album
+pub fn set_album_artists(conn: &Connection, album_id: i64, names: &[String]) -> Result<()> {
+    conn.execute("DELETE FROM album_artists WHERE album_id = ?1", params![album_id])?;
+    for (position, name) in names.iter().enumerate() {
+        let artist_id = get_or_create_artist_id(conn, name)?;
+        conn.execute(
+            "INSERT OR IGNORE INTO album_artists (album_id, artist_id, position) VALUES (?1, ?2, ?3)",
+            params![album_id, artist_id, position as i64],
+        )?;
+    }
+    Ok(())
+}
+
 /// one time migration for existing databases:
 ///    if tracks exist but track_artists is still empty, walk every track and populate it from the existing raw artist strings
 /// safe to call on every startup
@@ -128,7 +154,8 @@ pub fn backfill_track_artists_if_needed(conn: &Connection) -> Result<()> {
 /// commands::app_settings::set_artist_split_rules
 /// returns the number of tracks re derived
 pub fn resplit_all_track_artists(conn: &Connection) -> Result<usize> {
-    let mut stmt = conn.prepare("SELECT id, artist FROM tracks")?;
+    // Auralis names each artist, so its tracks have nothing to split
+    let mut stmt = conn.prepare("SELECT id, artist FROM tracks WHERE source_type IS NOT 'auralis'")?;
     let rows: Vec<(i64, Option<String>)> = stmt
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<Vec<_>>>()?;
