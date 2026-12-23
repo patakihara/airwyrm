@@ -13,7 +13,7 @@ concurrency: fork-android
 
 jobs:
   apk:
-    if: github.repository == 'patakihara/audion-fork'
+    if: github.repository == 'patakihara/airwyrm'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -98,11 +98,11 @@ jobs:
           unzip -Z1 "${APKS[0]}" > "$RUNNER_TEMP/entries"
           grep -qx 'lib/arm64-v8a/libaudion_lib.so' "$RUNNER_TEMP/entries"
           grep -qx 'lib/arm64-v8a/libc++_shared.so' "$RUNNER_TEMP/entries"
-          cp "${APKS[0]}" "player-$VERSION.apk"
+          cp "${APKS[0]}" "airwyrm-$VERSION.apk"
 
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          gh release create "v$VERSION" "player-$VERSION.apk" --repo "$GITHUB_REPOSITORY"
+          gh release create "v$VERSION" "airwyrm-$VERSION.apk" --repo "$GITHUB_REPOSITORY"
           --target "$GITHUB_SHA" --title "$APP_NAME $VERSION" --notes "Android, arm64."
