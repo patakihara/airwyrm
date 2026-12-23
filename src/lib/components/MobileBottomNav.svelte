@@ -11,7 +11,6 @@
         goToArtists,
         goToPlaylists,
         goToPlugins,
-        goToDiscover,
     } from "$lib/stores/view";
     import { clearSearch } from "$lib/stores/search";
     import { currentTrack } from "$lib/stores/player";
@@ -19,7 +18,7 @@
     import { onMount } from "svelte";
     import Icon from "$lib/components/Icon.svelte";
 
-    type MobileTab = "listen" | "home" | "library" | "discover" | "plugins";
+    type MobileTab = "listen" | "home" | "library" | "plugins";
 
     let pluginSlot: HTMLDivElement;
 
@@ -42,12 +41,11 @@
 
     // Derive active tab from current state
     $: activeTab = deriveActiveTab($currentView.type);
-    $: activeTabIndex = activeTab === null ? -1 : ["listen", "home", "library", "discover", "plugins"].indexOf(activeTab);
+    $: activeTabIndex = activeTab === null ? -1 : ["listen", "home", "library", "plugins"].indexOf(activeTab);
 
     function deriveActiveTab(viewType: string): MobileTab | null {
         if (viewType === "auralis" || viewType === "auralis-item") return "listen";
         if (viewType === "home") return "home";
-        if (viewType === "discover") return "discover";
         if (viewType === "plugins") return "plugins";
         if (viewType === "settings" || viewType === "listenbrainz") return null;
         if (
@@ -104,9 +102,6 @@
                 break;
             case "plugins":
                 goToPlugins();
-                break;
-            case "discover":
-                goToDiscover();
                 break;
         }
     }
@@ -174,16 +169,6 @@
     <button
         type="button"
         class="nav-item"
-        class:active={activeTab === "discover"}
-        on:click={() => handleTabClick("discover")}
-    >
-        <Icon name="compass" size={24} className="nav-icon" />
-        <span>{$_('sidebar.discover')}</span>
-    </button>
-
-    <button
-        type="button"
-        class="nav-item"
         class:active={activeTab === "plugins"}
         on:click={() => handleTabClick("plugins")}
     >
@@ -231,7 +216,7 @@
         position: absolute;
         top: 8px;
         left: var(--tv-overscan-x, var(--safe-area-left, 0px));
-        width: calc((100% - var(--tv-overscan-x, var(--safe-area-left, 0px)) - var(--tv-overscan-x, var(--safe-area-right, 0px))) / 5);
+        width: calc((100% - var(--tv-overscan-x, var(--safe-area-left, 0px)) - var(--tv-overscan-x, var(--safe-area-right, 0px))) / 4);
         height: 28px;
         display: flex;
         justify-content: center;

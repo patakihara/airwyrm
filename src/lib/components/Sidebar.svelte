@@ -24,7 +24,6 @@
         goToSettings,
         goToLikedSongs,
         goToListenBrainz,
-        goToDiscover,
         goToAuralis,
         goToSubsonic,
     } from "$lib/stores/view";
@@ -701,8 +700,8 @@
 >
     <div class="sidebar-header">
         <div class="logo">
-            <img src="/logo.png" alt="Audion Logo" width="32" height="32" style="view-transition-name: {(getIsLinux() || !$appBootTransitionActive) ? 'none' : 'app-logo-icon'};" />
-            <span class="logo-text" style="view-transition-name: {(getIsLinux() || !$appBootTransitionActive) ? 'none' : 'app-logo-text'};">Audion</span>
+            <img src="/logo.png" alt="" width="32" height="32" style="view-transition-name: {(getIsLinux() || !$appBootTransitionActive) ? 'none' : 'app-logo-icon'};" />
+            <span class="logo-text" style="view-transition-name: {(getIsLinux() || !$appBootTransitionActive) ? 'none' : 'app-logo-text'};">airwyrm</span>
             <div class="header-status-indicators">
                 <SyncStatus />
                 <LibraryWatcherStatus />
@@ -792,17 +791,6 @@
                         <Icon name="heart" size={24} />
                         <span>{$_('sidebar.likedSongs')}</span>
                         <span class="nav-count">{$likedCount}</span>
-                    </button>
-                </li>
-                <li>
-                    <button
-                        class="nav-item"
-                        class:active={isActive("discover")}
-                        title={$_('sidebar.discover')}
-                        on:click={() => navigateAndClose(goToDiscover)}
-                    >
-                        <Icon name="compass" size={24} />
-                        <span>{$_('sidebar.discover')}</span>
                     </button>
                 </li>
                 {#if $appSettings.listenBrainzEnabled && $appSettings.listenBrainzTokenSet}

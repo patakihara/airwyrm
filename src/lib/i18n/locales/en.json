@@ -917,7 +917,7 @@
     "capabilityLyrics": "Lyrics"
   },
   "app": {
-    "logoAlt": "Audion Logo",
+    "logoAlt": "airwyrm logo",
     "loadingLibrary": "Loading your music library...",
     "tauriRequired": "Please open the Tauri desktop app",
     "tauriRequiredDesc": "This app requires the Tauri desktop window to function.",
@@ -1288,7 +1288,7 @@
     "inMusic": "in Music",
     "yourSound": "Your Sound",
     "yourTop": "Your Top",
-    "aboardAudion": "{month} aboard Audion",
+    "aboardAudion": "{month} aboard airwyrm",
     "recapYear": "RECAP {year}",
     "topArtist": "Top Artist"
   },

@@ -183,7 +183,7 @@
   {#if notInTauri}
     <div class="loading-screen">
       <div class="logo">
-        <img src="/logo.png" alt={$_('app.logoAlt', { default: 'Audion Logo' })} width="48" height="48" />
+        <img src="/logo.png" alt={$_('app.logoAlt', { default: 'airwyrm logo' })} width="48" height="48" />
         <span>airwyrm</span>
       </div>
       <p
@@ -203,7 +203,7 @@
       <div class="logo">
         <img
           src="/logo.png"
-          alt={$_('app.logoAlt', { default: 'Audion Logo' })}
+          alt={$_('app.logoAlt', { default: 'airwyrm logo' })}
           width="48"
           height="48"
           style="view-transition-name: app-logo-icon;"

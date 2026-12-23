@@ -1,6 +1,15 @@
 <div align="center">
 
-<img width="1500" height="500" alt="Wide banner 1500x500 (X _ GitHub _ LinkedIn)" src="https://github.com/user-attachments/assets/ac39e0e1-ff61-4451-9e5c-9531abf2a78f" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branding/airwyrm-lockup-on-dark.svg">
+  <img width="520" alt="airwyrm" src="branding/airwyrm-lockup-on-light.svg">
+</picture>
+
+<p>
+  One Android player for the music, podcasts and audiobooks on an <a href="https://github.com/patakihara/curly-spoon">Auralis</a> server.<br>
+  A fork of <a href="https://github.com/dupitydumb/Audion">Audion</a>, whose own README follows. <a href="PLAN.md">The plan</a> says what airwyrm adds.
+</p>
+
 
 <p>
   <strong>A local-first music player for your own library</strong>

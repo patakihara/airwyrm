@@ -23,7 +23,6 @@
     { value: 'artists', labelKey: 'settings.startupArtists', default: 'Artists' },
     { value: 'playlists', labelKey: 'settings.startupPlaylists', default: 'Playlists' },
     { value: 'liked-songs', labelKey: 'settings.startupLikedSongs', default: 'Liked Songs' },
-    { value: 'discover', labelKey: 'settings.startupDiscover', default: 'Discover' },
     { value: 'plugins', labelKey: 'settings.startupPlugins', default: 'Plugins' },
     { value: 'listenbrainz', labelKey: 'settings.startupListenBrainz', default: 'ListenBrainz' },
     { value: 'settings', labelKey: 'settings.startupSettings', default: 'Settings' },

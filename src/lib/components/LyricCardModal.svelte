@@ -1071,7 +1071,7 @@
         await navigator.share({
           files: [file],
           title: `${$currentTrack?.title} Lyrics`,
-          text: `Check out these lyrics on Audion`,
+          text: `Check out these lyrics on airwyrm`,
         });
       } else {
         await copyToClipboard();
