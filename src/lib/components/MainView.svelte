@@ -901,6 +901,8 @@
                 </div>
                 <div class="mobile-top-actions">
                     <SyncStatus variant="mobile" size={22} />
+                    <!-- Listen has a search of its own; this one knows only the phone's files. -->
+                    {#if !$currentView.type.startsWith("auralis")}
                     <button
                         class="mobile-top-btn"
                         on:click={openMobileSearch}
@@ -909,6 +911,7 @@
                     >
                         <Icon name="search" size={22} />
                     </button>
+                    {/if}
                     <button
                         class="mobile-top-btn"
                         class:active={$currentView.type === "settings"}

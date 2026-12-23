@@ -119,6 +119,7 @@ const REFUSED: Record<string, string> = {
     song_region_blocked: 'This song isn’t available in this country',
     song_members_only: 'This song is only for a channel’s members',
     not_found: 'This is no longer there',
+    upstream_failed: 'The server could not get this just now',
     unsupported_format: 'This is in a format that can’t play here',
     streaming_unavailable: 'Streaming is unavailable. Your own music still plays',
 };

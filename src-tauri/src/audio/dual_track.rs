@@ -77,7 +77,11 @@ fn open_decoded_source(
         device_channels,
     ) {
         Ok(src) => Ok(DecodedSource::Symphonia(src)),
-        Err(e) if matches!(ext.as_deref(), Some("ogg" | "oga" | "webm" | "mka" | "mkv")) => {
+        // An Auralis address has no extension, so there the refused codec itself is the sign.
+        Err(e)
+            if matches!(ext.as_deref(), Some("ogg" | "oga" | "webm" | "mka" | "mkv"))
+                || e.contains("unsupported audio codec") =>
+        {
             tracing::info!(
                 "[AUDIO] Symphonia couldn't decode '{}' ({}) — retrying as Opus",
                 path,

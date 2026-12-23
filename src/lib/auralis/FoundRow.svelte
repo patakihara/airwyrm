@@ -54,8 +54,8 @@
   .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .name > span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   small { display: block; margin-top: 2px; font-size: 0.85rem; color: var(--text-secondary); }
-  .status { color: var(--accent-hover); }
-  .status.failed { color: var(--error-color, #ff6b6b); }
+  .status { color: var(--accent-primary); }
+  .status.failed { color: var(--error-color); }
   li :global(.act) {
     flex: none;
     min-width: 48px;

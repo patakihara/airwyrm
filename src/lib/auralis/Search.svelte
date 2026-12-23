@@ -3,13 +3,15 @@
 
   // Kept while the app runs, so that coming back from an item shows what was found.
   let answer: SearchAnswer | null = null;
+  // The requests made from its rows, by what each row asks for.
+  const made: Record<string, string> = {};
 </script>
 
 <script lang="ts">
   import { createEventDispatcher, onMount } from 'svelte';
   import { goToAuralisItem } from '$lib/stores/view';
   import { addToast } from '$lib/stores/toast';
-  import { follow, refKey, search, suggest, type Found, type FoundShow, type MediaRef, type RequestMedium, type Suggestion } from './api';
+  import { follow, refKey, search, suggest, type Found, type FoundShow, type MediaRef, type Request, type RequestMedium, type Suggestion } from './api';
   import { opening, playItem, playingKey } from './play';
   import { ask, keep, requestFor, requests, statusWords, watchRequests } from './requests';
   import FoundRow from './FoundRow.svelte';
@@ -114,6 +116,16 @@
     }
   }
 
+  let mine = made;
+  async function request(row: string, act: () => Promise<Request | null>) {
+    const got = await act();
+    if (!got) return;
+    made[row] = got.id;
+    mine = made;
+    // One that is done by the time it is answered, as a podcast can be, never shows on the list.
+    if (got.status === 'inLibrary') await find(searched, true);
+  }
+
   async function setFollow(show: FoundShow) {
     const item = show.item;
     if (!item) return;
@@ -143,19 +155,19 @@
       ].map((g) => ({
         ...g,
         rows: g.rows.map((row) => {
-          const live = requestFor($requests, g.medium, row.ref.target.title, row.ref.target.creator);
+          const live = requestFor($requests, mine[JSON.stringify(row.ref.target.ids)], !!row.status, g.medium, row.ref.target.title, row.ref.target.creator);
           return { ...row, status: live?.status ?? row.status, progress: live?.progress ?? row.progress, reason: live?.reason ?? null };
         }),
       }));
 
   $: library = (found?.results ?? []).filter((r) => PAGES.includes(r.kind) || r.kind === 'track' || r.title.toLowerCase() !== searched.toLowerCase());
   $: songs = (found?.songs ?? []).map((s) => {
-    const live = requestFor($requests, 'song', s.title, s.artists.join(', ')) ?? $requests?.find((r) => r.medium === 'song' && r.title === s.title);
     const asked = s.availability.kind === 'requested';
+    const live = requestFor($requests, mine[refKey(s.ref)], asked, 'song', s.title, s.artists[0] ?? null);
     return { ...s, status: live?.status ?? (asked ? (s.availability.status ?? 'requested') : null), progress: live?.progress ?? s.availability.progress ?? null, reason: live?.reason ?? null };
   });
   $: nothing = found && !library.length && !songs.length && outside.every((g) => !g.rows.length) && !found.playlists.length;
-  const some = <T,>(id: string, rows: T[], all: Record<string, boolean>) => (all[id] ? rows : rows.slice(0, SHORT));
+  const some = <T,>(id: string, rows: T[], all: Record<string, boolean>, few = SHORT) => (all[id] ? rows : rows.slice(0, few));
 </script>
 
 {#if typing}
@@ -197,7 +209,7 @@
   {#if songs.length}
     <h2>Songs that stream</h2>
     <ul>
-      {#each some('songs', songs, whole) as s (refKey(s.ref))}
+      {#each some('songs', songs, whole, 3) as s (refKey(s.ref))}
         {@const key = refKey(s.ref)}
         <FoundRow
           art={s.art}
@@ -210,19 +222,19 @@
           on:open={() => playItem(key)}
         >
           {#if !s.status || s.status === 'failed'}
-            <button class="act" aria-label="Add {s.title} to the library" disabled={busy[key]} on:click={() => once(key, () => keep(s.ref))}>Add</button>
+            <button class="act" aria-label="Add {s.title} to the library" disabled={busy[key]} on:click={() => once(key, () => request(key, () => keep(s.ref)))}>Add</button>
           {/if}
         </FoundRow>
       {/each}
     </ul>
-    {#if songs.length > SHORT && !whole.songs}
+    {#if songs.length > 3 && !whole.songs}
       <button class="link" on:click={() => (whole = { ...whole, songs: true })}>Show all {songs.length}</button>
     {/if}
   {/if}
 
   {#each outside as g (g.id)}
     {#if g.rows.length}
-      <h2>{g.name} to request</h2>
+      <h2>{g.name}</h2>
       <ul>
         {#each some(g.id, g.rows, whole) as row (JSON.stringify(row.ref.target.ids))}
           {@const id = JSON.stringify(row.ref.target.ids)}
@@ -245,7 +257,7 @@
             {:else if row.status === 'needsChoice'}
               <button class="act" on:click={() => dispatch('requests')}>Choose</button>
             {:else if !row.status || row.status === 'failed'}
-              <button class="act" aria-label="{g.verb} {row.title}" disabled={busy[id]} on:click={() => once(id, () => ask(row.ref))}>
+              <button class="act" aria-label="{g.verb} {row.title}" disabled={busy[id]} on:click={() => once(id, () => request(id, () => ask(row.ref)))}>
                 {row.status === 'failed' ? 'Try again' : g.verb}
               </button>
             {/if}

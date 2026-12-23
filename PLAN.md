@@ -15,7 +15,7 @@ audiobooks. It talks only to [Auralis](https://github.com/patakihara/curly-spoon
 
 ## Steps: from a plain app on the phone to one that learns what its listener likes
 
-Sofia has approved steps 1 to 3. Each later step waits for a yes.
+Steps 1 to 4 are built; Sofia approved 1 to 3 beforehand. Each later step waits for a yes.
 
 1. **Release Auralis** with requests. This happens in the Auralis repo.
 2. **A plain airwyrm on the phone,** built and signed by `.github/workflows/fork-android.yml`.
@@ -43,6 +43,20 @@ Sofia has approved steps 1 to 3. Each later step waits for a yes.
 - **Changes to Audion's engine:** it seeks by seconds; it keeps its place when it reopens the output after a
   pause of a minute; and a file it saved on disk no longer shows a stopped clock.
 - **Changes to its Android side:** earbuds' play and pause keys work, and their Next moves one chapter, not two steps.
+
+## Step 4: how searching and requesting work
+
+- **One search field on the Listen tab,** `Search.svelte`, asks Auralis for everything at once: what the library has, songs
+  that stream, and albums, books and podcasts to request. Audion's own search, which knows only the phone's
+  files, is hidden there.
+- **A tap** opens what the library has, and plays a song. "Add" keeps a streamed song in the library.
+- **`requests.ts` holds what was asked for.** It is read again every 4 seconds while a page shows it and something moves,
+  so a row in the search and the Requests tab always say the same.
+- **The Requests tab** shows progress, and offers to choose a release, try again or cancel. The number on it
+  counts the requests that wait for a choice.
+- **Spotify playlists** can be imported only on Auralis's website.
+- **Change to Audion's engine:** it knew Opus only by a file's extension, which an Auralis address lacks. Now it also
+  tries Opus when the codec is refused.
 
 To try a change on a Linux computer without Rust, run "Fork desktop test build", then its program next to
 `npm run dev`, against `pnpm --filter @auralis/server e2e:serve` in the Auralis repo.

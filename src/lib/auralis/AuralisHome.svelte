@@ -3,8 +3,7 @@
 
   // Kept while the app runs, so that coming back from an item shows the list at once.
   let medium: Medium | 'requests' = 'music';
-  let words = '';
-  let asked = '';
+  const kept = { query: '', searched: '' };
   const lists: Partial<Record<Medium, Card[]>> = {};
   let going: Card[] = [];
   let scrolled = 0;
@@ -33,13 +32,13 @@
   let cards: Card[] | undefined = shown === 'requests' ? undefined : lists[shown];
   let next = going;
   let error = '';
-  let query = words;
-  let searched = asked;
+  let query = kept.query;
+  let searched = kept.searched;
   let page: HTMLDivElement;
   let field: HTMLInputElement;
 
-  $: words = query;
-  $: asked = searched;
+  $: kept.query = query;
+  $: kept.searched = searched;
   $: if (!query.trim()) searched = '';
   $: shelf = shown === 'music' || shown === 'requests' ? [] : next.filter((c) => (c.kind === 'book') === (shown === 'books'));
 
@@ -91,9 +90,9 @@
   let loadedFor = '';
   $: if ($session.signed_in && loadedFor !== $session.server) {
     loadedFor = $session.server;
-    const kept = query;
+    const typed = query;
     choose(shown);
-    query = kept;
+    query = typed;
   } else if (!$session.signed_in) {
     loadedFor = '';
   }
@@ -189,7 +188,7 @@
 <style>
   .page { height: 100%; overflow-y: auto; padding: 16px 16px 24px; }
   header { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
-  .tabs { display: flex; gap: 8px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .tabs { display: flex; gap: 6px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .count {
     display: inline-block;
     min-width: 20px;
@@ -206,7 +205,7 @@
   .tabs button {
     flex: none;
     min-height: 40px;
-    padding: 0 16px;
+    padding: 0 13px;
     border: 0;
     border-radius: 20px;
     background: var(--surface-subtle);

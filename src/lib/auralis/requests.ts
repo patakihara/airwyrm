@@ -99,6 +99,19 @@ export const retry = (id: string) => doing(() => retryRequest(id));
 export const cancel = (id: string) => doing(() => cancelRequest(id));
 export const choose = (id: string, release: string) => doing(() => chooseRelease(id, release));
 
-/** The request for something a search found: the list knows better than the search how it stands now. */
-export const requestFor = (list: Request[] | null, medium: RequestMedium, title: string, creator: string | null) =>
-    list?.find((r) => r.medium === medium && r.title === title && (r.creator ?? '') === (creator ?? ''));
+/**
+ * The request for something a search found: the list knows better than the search how it stands now. `id` is
+ * the request made from its row. One made earlier says only its title and creator, which another result may
+ * share, so it is looked for only where the search says that there is one.
+ */
+export const requestFor = (
+    list: Request[] | null,
+    id: string | undefined,
+    known: boolean,
+    medium: RequestMedium,
+    title: string,
+    creator: string | null,
+) =>
+    list?.find((r) =>
+        id ? r.id === id : known && r.medium === medium && r.title === title && (r.creator ?? '') === (creator ?? ''),
+    );
