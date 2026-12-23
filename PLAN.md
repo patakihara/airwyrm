@@ -19,6 +19,7 @@ Sofia has approved steps 1 and 2. Each later step waits for a yes.
 
 1. **Release Auralis** with requests. This happens in the Auralis repo.
 2. **A plain airwyrm on the phone,** built and signed by `.github/workflows/fork-android.yml`.
+   Droid-ify offers each release from Auralis's own source, whose `fdroid-index.yml` looks for one every hour.
 3. **Sign in and play** music, books and podcasts from Auralis, with chapters and positions saved back.
 4. **Search and requests** for all three: progress, and the choice of a release when Auralis is not sure.
 5. **First Browse** (from M4): Up next, quick picks, and shelves of things not in the library, each card with
