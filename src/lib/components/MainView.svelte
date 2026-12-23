@@ -178,7 +178,7 @@
         if (isSearching) return $_("main.searchResults");
         switch ($currentView.type) {
             case "home":
-                return "Audion";
+                return "airwyrm";
             case "library-all":
             case "tracks":
             case "albums":
@@ -208,7 +208,7 @@
             case "tracks-multiselect":
                 return $_("trackList.selectTracks");
             default:
-                return "Audion";
+                return "airwyrm";
         }
     })();
     let dropTargetPlaylist: ViewState | null = null;

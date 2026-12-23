@@ -155,7 +155,7 @@
     "folderUriUnsupported": "Folder URI not supported yet. Please pick a local Music folder.",
     "scanCompleteNoTracks": "Scan complete — no new tracks found",
     "welcomeDescription": "Add a music folder to start listening",
-    "welcomeTitle": "Welcome to Audion",
+    "welcomeTitle": "Welcome to airwyrm",
     "recentlyPlayed": "Recently Played"
   },
   "common": {
