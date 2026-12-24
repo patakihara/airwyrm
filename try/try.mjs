@@ -48,31 +48,38 @@ const steps = async () => {
   await wait(7000);
   log('signed in', await js(`const s=await inv('auralis_status');return s.signed_in`));
 
-  const full = async () => { await js(`if(!document.querySelector('.mobile-player-container'))document.querySelector('.mobile-mini-player').click();await wait(1500)`); };
-  const page = () => js(`const v=e=>e&&e.offsetParent;const d=[...document.querySelectorAll('.artist-detail')].find(v);if(d)return 'PAGE '+d.innerText.replace(/\\n+/g,' | ').slice(0,900);return 'OTHER '+document.body.innerText.replace(/\\n+/g,' | ').slice(0,500)`);
-  let k = 0;
-  const see = async (what, ms = 6000) => { await wait(ms); shot(`${String(++k).padStart(2, '0')}-${what.replace(/[^a-z]+/gi, '-')}`); log(`## ${what}:`, await page()); };
-  const way = async (what, fn) => { try { await fn(); await see(what); } catch (e) { log(`## ${what}: FAILED`, e.message, await page()); shot(`${++k}-fail`); } };
-  const must = async (code) => { const r = await js(code); if (/not found|Error/.test(r)) throw new Error(r); return r; };
-  const click = (sel, t = '') => must(`const e=[...document.querySelectorAll(${JSON.stringify(sel)})].find(e=>e.offsetParent&&e.textContent.includes(${JSON.stringify(t)}));if(!e)return 'not found '+${JSON.stringify(sel + ' ' + t)};e.scrollIntoView({block:'center'});await wait(400);e.click();await wait(1500);return e.textContent.trim().slice(0,80)`);
-  const menuOn = (sel) => must(`const e=[...document.querySelectorAll(${JSON.stringify(sel)})].find(e=>e.offsetParent);if(!e)return 'not found '+${JSON.stringify(sel)};e.scrollIntoView({block:'center'});await wait(400);const r=e.getBoundingClientRect();e.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.x+20,clientY:r.y+20}));await wait(900);return [...document.querySelectorAll('button,[role=menuitem]')].filter(b=>b.offsetParent&&/artist/i.test(b.textContent)).map(b=>b.className+':'+b.textContent.trim().slice(0,40)).join(' ; ')`);
-  const goTo = () => must(`const e=[...document.querySelectorAll('button,[role=menuitem]')].reverse().find(b=>b.offsetParent&&/^\\s*Go to artist/i.test(b.textContent));if(!e)return 'not found go to artist';e.click();await wait(900);return 'ok'`);
-  await js(`await inv('auralis_request',{method:'PUT',path:'/api/settings',body:{showEveryonesLibrary:true}})`); adb('shell', 'am', 'force-stop', ID); await start(); await wait(8000);
 
-  const type = (q) => must(`const i=[...document.querySelectorAll('input')].find(i=>i.offsetParent);if(!i)return 'not found input';const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(i,${JSON.stringify(q)});i.dispatchEvent(new Event('input',{bubbles:true}));await wait(16000)`);
+  const sh = (cmd) => x('bash', ['-c', cmd], { encoding: 'utf8' });
+  const inServer = (file) => sh(`cd auralis/server && node_modules/.bin/tsx ../../try/${file}`);
+  const rows = (what) => log(`-- the server has (${what}):\n` + x('python3', ['try/rows.py'], { encoding: 'utf8' }).trim());
+  const kept = () => log('   the phone keeps:', sh(`adb shell "run-as ${ID} find . -name auralis-plays.json -exec cat {} +"`).replace(/\s+/g, ' '));
+  const plans = () => (fs.readFileSync('try/server.log', 'utf8').match(/"url":"\/api\/play"/g) ?? []).length;
+  inServer('pool.mts');
+  adb('shell', 'am', 'force-stop', ID); await start(); await wait(4000);
+  const ids = JSON.parse(await js(`const r=await inv('auralis_request',{method:'GET',path:'/api/feed/shelves'});return r.body.shelves.flatMap(s=>s.songs).map(s=>s.ref.id)`));
+  const [B, C, D, E, F, G, H] = [...new Set(ids)].reverse();
+  const play = (id) => js(`const s=await inv('auralis_status');await inv('audio_play',{path:s.media_base+'/api/media/ytmusic:${id}/tracks/0?item=ytmusic:${id}&at=0',trackId:null,replayGainDb:null});return 'playing ${id}'`);
+  const stop = () => js(`await inv('audio_stop')`);
 
-
-  await tab('Library'); await sub('Podcasts'); await see('Podcasts in Library', 3000);
-  await way('a channel', () => click('.media-card,.spotify-card,.card', ''));
-  await way('play an episode', async () => { await click('.page .row', 'Part Two'); await wait(9000); });
-  log('mini', await js(`return document.querySelector('.mobile-mini-player')?.innerText`));
-  await full(); await see('full player', 1500);
-  await way('queue', () => must(`const b=[...document.querySelectorAll('.mobile-player-container button')].find(b=>/^queue$/i.test(b.getAttribute('aria-label')));if(!b)return 'not found queue';b.click();await wait(1500);return 'ok'`));
-  log(await js(`return document.querySelector('.queue-panel,[class*=queue]')?.innerText.slice(0,400)`));
-  adb('shell', 'cmd', 'statusbar', 'expand-notifications'); await wait(2500); shot('notification'); adb('shell', 'cmd', 'statusbar', 'collapse'); await wait(1000);
-  await js(`document.querySelector('.header-back-btn')?.click();await wait(1000)`);
-  await tab('Home'); await see('Home', 3000);
-  await tab('Discover'); await type('revolutions'); await see('Discover revolutions', 6000);
+  log('## 1 a pick from Home, to its end', await js(`const s=[...document.querySelectorAll('.carousel-section')].find(s=>s.querySelector('.section-title')?.innerText.includes('Quick'));const c=s.querySelector('.spotify-card');c.scrollIntoView({block:'center'});await wait(400);c.querySelector('.card-play-btn').click();return c.innerText`));
+  await wait(62000); log(session()); shot('1-pick'); rows('1'); kept();
+  log('## 2 left after 12 s, then one heard 36 s of 50'); await play(B); await wait(12000); await play(C); await wait(3000); rows('2: B 12 s, skipped');
+  log('## 3 screen off, on to its end'); adb('shell', 'input', 'keyevent', 'KEYCODE_SLEEP'); await wait(55000); log(adb('shell', 'dumpsys power | grep mWakefulness=').trim()); rows('3: C whole');
+  adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP'); await wait(1500); adb('shell', 'wm', 'dismiss-keyguard'); await wait(1500);
+  log('## 4 the same song twice'); await play(D); await wait(52000); await play(D); await wait(8000); await stop(); await wait(3000); rows('4: D whole, then D 8 s');
+  log('## 5 a pause is not listening'); await play(E); await wait(9000); await js(`await inv('audio_pause')`); await wait(15000); await js(`await inv('audio_resume')`); await wait(4000); await stop(); await wait(3000); rows('5: E about 13 s');
+  log('## 6 offline'); adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable'); await wait(4000);
+  log(await play(C)); await wait(35000); log(await play(D)); await wait(6000); await stop(); await wait(2000); kept(); rows('6: nothing new');
+  adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'disable'); await wait(12000);
+  await play(F); await wait(5000); await stop(); await wait(8000); kept(); rows('6b: C 35 s and D 6 s once, F 5 s');
+  log('## 7 turned off in Settings'); shot('7-before');
+  log(await js(`localStorage.setItem('audion_settings_open_tab','library');const b=[...document.querySelectorAll('button')].find(b=>/settings/i.test((b.getAttribute('aria-label')||'')+(b.title||'')));if(!b)return 'no settings button';b.click();await wait(2500);const r=document.querySelector('#setting-auralis-learn');if(!r)return 'no row';r.scrollIntoView({block:'center'});await wait(600);return r.innerText`)); shot('7-settings-on');
+  await js(`document.querySelector('#setting-auralis-learn button').click();await wait(900)`); shot('7-settings-off');
+  log('learns', await js(`return (await inv('auralis_status')).learns`));
+  const before = plans(); await play(G); await wait(34000); await play(H); await wait(4000); kept(); rows('7: nothing new'); log('plans asked meanwhile', plans() - before);
+  log('back on during H'); await js(`document.querySelector('#setting-auralis-learn button').click();await wait(900)`); await wait(5000); await stop(); await wait(3000); rows('7b: H only from then, about 6 s');
+  log('## 8 the app ends mid-song'); await play(G); await wait(24000); kept(); adb('shell', 'am', 'force-stop', ID); await wait(1000); await start(); await wait(4000); rows('8: G about 15 s'); kept();
+  log('## 9 where Home starts'); log(inServer('seeds.mts'));
 };
 try { await steps(); } catch (e) { log('FAILED', e.stack); try { shot('fail'); } catch {} process.exitCode = 1; }
 fs.writeFileSync('try/logcat.txt', adb('logcat', '-d'));
