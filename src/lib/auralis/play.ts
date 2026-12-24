@@ -204,8 +204,8 @@ function reportWebviewPlayback(): void {
         told = here;
         last = Date.now();
         void invoke('auralis_webview_plays', {
-            url: here && !track.local_src ? streamUrl(track.path) : null, position: get(currentTime), playing: here && get(isPlaying),
-            speed: get(playbackSpeed),
+            url: here && !track.local_src ? streamUrl(track.path) : null, position: get(currentTime),
+            duration: get(duration) || null, playing: here && get(isPlaying), speed: get(playbackSpeed),
         }).catch(() => {});
     };
     activeBackend.subscribe(tell);

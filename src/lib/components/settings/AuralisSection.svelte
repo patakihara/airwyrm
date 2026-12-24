@@ -3,7 +3,9 @@
   import { _ } from "svelte-i18n";
   import Icon from "$lib/components/Icon.svelte";
   import { tracks as libraryTracks } from "$lib/stores/library";
-  import { session, signIn, signInError, signInWanted, signOut } from "$lib/auralis/api";
+  import { session, setLearning, signIn, signInError, signInWanted, signOut } from "$lib/auralis/api";
+  import SettingRow from "./SettingRow.svelte";
+  import SettingToggle from "./SettingToggle.svelte";
   import { syncError, syncing, syncLibrary } from "$lib/auralis/library";
 
   let card: HTMLElement;
@@ -70,6 +72,13 @@
         {#if $syncError}
           <div class="banner error" role="alert"><Icon name="alert-circle" size={15} /><span>{$syncError}</span></div>
         {/if}
+        <SettingRow id="setting-auralis-learn" label={$_("auralis.learn")} description={$_("auralis.learnDesc")}>
+          <SettingToggle
+            checked={$session.learns}
+            label={$_("auralis.toggleLearn")}
+            on:change={(e) => setLearning(e.detail)}
+          />
+        </SettingRow>
       {:else}
         <form on:submit|preventDefault={submit}>
           <label class="setting-title" for="auralis-server">{$_("auralis.server")}</label>

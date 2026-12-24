@@ -26,6 +26,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
 
 pub mod library;
+pub mod plays;
 
 /// The server a build signs in to unless another is typed in, given at build time.
 const DEFAULT_SERVER: Option<&str> = option_env!("AURALIS_SERVER");
@@ -47,6 +48,8 @@ struct Saved {
     port: u16,
     /// What the last sync of the music library brought, as a digest.
     library: Option<String>,
+    /// Whether the server may not hear of the songs played.
+    songs_private: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -64,6 +67,7 @@ struct Auralis {
     media: Client,
     tracker: Mutex<Tracker>,
     jobs: mpsc::UnboundedSender<Job>,
+    plays: mpsc::UnboundedSender<plays::Told>,
 }
 
 static AURALIS: OnceLock<Auralis> = OnceLock::new();
@@ -77,6 +81,7 @@ pub struct Status {
     server: String,
     signed_in: bool,
     username: Option<String>,
+    learns: bool,
     /// What to put before an `/api/media/...` path to load it.
     media_base: String,
 }
@@ -102,6 +107,7 @@ impl Auralis {
         Status {
             media_base: media_base(&saved),
             signed_in: saved.token.is_some(),
+            learns: !saved.songs_private,
             server: saved.server,
             username: saved.username,
         }
@@ -162,7 +168,7 @@ fn media_base(saved: &Saved) -> String {
     format!("http://127.0.0.1:{}/{}", saved.port, saved.secret)
 }
 
-fn write_private(file: &PathBuf, saved: &Saved) -> std::io::Result<()> {
+fn write_private(file: &PathBuf, saved: &impl Serialize) -> std::io::Result<()> {
     let next = file.with_extension("json.new");
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -206,6 +212,7 @@ pub fn start(app: &AppHandle) {
     };
     let _ = std::fs::create_dir_all(&dir);
     let file = dir.join("auralis.json");
+    let plays_file = dir.join("auralis-plays.json");
     let mut saved: Saved = std::fs::read(&file)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -230,6 +237,7 @@ pub fn start(app: &AppHandle) {
 
     let client = || Client::builder().connect_timeout(Duration::from_secs(10));
     let (jobs, queue) = mpsc::unbounded_channel();
+    let (plays, told) = mpsc::unbounded_channel();
     let started = AURALIS.set(Auralis {
         app: app.clone(),
         file,
@@ -238,6 +246,7 @@ pub fn start(app: &AppHandle) {
         media: client().read_timeout(Duration::from_secs(60)).build().expect("an HTTP client"),
         tracker: Mutex::new(Tracker::default()),
         jobs,
+        plays,
     });
     if started.is_err() {
         return;
@@ -246,6 +255,7 @@ pub fn start(app: &AppHandle) {
     me.update(|_| ());
     tauri::async_runtime::spawn(serve(me, listener));
     tauri::async_runtime::spawn(report(me, queue));
+    tauri::async_runtime::spawn(plays::keep(me, told, plays_file));
 }
 
 // ── Signing in ──────────────────────────────────────────────────────────────
@@ -303,6 +313,7 @@ async fn exchange(me: &Auralis, pending: Pending, code: Option<String>) -> Resul
         s.device_id = Some(answer.device_id);
         s.username = None;
     });
+    let _ = me.plays.send(plays::Told::Retry);
     if let Ok((200, who)) = me.call(Method::GET, "/api/auth/me", None).await {
         me.update(|s| s.username = who["username"].as_str().map(str::to_string));
     }
@@ -343,9 +354,20 @@ pub async fn auralis_sign_out() -> Result<(), String> {
         s.token = None;
         s.username = None;
     });
+    me.forget_song(plays::Told::Forget);
     let cleared = library::clear(me);
     me.tell_status();
     cleared
+}
+
+/// Whether songs played are told to the server. Off, nothing of them is sent or kept, from this song on.
+#[tauri::command]
+pub fn auralis_learn(on: bool) -> Result<(), String> {
+    let me = auralis()?;
+    me.update(|s| s.songs_private = !on);
+    me.forget_song(if on { plays::Told::Retry } else { plays::Told::ForgetPlaying });
+    me.tell_status();
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -394,6 +416,8 @@ pub async fn auralis_play(item: String) -> Result<Value, String> {
 enum Job {
     Plan { item: String, reply: oneshot::Sender<Result<Value, String>> },
     Report(Report),
+    /// A song that plays, or is `over`: told on to `plays` once the reports before it are sent.
+    Song { play: plays::Play, over: bool },
 }
 
 struct Report {
@@ -408,6 +432,8 @@ struct Report {
 pub struct Seen<'a> {
     pub path: &'a str,
     pub position: f64,
+    /// How long the file is, in seconds, where that is known.
+    pub duration: Option<f64>,
     pub playing: bool,
     pub speed: f64,
 }
@@ -438,9 +464,53 @@ struct Now {
     seen: Instant,
     listened: f64,
     reported: Instant,
+    /// The play of the song this is, from its start to its end. None once it is over, and for a book or an episode.
+    song: Option<Song>,
+}
+
+struct Song {
+    at: i64,
+    listened: f64,
+    duration: Option<f64>,
+}
+
+/// Where a song counts as heard to its end, as a part of it.
+const NEAR_END: f64 = 0.9;
+
+/// A song's ref, not a book's or an episode's.
+fn is_song(item: &str) -> bool {
+    item.starts_with("jellyfin:") || item.starts_with("ytmusic:")
+}
+
+fn near_end(position: f64, duration: Option<f64>) -> bool {
+    duration.is_some_and(|all| position >= all * NEAR_END)
+}
+
+impl Song {
+    fn starting(duration: Option<f64>) -> Song {
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        Song { at: at.map_or(0, |at| at.as_millis() as i64), listened: 0.0, duration }
+    }
+
+    fn left_at(&self, item: &str, position: f64) -> plays::Play {
+        plays::Play {
+            item: item.to_string(),
+            at: self.at,
+            listened: self.listened,
+            skipped: self.duration.is_some() && !near_end(position, self.duration),
+            planned: false,
+        }
+    }
 }
 
 impl Now {
+    /// Ends the song's play, if it was heard at all.
+    fn over(&mut self, jobs: &mpsc::UnboundedSender<Job>) {
+        if let Some(song) = self.song.take().filter(|song| song.listened > 0.0) {
+            let _ = jobs.send(Job::Song { play: song.left_at(&self.item, self.position), over: true });
+        }
+    }
+
     fn report(&mut self, jobs: &mpsc::UnboundedSender<Job>) {
         self.reported = Instant::now();
         let _ = jobs.send(Job::Report(Report {
@@ -449,6 +519,9 @@ impl Now {
             listened: std::mem::take(&mut self.listened),
             paused: !self.playing,
         }));
+        if let Some(song) = &self.song {
+            let _ = jobs.send(Job::Song { play: song.left_at(&self.item, self.position), over: false });
+        }
     }
 }
 
@@ -457,9 +530,13 @@ impl Tracker {
         let playing_here = seen.and_then(|seen| {
             let url = self.saved_files.get(seen.path).map_or(seen.path, String::as_str);
             let (item, at) = me.belongs_to(url)?;
-            Some((item, at + seen.position, seen.playing, seen.speed))
+            // As if nothing played, so that nothing is told or kept.
+            if is_song(&item) && !me.learns() {
+                return None;
+            }
+            Some((item, at + seen.position, seen.playing, seen.speed, seen.duration))
         });
-        let Some((item, position, playing, speed)) = playing_here else {
+        let Some((item, position, playing, speed, duration)) = playing_here else {
             if self.now.as_ref().is_some_and(|now| now.player == player) {
                 self.leave(&me.jobs);
             }
@@ -477,6 +554,7 @@ impl Tracker {
             if playing {
                 self.now = Some(Now {
                     player,
+                    song: is_song(&item).then(|| Song::starting(duration)),
                     item,
                     position,
                     playing,
@@ -491,12 +569,26 @@ impl Tracker {
         let jumped = (position - now.position - passed * speed).abs() > 2.0;
         let turned = now.playing != playing;
         now.listened += passed;
+        if let Some(song) = &mut now.song {
+            song.listened += passed;
+            song.duration = duration.or(song.duration);
+        }
+        // Played again from its start after its end, it is a second play.
+        if position < now.position && position < 5.0 && near_end(now.position, duration) {
+            now.over(&me.jobs);
+        }
+        if playing && now.song.is_none() && is_song(&now.item) && !near_end(position, duration) {
+            now.song = Some(Song::starting(duration));
+        }
         now.player = player;
         now.position = position;
         now.playing = playing;
         now.seen = Instant::now();
         if jumped || turned && !playing || playing && now.reported.elapsed() >= REPORT_EVERY {
             now.report(&me.jobs);
+        }
+        if !playing && duration.is_some_and(|all| position >= all - 1.0) {
+            now.over(&me.jobs);
         }
     }
 
@@ -506,11 +598,25 @@ impl Tracker {
                 now.playing = false;
                 now.report(jobs);
             }
+            now.over(jobs);
         }
     }
 }
 
 impl Auralis {
+    /// Whether songs played are told: the person is signed in and has not turned it off.
+    fn learns(&self) -> bool {
+        let saved = self.saved.lock().unwrap();
+        saved.token.is_some() && !saved.songs_private
+    }
+
+    /// Drops the play of the song that plays now, and has `plays` do as `told`.
+    fn forget_song(&self, told: plays::Told) {
+        let mut tracker = self.tracker.lock().unwrap();
+        tracker.now.take_if(|now| is_song(&now.item));
+        let _ = self.plays.send(told);
+    }
+
     /// The item an address here belongs to, and where in it the file starts.
     fn belongs_to(&self, url: &str) -> Option<(String, f64)> {
         if !url.starts_with(&media_base(&self.saved.lock().unwrap())) {
@@ -539,9 +645,15 @@ pub fn engine_plays(seen: Option<Seen>) {
 
 /// What an `<audio>` plays, for the few files the native engine cannot.
 #[tauri::command]
-pub fn auralis_webview_plays(url: Option<String>, position: f64, playing: bool, speed: f64) -> Result<(), String> {
+pub fn auralis_webview_plays(
+    url: Option<String>,
+    position: f64,
+    duration: Option<f64>,
+    playing: bool,
+    speed: f64,
+) -> Result<(), String> {
     let me = auralis()?;
-    let seen = url.as_deref().map(|path| Seen { path, position, playing, speed });
+    let seen = url.as_deref().map(|path| Seen { path, position, duration, playing, speed });
     me.tracker.lock().unwrap().see(Player::Webview, seen, me);
     Ok(())
 }
@@ -553,12 +665,14 @@ struct Open {
     seq: u64,
     /// Seconds listened that the server has not taken yet.
     owed: f64,
+    /// When the song's play that it stands for began. A repeat in the same play is another.
+    song: Option<i64>,
 }
 
 impl Open {
     fn of(item: &str, plan: &Value, owed: f64) -> Option<Open> {
         let play_id = plan["progressTarget"]["playId"].as_str()?.to_string();
-        Some(Open { item: item.to_string(), play_id, seq: 0, owed })
+        Some(Open { item: item.to_string(), play_id, seq: 0, owed, song: None })
     }
 }
 
@@ -573,6 +687,14 @@ async fn report(me: &'static Auralis, mut queue: mpsc::UnboundedReceiver<Job>) {
                     open = Open::of(&item, plan, 0.0);
                 }
                 let _ = reply.send(plan);
+            }
+            // The songs were turned private since.
+            Job::Report(Report { item, .. }) | Job::Song { play: plays::Play { item, .. }, .. }
+                if is_song(&item) && !me.learns() => {}
+            Job::Song { mut play, over } => {
+                let same = open.as_mut().filter(|open| open.item == play.item);
+                play.planned = same.is_some_and(|open| *open.song.get_or_insert(play.at) == play.at);
+                let _ = me.plays.send(if over { plays::Told::Over(play) } else { plays::Told::Playing(play) });
             }
             Job::Report(report) => {
                 if let Err(e) = send(me, &mut open, report).await {

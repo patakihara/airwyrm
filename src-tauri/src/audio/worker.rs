@@ -148,6 +148,7 @@ impl PlaybackStateSync {
                     crate::auralis::engine_plays(Some(crate::auralis::Seen {
                         path: &info.path,
                         position,
+                        duration: info.duration.map(|d| d.as_secs_f64()),
                         playing: !ended && !engine.paused_flag.load(Ordering::Relaxed),
                         speed: engine.speed() as f64,
                     }));

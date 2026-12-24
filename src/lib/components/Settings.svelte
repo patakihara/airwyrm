@@ -562,6 +562,15 @@
       keywords: ["auralis", "server", "sign in", "sign out", "log in", "account", "audiobooks", "podcasts", "sync"],
     },
     {
+      sectionId: "auralis",
+      targetElementId: "setting-auralis-learn",
+      tab: "library",
+      tabLabel: "Library",
+      title: "Learn from What I Play",
+      subtitle: "Home picks music from the songs you play",
+      keywords: ["learn", "private", "session", "history", "recommendations", "listening", "auralis", "home"],
+    },
+    {
       sectionId: "subsonic",
       targetElementId: "setting-subsonic",
       tab: "library",
