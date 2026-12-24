@@ -16,7 +16,7 @@
   import { toggleFullScreen, isStatsForNerdsOpen } from "$lib/stores/ui";
   import { lyricsData } from "$lib/stores/lyrics";
   import { likedTrackIds, toggleLike } from "$lib/stores/liked";
-  import { playlists, albums, adjustPlaylistTrackCount } from "$lib/stores/library";
+  import { playlists, albums } from "$lib/stores/library";
   import { addToast } from "$lib/stores/toast";
   import { wsStore } from "$lib/stores/websocket";
   import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
@@ -36,7 +36,7 @@
     stopSleepTimer,
     toggleSleepTimerFade,
   } from "$lib/stores/sleepTimer";
-  import { addTrackToPlaylist } from "$lib/api/tauri";
+  import { counted, editError, isAuralisPlaylist, putOnPlaylist } from "$lib/auralis/lists";
 
   export let showMobileMenu = false;
   export let showConnectPanel = false;
@@ -95,13 +95,13 @@
     const track = $currentTrack;
     if (!track) return;
     try {
-      await addTrackToPlaylist(playlistId, track.id);
-      adjustPlaylistTrackCount(playlistId, 1);
+      await putOnPlaylist(playlistId, track, (t) => t.id);
+      counted(playlistId, 1);
       addToast($_('player.addedToPlaylist', { values: { name: playlistName } }), "success");
       showMobileMenu = false;
     } catch (error) {
       console.error("Failed to add track to playlist:", error);
-      addToast($_('player.addToPlaylistFailed'), "error");
+      addToast(isAuralisPlaylist(playlistId) ? editError(error, $_) : $_('player.addToPlaylistFailed'), "error");
     }
   }
 </script>

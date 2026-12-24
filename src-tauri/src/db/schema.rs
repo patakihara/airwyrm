@@ -193,6 +193,8 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         ("replay_gain_track_peak", "REAL"),
         ("replay_gain_album_db", "REAL"),
         ("replay_gain_album_peak", "REAL"),
+        // 1 on a song that is here only for a playlist, see auralis::lists
+        ("listed_only", "INTEGER DEFAULT 0"),
     ];
 
     for (col_name, col_def) in tracks_columns {
@@ -237,6 +239,11 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     // Create index for content_hash after migration ensures column exists
     let _ = conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_tracks_content_hash ON tracks(content_hash)",
+        [],
+    );
+
+    let _ = conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_tracks_external_id ON tracks(external_id)",
         [],
     );
 
@@ -325,6 +332,15 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     );
     let _ = conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_playlists_server_id ON playlists(server_id)",
+        [],
+    );
+
+    // the Auralis list a playlist is, and where its import stands (see auralis::lists)
+    let _ = conn.execute("ALTER TABLE playlists ADD COLUMN auralis_id TEXT", []);
+    let _ = conn.execute("ALTER TABLE playlists ADD COLUMN auralis_import TEXT", []);
+    let _ = conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_playlists_auralis_id
+         ON playlists(auralis_id) WHERE auralis_id IS NOT NULL",
         [],
     );
 

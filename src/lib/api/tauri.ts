@@ -213,6 +213,8 @@ export interface Playlist {
     created_at: string | null;
     folder_path?: string | null;
     cover_url?: string | null;
+    /** The Auralis list this is; the device's own have none. */
+    auralis_id?: string | null;
 }
 
 export interface Library {

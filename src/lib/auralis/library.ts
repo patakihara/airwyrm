@@ -1,6 +1,6 @@
 /**
- * The music on Auralis, as part of Audion's library: `src-tauri/src/auralis/library.rs` keeps it in the database,
- * this says when.
+ * The music and playlists on Auralis, as part of Audion's library: `src-tauri/src/auralis/library.rs` keeps them in the
+ * database, this says when.
  */
 import { get, writable } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
@@ -8,6 +8,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getTrackById, type Track } from '$lib/api/tauri';
 import { currentTrack, isPlaying, queue, queueIndex, removeFromQueue, userQueueCount } from '$lib/stores/player';
 import { session } from './api';
+import { follow, listsRead, look } from './lists';
 import { AURALIS } from './paths';
 import { loadRequests, moves, requests } from './requests';
 import { loadNext, loadSpoken } from './spoken';
@@ -24,7 +25,8 @@ async function reload(): Promise<void> {
     const [{ loadLibrary, loadPlaylists }, { loadLikedTracks }, { loadActivityData }] = await Promise.all([
         import('$lib/stores/library'), import('$lib/stores/liked'), import('$lib/stores/activity'),
     ]);
-    await Promise.all([loadLibrary(), loadPlaylists(), loadLikedTracks(), loadActivityData()]);
+    await Promise.all([loadLibrary(), loadPlaylists(true), loadLikedTracks(), loadActivityData()]);
+    listsRead.update((n) => n + 1);
 }
 
 /** Takes the songs the server no longer has out of the queue. One that plays is let finish. */
@@ -56,8 +58,9 @@ export async function syncLibrary(): Promise<void> {
     syncing.set(true);
     last = Date.now();
     try {
-        const { changed } = await invoke<{ changed: boolean }>('auralis_sync_library');
+        const { changed, importing } = await invoke<{ changed: boolean; importing: boolean }>('auralis_sync_library');
         syncError.set('');
+        follow(importing);
         if (changed) await reload();
         if (changed || first) await dropGone();
         first = false;
@@ -101,5 +104,7 @@ export function initAuralisLibrary(): void {
         void loadRequests();
         void loadNext();
         if (Date.now() - last > STALE) refresh();
+        // A playlist may have been imported or changed on the website meanwhile.
+        else void look();
     });
 }

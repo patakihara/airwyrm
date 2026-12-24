@@ -1513,6 +1513,36 @@
     "youtubeResting": "YouTube isn’t letting the server in just now, so its channels can’t be found or followed. It tries again by itself",
     "choose": "Choose",
     "starting": "Starting…",
-    "discoverSignInHint": "Find songs, albums, audiobooks and podcasts, and have your server fetch them"
+    "discoverSignInHint": "Find songs, albums, audiobooks and podcasts, and have your server fetch them",
+    "lists": {
+      "onlyOnPhone": "A song that is only on this device can’t go on an Auralis playlist",
+      "notOnAuralis": "Auralis doesn’t have this song, so it can’t go on this playlist",
+      "changed": "This playlist has changed on the server. Here it is as it is now",
+      "gone": "The playlist or the song is no longer on the server",
+      "full": "This playlist is full",
+      "unreachable": "Auralis couldn’t be reached, so nothing was changed",
+      "signedOut": "Sign in to Auralis to change this playlist"
+    },
+    "import": {
+      "label": "Import from Spotify",
+      "reading": "Waiting to import from Spotify…",
+      "matching": "Importing from Spotify: {done} of {total}",
+      "stopped": "The import from Spotify stopped at {done} of {total}",
+      "why": {
+        "playlist_not_found": "Spotify no longer has this playlist, or it is private",
+        "spotify_unavailable": "Spotify couldn’t be reached",
+        "medium_unavailable": "Songs from outside your library can’t be looked for just now"
+      },
+      "missing": "{count, plural, one {# song} other {# songs}} couldn’t be found",
+      "show": "Show",
+      "hide": "Hide",
+      "nameless": "Unnamed song",
+      "reasons": {
+        "noMatch": "Not found",
+        "notASong": "Not a song",
+        "unavailable": "Spotify no longer has it",
+        "listFull": "The playlist was full"
+      }
+    }
   }
 }

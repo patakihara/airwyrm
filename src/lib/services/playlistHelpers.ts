@@ -5,6 +5,8 @@ export interface BatchAddResult {
     success: number;
     failed: number;
     errors: string[];
+    /** what the first that failed was refused with */
+    reason?: unknown;
 }
 
 /**
@@ -26,6 +28,7 @@ export async function addTracksToPlaylist(
             result.success++;
         } catch (error) {
             result.failed++;
+            result.reason ??= error;
             result.errors.push(`Failed to add track ${trackId}: ${error}`);
             console.error(`Failed to add track ${trackId}:`, error);
         }

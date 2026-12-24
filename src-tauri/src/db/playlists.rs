@@ -15,7 +15,7 @@ pub fn create_playlist(conn: &Connection, name: &str, cover_url: Option<&str>) -
 
 pub fn get_all_playlists(conn: &Connection) -> Result<Vec<Playlist>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, cover_url, created_at, folder_path FROM playlists WHERE COALESCE(deleted, 0) = 0 ORDER BY name",
+        "SELECT id, name, cover_url, created_at, folder_path, auralis_id FROM playlists WHERE COALESCE(deleted, 0) = 0 ORDER BY name",
     )?;
 
     let playlists = stmt
@@ -26,6 +26,7 @@ pub fn get_all_playlists(conn: &Connection) -> Result<Vec<Playlist>> {
                 cover_url: row.get(2)?,
                 created_at: row.get(3)?,
                 folder_path: row.get(4)?,
+                auralis_id: row.get(5)?,
             })
         })?
         .collect::<Result<Vec<_>>>()?;
@@ -37,7 +38,7 @@ pub fn get_all_playlists(conn: &Connection) -> Result<Vec<Playlist>> {
 pub fn search_playlists_by_name(conn: &Connection, query: &str, limit: i32) -> Result<Vec<Playlist>> {
     let pattern = format!("%{}%", query);
     let mut stmt = conn.prepare(
-        "SELECT id, name, cover_url, created_at, folder_path
+        "SELECT id, name, cover_url, created_at, folder_path, auralis_id
          FROM playlists WHERE name LIKE ?1 COLLATE NOCASE AND COALESCE(deleted, 0) = 0
          ORDER BY name COLLATE NOCASE
          LIMIT ?2",
@@ -50,6 +51,7 @@ pub fn search_playlists_by_name(conn: &Connection, query: &str, limit: i32) -> R
                 cover_url: row.get(2)?,
                 created_at: row.get(3)?,
                 folder_path: row.get(4)?,
+                auralis_id: row.get(5)?,
             })
         })?
         .collect::<Result<Vec<_>>>()?;

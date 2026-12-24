@@ -15,26 +15,26 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 
-use super::{Auralis, auralis, media_base, refusal};
+use super::{Auralis, auralis, lists, media_base, refusal};
 use crate::db::{Database, models::TrackInsert, queries};
 use crate::scanner::cover_storage;
 
-const SOURCE: &str = "auralis";
-const TRACK: &str = "auralis://";
-const COVER: &str = "auralis-cover://";
+pub(super) const SOURCE: &str = "auralis";
+pub(super) const TRACK: &str = "auralis://";
+pub(super) const COVER: &str = "auralis-cover://";
 /// Changes when what a sync writes does, so that the next one runs even if the server's answer has not changed.
-const SHAPE: &str = "2";
+const SHAPE: &str = "3";
 
-static SYNCING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static SYNCING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Deserialize)]
-struct Ref {
+pub(super) struct Ref {
     source: String,
     id: String,
 }
 
 impl Ref {
-    fn key(&self) -> String {
+    pub(super) fn key(&self) -> String {
         format!("{}:{}", self.source, self.id)
     }
 }
@@ -70,6 +70,8 @@ pub struct Synced {
     /// Whether the library must be read again.
     changed: bool,
     tracks: usize,
+    /// Whether an import still fills a playlist.
+    importing: bool,
 }
 
 /// Where a synced track plays from now, or None when signed out or for any other path.
@@ -80,7 +82,7 @@ pub fn stream_url(path: &str) -> Option<String> {
     Some(format!("{}/api/media/{item}/tracks/0?item={item}&at=0", media_base(&saved)))
 }
 
-/// Brings the database in line with the person's music on the server.
+/// Brings the database in line with the person's music and playlists on the server.
 #[tauri::command]
 pub async fn auralis_sync_library() -> Result<Synced, String> {
     let me = auralis()?;
@@ -108,6 +110,11 @@ pub async fn auralis_sync_library() -> Result<Synced, String> {
     })
     .await
     .map_err(|e| e.to_string())??;
+    // The songs stand without the playlists, which an older server may not have and which stay as they were.
+    let lists = lists::mine(&me.app.state::<Database>())?.sync(true).await.unwrap_or_else(|e| {
+        tracing::warn!("[AURALIS] playlists not synced: {e}");
+        lists::Looked { changed: false, importing: false }
+    });
     // Signed out while this ran: what it wrote goes too.
     if me.saved().token.is_none() {
         clear(me)?;
@@ -117,16 +124,17 @@ pub async fn auralis_sync_library() -> Result<Synced, String> {
     if !covers.is_empty() {
         tauri::async_runtime::spawn(save_covers(me, covers));
     }
-    Ok(Synced { changed, tracks: count })
+    Ok(Synced { changed: changed || lists.changed, tracks: count, importing: lists.importing })
 }
 
 /// Every track a sync brought, by its ref: its id, and whether it was since saved as a file, which keeps it. A
-/// song added from a search, which only streams, has a `ytmusic:` ref and is not a sync's to take away.
+/// song added from a search, which only streams, has a `ytmusic:` ref and is not a sync's to take away. Nor is one
+/// that is here only for a playlist.
 fn present(conn: &Connection) -> Result<HashMap<String, (i64, bool)>, String> {
     let read = || -> rusqlite::Result<HashMap<String, (i64, bool)>> {
         conn.prepare(
             "SELECT external_id, id, source_type IS NOT ?1 FROM tracks
-             WHERE external_id LIKE 'jellyfin:%'",
+             WHERE external_id LIKE 'jellyfin:%' AND listed_only IS NOT 1",
         )?
         .query_map([SOURCE], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?
         .collect()
@@ -278,9 +286,14 @@ pub fn clear(me: &Auralis) -> Result<(), String> {
     let mut conn = db.conn.lock().map_err(|e| e.to_string())?;
     let mut all = || -> rusqlite::Result<()> {
         let tx = conn.transaction()?;
-        tx.execute("DELETE FROM tracks WHERE source_type = ?1", [SOURCE])?;
-        crate::commands::subsonic::prune_orphaned_library_entities(&tx)?;
+        wipe(&tx)?;
         tx.commit()
     };
     all().map_err(|e| e.to_string())
+}
+
+pub(super) fn wipe(tx: &Transaction) -> rusqlite::Result<()> {
+    lists::clear(tx)?;
+    tx.execute("DELETE FROM tracks WHERE source_type = ?1", [SOURCE])?;
+    crate::commands::subsonic::prune_orphaned_library_entities(tx)
 }

@@ -161,6 +161,7 @@ pub fn get_all_artists(conn: &Connection) -> Result<Vec<Artist>> {
          FROM artists a
          JOIN track_artists ta ON ta.artist_id = a.id
          JOIN tracks t ON t.id = ta.track_id
+         WHERE t.listed_only IS NOT 1
          GROUP BY a.id
          ORDER BY a.name COLLATE NOCASE",
     )?;
@@ -218,7 +219,7 @@ pub fn search_artists_by_name(conn: &Connection, query: &str, limit: i32) -> Res
          FROM artists a
          JOIN track_artists ta ON ta.artist_id = a.id
          JOIN tracks t ON t.id = ta.track_id
-         WHERE a.name LIKE ?1 COLLATE NOCASE
+         WHERE a.name LIKE ?1 COLLATE NOCASE AND t.listed_only IS NOT 1
          GROUP BY a.id
          ORDER BY a.name COLLATE NOCASE
          LIMIT ?2",
@@ -281,7 +282,7 @@ pub fn get_tracks_by_artist(conn: &Connection, artist: &str) -> Result<Vec<Track
          FROM tracks t
          JOIN track_artists ta ON ta.track_id = t.id
          JOIN artists a ON a.id = ta.artist_id
-         WHERE a.name = ?1 COLLATE NOCASE
+         WHERE a.name = ?1 COLLATE NOCASE AND t.listed_only IS NOT 1
          ORDER BY t.album, t.disc_number, t.track_number, t.title",
     )?;
 

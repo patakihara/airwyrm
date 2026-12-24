@@ -36,6 +36,8 @@
     } from "$lib/services/downloadService";
     import { addToast } from "$lib/stores/toast";
     import Icon from "$lib/components/Icon.svelte";
+    import ListImport from "$lib/auralis/ListImport.svelte";
+    import { editError, listsRead } from "$lib/auralis/lists";
 
     export let playlistId: number;
 
@@ -43,6 +45,7 @@
     let tracks: Track[] = [];
     let loading = true;
     let isEditing = false;
+    let isRenaming = false;
     let editName = "";
     let coverInput: HTMLInputElement;
     let coverHovered = false;
@@ -272,6 +275,22 @@
         }
     }
 
+    // a sync changed playlists: the songs are read again in place, with no loading screen
+    async function rereadTracks() {
+        const id = playlistId;
+        try {
+            const now = await getPlaylistTracks(id);
+            if (id === playlistId && !loading) tracks = now;
+        } catch (error) {
+            console.error("Failed to reload playlist:", error);
+        }
+    }
+    let readAt = $listsRead;
+    $: if ($listsRead !== readAt) {
+        readAt = $listsRead;
+        void rereadTracks();
+    }
+
     function handleShufflePlay() {
         if (tracks.length === 0 || !playlist) return;
         shuffle.set(true);
@@ -316,6 +335,7 @@
             goToPlaylists();
         } catch (error) {
             console.error("Failed to delete playlist:", error);
+            addToast(editError(error, $_), "error");
         }
     }
 
@@ -325,14 +345,22 @@
     }
 
     async function handleRename() {
-        if (!editName.trim() || !playlist) return;
+        if (!isEditing || isRenaming || !editName.trim() || !playlist) return;
+        if (editName.trim() === playlist.name) {
+            isEditing = false;
+            return;
+        }
 
+        isRenaming = true;
         try {
             await renamePlaylist(playlistId, editName.trim());
             await loadPlaylists();
             isEditing = false;
         } catch (error) {
             console.error("Failed to rename playlist:", error);
+            addToast(editError(error, $_), "error");
+        } finally {
+            isRenaming = false;
         }
     }
 
@@ -772,6 +800,10 @@
                 </div>
             </div>
         </header>
+
+        {#if playlist.auralis_id}
+            <ListImport {playlistId} />
+        {/if}
 
         <div class="playlist-tracks">
             {#if tracks.length > 0}

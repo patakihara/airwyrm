@@ -26,6 +26,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
 
 pub mod library;
+pub mod lists;
 pub mod plays;
 
 /// The server a build signs in to unless another is typed in, given at build time.
@@ -59,7 +60,7 @@ struct Pending {
     state: String,
 }
 
-struct Auralis {
+pub(crate) struct Auralis {
     app: AppHandle,
     file: PathBuf,
     saved: Mutex<Saved>,

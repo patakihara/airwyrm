@@ -75,6 +75,9 @@ pub struct Playlist {
     pub cover_url: Option<String>,
     pub created_at: Option<String>,
     pub folder_path: Option<String>,
+    /// the Auralis list this is, see auralis::lists
+    #[serde(default)]
+    pub auralis_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

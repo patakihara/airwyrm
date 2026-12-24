@@ -707,7 +707,7 @@ pub async fn get_similar_artists_mb(
     let local_lower: Vec<String> = {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
-            .prepare("SELECT DISTINCT lower(artist) FROM tracks WHERE artist IS NOT NULL")
+            .prepare("SELECT DISTINCT lower(artist) FROM tracks WHERE artist IS NOT NULL AND listed_only IS NOT 1")
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |row| row.get::<_, String>(0))

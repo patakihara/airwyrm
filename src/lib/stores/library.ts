@@ -231,10 +231,10 @@ export const playlistTrackCounts = writable<Record<number, number>>({});
  */
 let _trackCountsGeneration = 0;
 let _lastCountedPlaylistIds = '';
-async function loadPlaylistTrackCounts(playlistList: Playlist[]): Promise<void> {
+async function loadPlaylistTrackCounts(playlistList: Playlist[], recount = false): Promise<void> {
     const ids = playlistList.map(p => p.id).sort((a, b) => a - b);
     const idsKey = ids.join(',');
-    if (idsKey === _lastCountedPlaylistIds) return;
+    if (!recount && idsKey === _lastCountedPlaylistIds) return;
 
     const generation = ++_trackCountsGeneration;
     let fetched: Record<number, number>;
@@ -1102,13 +1102,14 @@ export async function loadAlbumsAndArtists(): Promise<void> {
 }
 
 // PLAYLISTS
-export async function loadPlaylists(): Promise<void> {
+/** recount: the songs on them may have changed too, as after an Auralis sync */
+export async function loadPlaylists(recount = false): Promise<void> {
     try {
         const playlistList = await getPlaylists();
         playlists.set(playlistList);
         // fire and forget 
         // counts arrive slightly after the list itself
-        loadPlaylistTrackCounts(playlistList);
+        loadPlaylistTrackCounts(playlistList, recount);
     } catch (error) {
         console.error('Failed to load playlists:', error);
     }

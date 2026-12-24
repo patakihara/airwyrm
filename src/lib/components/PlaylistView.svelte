@@ -5,7 +5,6 @@
     import { goToPlaylistDetail, activeHeroKey } from "$lib/stores/view";
     import type { Playlist } from "$lib/api/tauri";
     import {
-        createPlaylist,
         getPlaylistTracks,
         deletePlaylist,
         renamePlaylist,
@@ -35,6 +34,8 @@
     import { saveScroll, getScroll } from "$lib/stores/scrollMemory";
     import { progressiveScan } from "$lib/stores/progressiveScan";
     import Icon from "$lib/components/Icon.svelte";
+    import { addToast } from "$lib/stores/toast";
+    import { editError, newPlaylist } from "$lib/auralis/lists";
 
     let currentScrollTop = getScroll("playlists");
 
@@ -99,6 +100,7 @@
             await loadPlaylists();
         } catch (err) {
             console.error("Failed to delete playlist:", err);
+            addToast(editError(err, $_), "error");
         }
     }
 
@@ -130,6 +132,7 @@
             cancelRename();
         } catch (err) {
             console.error("Failed to rename playlist:", err);
+            addToast(editError(err, $_), "error");
         } finally {
             isRenaming = false;
         }
@@ -217,12 +220,13 @@
 
         isCreating = true;
         try {
-            await createPlaylist(newPlaylistName.trim());
+            await newPlaylist(newPlaylistName.trim());
             await loadPlaylists();
             newPlaylistName = "";
             showCreateForm = false;
         } catch (err) {
             console.error("Failed to create playlist:", err);
+            addToast(editError(err, $_), "error");
         } finally {
             isCreating = false;
         }
