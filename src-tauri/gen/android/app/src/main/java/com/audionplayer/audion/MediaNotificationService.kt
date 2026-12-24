@@ -149,6 +149,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
     private var hasAudioFocus = false
     private var pausedByFocusLoss = false
     private var isDucked = false
+    private var showsAuralis = false
 
     private fun updateWakeLock(playing: Boolean) {
         try {
@@ -341,6 +342,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         handler.post {
             if (AuralisPlayer.writes()) return@post
+            leaveAuralis()
             try {
                 val obj = JSONObject(json)
                 when (obj.optString("type")) {
@@ -402,6 +404,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
 
     /** Shows what Auralis's queue plays. */
     fun show(sign: AuralisPlayer.Sign) {
+        showsAuralis = true
         skipsByTime = sign.skipsByTime
         playbackSpeed = sign.speed
         currentTitle = sign.title
@@ -428,6 +431,14 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         applyNotificationState(null)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stop(this)
+    }
+
+    /** Audion's queue shows what it plays from here on, which may have no cover to take the place of the last. */
+    private fun leaveAuralis() {
+        if (!showsAuralis) return
+        showsAuralis = false
+        currentArtBitmap = null
+        currentArtUrl = null
     }
 
     private fun startedForAuralis(isCounted: Boolean): Int {
@@ -559,6 +570,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 return START_NOT_STICKY
             }
             else -> {
+                leaveAuralis()
                 // Update notification with metadata from intent
                 val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Unknown Title"
                 val artist = intent?.getStringExtra(EXTRA_ARTIST) ?: "Unknown Artist"
