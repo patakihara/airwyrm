@@ -1,5 +1,11 @@
+<script lang="ts" module>
+    /** What a visit found and where it was left, so coming back shows it at once. */
+    interface Visit { songs: any; discography: any; activeTab: any; showAllReleases: boolean; top: number }
+    const visits = new Map<string, Visit>();
+</script>
+
 <script lang="ts">
-    import { onMount } from "svelte";
+    import { onDestroy, onMount } from "svelte";
     import type { Album, Track } from "$lib/api/tauri";
     import {
         getAlbumsByArtist,
@@ -203,7 +209,10 @@
             if (mine !== shown) return;
             albums = albumData;
             tracks = trackData;
-            activeTab = albums.length > 0 ? "albums" : "tracks";
+            const before = visits.get(visit);
+            if (before) ({ songs, discography, activeTab, showAllReleases } = before);
+            else activeTab = albums.length > 0 ? "albums" : "tracks";
+            if (before) requestAnimationFrame(() => requestAnimationFrame(() => page?.scrollTo(0, before.top)));
         } catch (error: any) {
             if (mine !== shown) return;
             console.error("Failed to load artist:", error);
@@ -271,8 +280,23 @@
 
     onMount(watchRequests);
 
+    let page: HTMLElement | undefined;
+    let top = 0;
+    let visit = "";
+
+    function leave() {
+        if (!visit || loading) return;
+        visits.delete(visit);
+        visits.set(visit, { songs, discography, activeTab, showAllReleases, top });
+        if (visits.size > 10) visits.delete(visits.keys().next().value!);
+    }
+    onDestroy(leave);
+
     function show(..._artist: unknown[]) {
+        leave();
+        visit = JSON.stringify([artistName, mbid]);
         shown++;
+        top = 0;
         albums = [];
         tracks = [];
         artistPictureUrl = null;
@@ -411,6 +435,7 @@
     function handleScroll(e: Event) {
         const target = e.currentTarget as HTMLElement;
         if (target && typeof target.scrollTop === "number") {
+            top = target.scrollTop;
             const heroHeight = headerElement ? Math.max(120, headerElement.offsetHeight - 56) : 180;
             isScrolledPastHero = target.scrollTop >= heroHeight;
         }
@@ -441,7 +466,7 @@
     }
 </script>
 
-<div class="artist-detail" on:scroll={handleScroll}>
+<div class="artist-detail" bind:this={page} on:scroll={handleScroll}>
     {#if loading}
         <div class="artist-skeleton" aria-busy="true" aria-label={$_('artist.loading')}>
             <header class="artist-header skeleton-hero">
