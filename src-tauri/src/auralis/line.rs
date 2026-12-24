@@ -13,6 +13,8 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// How many queued entries `upcoming` lists. The picks come after them only when that is all.
+const UPCOMING_SHOWN: usize = 20;
 /// How many of the newest plays a session lists.
 const PLAYED_SHOWN: usize = 20;
 
@@ -334,7 +336,7 @@ impl Answer {
 }
 
 impl Item {
-    fn id(&self) -> &str {
+    pub fn id(&self) -> &str {
         &self.named.item_id
     }
 
@@ -343,7 +345,7 @@ impl Item {
     }
 
     /// It on its own account, no longer there by Repeat alone.
-    fn once(mut self) -> Item {
+    pub fn once(mut self) -> Item {
         self.named.again = None;
         self
     }
@@ -361,12 +363,12 @@ impl Item {
 }
 
 impl Entry {
-    fn id(&self) -> &str {
+    pub fn id(&self) -> &str {
         self.item.id()
     }
 
     /// An entry that only the queue lists, which says nothing of how it plays.
-    fn bare(item: Item, queue: QueueType) -> Entry {
+    pub fn bare(item: Item, queue: QueueType) -> Entry {
         Entry { item, queue, art: None, autoplay: false, start_at: 0.0, end_at: None, tracks: None }
     }
 
@@ -381,7 +383,7 @@ impl Queue {
         self.user.iter().chain(self.context.iter().flat_map(|c| &c.items))
     }
 
-    fn holds(&self, id: &str) -> bool {
+    pub fn holds(&self, id: &str) -> bool {
         self.rest().any(|item| item.id() == id)
     }
 
@@ -401,7 +403,7 @@ impl Queue {
         }
     }
 
-    fn is_current(&self, id: &str) -> bool {
+    pub fn is_current(&self, id: &str) -> bool {
         self.current.as_ref().is_some_and(|item| item.id() == id)
     }
 
@@ -431,6 +433,22 @@ impl Session {
         self.queues.music.rest().all(|item| self.lists(item.id()))
     }
 
+    /// All that plays after the current item, in order: `upcoming`, and what is queued further on than it lists.
+    pub fn following(&self) -> Vec<Entry> {
+        let follows = self.follows();
+        let listed: HashSet<&str> = self.upcoming.iter().map(Entry::id).collect();
+        let further = self.queues.of(follows).rest().filter(|item| !listed.contains(item.id()));
+        let further = further.map(|item| Entry::bare(item.clone(), follows));
+        self.upcoming.iter().cloned().chain(further).collect()
+    }
+
+    /// Whether the queue that plays on ends soon, and nothing of Autoplay's is listed after it.
+    pub fn lacks_picks(&self) -> bool {
+        let ends = self.queues.of(self.follows()).rest().count() <= UPCOMING_SHOWN;
+        let goes_round = self.repeat == Repeat::Queue && self.follows() == QueueType::Music;
+        self.current().is_some() && ends && !goes_round && !self.upcoming.iter().any(|entry| entry.autoplay)
+    }
+
     /// Whether Repeat has put the same song back already, as when a Back plays it once more.
     fn is_back(&self, item: &Item) -> bool {
         self.queues.music.rest().any(|i| i.named.again.is_some() && i.is_same(item))
@@ -442,7 +460,7 @@ impl Session {
     }
 
     /// The current item of `queue` as an entry, from where the person is in it.
-    fn current_entry(&self, queue: QueueType) -> Option<Entry> {
+    pub fn current_entry(&self, queue: QueueType) -> Option<Entry> {
         let Queue { current, position, .. } = self.queues.of(queue);
         let item = current.clone()?;
         let ready = self.currents.of(queue).clone().filter(|entry| entry.id() == item.id());
@@ -683,14 +701,25 @@ pub fn moved(s: &Session, id: &str, before: Option<&str>) -> Option<Session> {
     Some(next)
 }
 
-/// Music's shuffle turned on or off. Its two lists are each put in the order `order` has them, the rest after. The
-/// player picks that order: by chance, or, to turn it off, the one it was in before.
+/// Music's shuffle turned on or off. Its two lists are each put in the order `order` has them. The player picks that
+/// order: by chance, or, to turn it off, the one it was in before. What `order` leaves out comes last when it is
+/// turned on, and when it is turned off stays where it was put.
 pub fn shuffled(s: &Session, on: bool, order: &[String]) -> Session {
     let places: HashMap<&str, usize> = order.iter().enumerate().map(|(at, id)| (id.as_str(), at)).collect();
     let mut next = s.clone();
     next.shuffle = on;
     for list in next.queues.music.lists_mut() {
-        list.sort_by_key(|item| places.get(item.id()).copied().unwrap_or(order.len()));
+        let place = |item: &Item| places.get(item.id()).copied();
+        if on {
+            list.sort_by_key(|item| place(item).unwrap_or(order.len()));
+            continue;
+        }
+        let slots: Vec<usize> = (0..list.len()).filter(|at| place(&list[*at]).is_some()).collect();
+        let mut back: Vec<Item> = slots.iter().map(|at| list[*at].clone()).collect();
+        back.sort_by_key(place);
+        for (at, item) in slots.into_iter().zip(back) {
+            list[at] = item;
+        }
     }
     next.relist();
     next
@@ -713,6 +742,21 @@ pub fn repeated(s: &Session, mode: Repeat) -> Session {
             next.upcoming.extend(s.current_entry(QueueType::Music).map(Entry::round_on));
         }
     }
+    next
+}
+
+/// `entries`, all of one queue, played now from the first. The rest follow it, ahead of what is queued there. That
+/// queue's current item has played, the other's is paused. A list put in the place of another is `cleared` first.
+pub fn added_now(s: &Session, entries: Vec<Entry>, now: i64) -> Session {
+    let Some((first, rest)) = entries.split_first() else { return s.clone() };
+    let kind = first.queue;
+    let mut next = s.gone_on(kind, vec![], (kind, first.item.clone()), now);
+    next.queues.of_mut(kind).user.splice(0..0, rest.iter().map(|entry| entry.item.clone()));
+    *next.currents.of_mut(kind) = Some(first.clone());
+    // The picks followed what was there before.
+    next.upcoming.retain(|entry| !entry.autoplay);
+    next.upcoming.splice(0..0, rest.iter().cloned());
+    next.relist();
     next
 }
 
@@ -834,7 +878,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn spoken(title: &str) -> Entry {
+    pub(crate) fn spoken(title: &str) -> Entry {
         Entry { queue: QueueType::Spoken, ..song(title) }
     }
 
@@ -845,7 +889,7 @@ pub(crate) mod tests {
         entry
     }
 
-    fn pick(title: &str) -> Entry {
+    pub(crate) fn pick(title: &str) -> Entry {
         Entry { autoplay: true, ..song(title) }
     }
 
@@ -874,7 +918,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn with_spoken(mut s: Session, current: Option<Entry>, user: Vec<Entry>) -> Session {
+    pub(crate) fn with_spoken(mut s: Session, current: Option<Entry>, user: Vec<Entry>) -> Session {
         s.currents.spoken = current.clone();
         s.queues.spoken = queue_of(current, user);
         s
@@ -1156,6 +1200,66 @@ pub(crate) mod tests {
         assert_eq!(next(&s), ["b", "c", "d", "a1"]);
         assert_eq!(music(&s), ["b", "c", "d", "a1"]);
         assert_eq!(music(&moved_to(&s, 0, 6).unwrap()), ["c", "d", "a1"]);
+    }
+
+    #[test]
+    fn what_is_added_now_plays_at_once_and_its_rest_goes_ahead_of_the_queue() {
+        let s = added_now(&playing(), ["x", "y", "z"].map(song).to_vec(), 5);
+        assert_eq!(now(&s), "x");
+        assert_eq!(music(&s), ["y", "z", "b", "c", "d"]);
+        // The picks were for the end of another queue.
+        assert_eq!(next(&s), ["y", "z", "b", "c", "d"]);
+        assert_eq!(played(&s), [("a", 0, false)]);
+        assert_eq!(s.currents.music, Some(song("x")));
+        assert_eq!(added_now(&playing(), vec![], 5), playing());
+    }
+
+    #[test]
+    fn a_list_takes_the_place_of_the_queue_when_that_is_cleared_first() {
+        let s = added_now(&cleared(&playing(), QueueType::Music), ["x", "y"].map(song).to_vec(), 5);
+        assert_eq!((now(&s), music(&s), next(&s)), ("x", ids(&["y"]), ids(&["y"])));
+    }
+
+    #[test]
+    fn music_added_now_pauses_the_book_and_ends_the_song_paused_before() {
+        let book = with_spoken(playing(), Some(chapter("one", 1)), vec![chapter("two", 2)]);
+        let s = added_now(&switched(&book, QueueType::Spoken), ["x", "y"].map(song).to_vec(), 5);
+        assert_eq!((s.active, now(&s)), (QueueType::Music, "x"));
+        assert_eq!(s.queues.spoken.current, Some(chapter("one", 1).item));
+        assert_eq!(queued(&s, QueueType::Spoken), ["two"]);
+        assert_eq!(music(&s), ["y", "b", "c", "d"]);
+        assert_eq!(played(&s), [("a", 0, false)]);
+    }
+
+    #[test]
+    fn what_is_added_now_in_a_round_goes_ahead_of_the_song_it_ends() {
+        let s = added_now(&repeated(&playing(), Repeat::Queue), ["x", "y"].map(song).to_vec(), 5);
+        assert_eq!(music(&s), ["y", "b", "c", "d", "a1"]);
+        assert_eq!(next(&s), ["y", "b", "c", "d", "a1", "x1"]);
+    }
+
+    #[test]
+    fn what_follows_goes_on_past_what_is_listed() {
+        let mut s = playing();
+        s.upcoming.truncate(1);
+        let following = s.following();
+        assert_eq!(following.iter().map(Entry::id).collect::<Vec<_>>(), ["b", "c", "d"]);
+        assert!(following[0].tracks.is_some() && following[1].tracks.is_none());
+        let s = playing();
+        assert_eq!(s.following(), s.upcoming);
+    }
+
+    #[test]
+    fn picks_are_lacking_only_from_a_queue_that_ends() {
+        assert!(!playing().lacks_picks());
+        let mut s = playing();
+        s.upcoming.pop();
+        assert!(s.lacks_picks());
+        assert!(!repeated(&s, Repeat::Queue).lacks_picks());
+        assert!(!session_of(None, vec![], vec![]).lacks_picks());
+        // With more queued than the server lists, it lists no picks.
+        let many = vec![song("b"); 21];
+        assert!(!session_of(Some(song("a")), many.clone(), many).lacks_picks());
     }
 
     #[test]
