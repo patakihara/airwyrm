@@ -84,7 +84,9 @@ export async function setFollow(show: FoundShow): Promise<void> {
 }
 
 const line = (...parts: (string | number | null | undefined)[]) => parts.filter(Boolean).join(' • ');
-const TYPES: Record<string, string> = { ep: 'EP', single: 'Single', broadcast: 'Broadcast' };
+const TYPES: Record<string, string> = {
+    ep: 'EP', single: 'Single', broadcast: 'Broadcast', live: 'Live', compilation: 'Compilation', soundtrack: 'Soundtrack', remix: 'Remix',
+};
 
 export type Outside = 'albums' | 'books' | 'podcasts';
 export const MEDIUM: Record<Outside, RequestMedium> = { albums: 'album', books: 'book', podcasts: 'podcast' };

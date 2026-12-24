@@ -3,7 +3,7 @@
   import { createEventDispatcher } from 'svelte';
   import { _ } from 'svelte-i18n';
   import { goToItem, goToRequests } from '$lib/stores/view';
-  import { refKey, type SearchAnswer } from './api';
+  import { refKey, session, type SearchAnswer } from './api';
   import { askFor, made, outside, rowOf, setFollow, type Outside } from './found';
   import { requests, statusWords } from './requests';
   import ItemRow from './ItemRow.svelte';
@@ -56,7 +56,7 @@
         </button>
       {:else if row.status === 'needsChoice'}
         <button class="act" on:click|stopPropagation={goToRequests}>{$_('auralis.choose')}</button>
-      {:else if !row.status || row.status === 'failed'}
+      {:else if $session.signed_in && (!row.status || row.status === 'failed')}
         <button class="act" aria-label="{verb} {row.title}" disabled={busy[id]} on:click|stopPropagation={() => once(id, () => askFor(row.ref))}>
           {row.status === 'failed' ? $_('auralis.tryAgain') : verb}
         </button>

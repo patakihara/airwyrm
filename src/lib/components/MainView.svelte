@@ -1186,7 +1186,7 @@
                     </div>
                 {:else if $currentView.type === "artist-detail" && $currentView.name}
                     <div class="view-container no-padding">
-                        <ArtistDetail artistName={$currentView.name} />
+                        <ArtistDetail artistName={$currentView.name} mbid={$currentView.mbid} />
                     </div>
                 {:else if $currentView.type === "playlists"}
                     <div class="view-container no-padding">
@@ -1222,7 +1222,9 @@
                     </div>
                 {:else if $currentView.type === "discover"}
                     <div class="view-container no-padding">
-                        <MbDiscover />
+                        {#key $currentView.album?.mbid}
+                            <MbDiscover />
+                        {/key}
                     </div>
                 {:else if $currentView.type === "audiobooks"}
                     <div class="view-container">

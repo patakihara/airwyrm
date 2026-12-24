@@ -20,6 +20,7 @@
         goBack,
         navigationHistory,
         activeHeroKey,
+        goToOutsideAlbum,
     } from "$lib/stores/view";
     import AlbumGrid from "./AlbumGrid.svelte";
     import TrackList from "./track-list/TrackList.svelte";
@@ -44,8 +45,16 @@
     import { longpress } from "$lib/actions/longpress";
     import Icon from "$lib/components/Icon.svelte";
     import EmptyState from "./EmptyState.svelte";
+    import { artUrl, session, startSignIn, type SearchAnswer } from "$lib/auralis/api";
+    import { folded, songsBy, toAskFor } from "$lib/auralis/artist";
+    import { songTrack } from "$lib/auralis/provider";
+    import { watchRequests } from "$lib/auralis/requests";
+    import OutsideRows from "$lib/auralis/OutsideRows.svelte";
+    import SongRows from "$lib/auralis/SongRows.svelte";
 
     export let artistName: string;
+    /** Its MusicBrainz id, when the way here knew it: two artists can share a name. */
+    export let mbid: string | undefined = undefined;
 
     let albums: Album[] = [];
     let tracks: Track[] = [];
@@ -64,86 +73,108 @@
     let similarLoading = false;
     let similarFetched = false;
 
-    // MusicBrainz discography
-    let discography: MbDiscographyItem[] = [];
+    // What the library lacks: songs that stream, and releases to ask for
+    let songs: SearchAnswer | null = null;
+    let songsLoading = false;
+    let songsError = "";
+    let discography: MbDiscographyItem[] | null = null;
     let discoLoading = false;
-    let discoFetched = false;
-    let showAllDiscoTypes = false;
-    let failedCovers = new Set<string>();
+    let discoError = "";
+    let showAllReleases = false;
 
-    const DISCO_PRIMARY = ["album", "single"];
+    // Counts the artists shown, so an answer that comes late for the one before is dropped
+    let shown = 0;
 
-    function discoTypeClass(rt: string): string {
-        const l = rt.toLowerCase();
-        if (l === "album") return "rt-album";
-        if (l === "single") return "rt-single";
-        if (l === "ep") return "rt-ep";
-        if (l === "live") return "rt-live";
-        if (l === "compilation") return "rt-compilation";
-        if (l === "soundtrack") return "rt-soundtrack";
-        if (l === "remix") return "rt-remix";
-        return "rt-other";
+    $: streamed = (songs?.songs ?? []).map(songTrack);
+    $: playable = tracks.length > 0 ? tracks : streamed;
+    $: outsideSongs = songs && {
+        ...songs,
+        songs: songs.songs.filter((s) => !tracks.some((t) => folded(t.title ?? "") === folded(s.title))),
+    };
+    $: releases = toAskFor(artistName, discography ?? [], albums.map((a) => a.name));
+    $: main = releases.albums.filter((a) => a.type === "album" || a.type === "ep");
+    $: shownReleases = { ...releases, albums: showAllReleases || main.length === 0 ? releases.albums : main };
+
+    async function loadSongs() {
+        if (songs || songsLoading || !$session.signed_in) return;
+        const mine = shown;
+        songsLoading = true;
+        songsError = "";
+        try {
+            const got = await songsBy(artistName);
+            if (mine === shown) songs = got;
+        } catch (e) {
+            if (mine === shown) songsError = e instanceof Error ? e.message : String(e);
+        } finally {
+            if (mine === shown) songsLoading = false;
+        }
     }
 
-    $: filteredDisco = showAllDiscoTypes
-        ? discography
-        : discography.filter((d) =>
-              DISCO_PRIMARY.includes(d.release_type.toLowerCase()),
-          );
-    $: hiddenDiscoCount = discography.length - filteredDisco.length;
+    async function loadDiscography() {
+        if (discography || discoLoading) return;
+        const mine = shown;
+        discoLoading = true;
+        discoError = "";
+        try {
+            const got = await getArtistDiscographyMb(artistName, mbid);
+            if (mine === shown) discography = got;
+        } catch (e) {
+            if (mine === shown) discoError = e instanceof Error ? e.message : String(e);
+        } finally {
+            if (mine === shown) discoLoading = false;
+        }
+    }
 
-    function handleCoverError(mbid: string) {
-        failedCovers.add(mbid);
-        failedCovers = failedCovers; // trigger reactivity
+    function openRelease(row: { title: string; art: string | null; ref: { target: { ids: Record<string, string> } } }) {
+        goToOutsideAlbum({ mbid: row.ref.target.ids.mbid, title: row.title, artist: artistName, cover_url: row.art ?? undefined });
     }
 
     async function loadMbInfo() {
         if (mbFetched || mbLoading) return;
+        const mine = shown;
         mbLoading = true;
         mbError = null;
         try {
-            mbInfo = await getArtistMusicBrainzInfo(artistName);
+            const got = await getArtistMusicBrainzInfo(artistName, mbid);
+            if (mine === shown) mbInfo = got;
         } catch (e: any) {
-            mbError = e?.toString?.() || "Failed to load artist info";
+            if (mine === shown) mbError = e?.toString?.() || "Failed to load artist info";
         } finally {
-            mbLoading = false;
-            mbFetched = true;
+            if (mine === shown) {
+                mbLoading = false;
+                mbFetched = true;
+            }
         }
     }
 
     async function loadSimilarArtists() {
         if (similarFetched || similarLoading) return;
+        const mine = shown;
         similarLoading = true;
         try {
-            similarArtists = await getSimilarArtistsMb(artistName);
+            const got = await getSimilarArtistsMb(artistName, mbid);
+            if (mine === shown) {
+                similarArtists = got;
+                similarFetched = true;
+            }
         } catch (e) {
             console.warn("[ArtistDetail] Similar artists fetch failed:", e);
         } finally {
-            similarLoading = false;
-            similarFetched = true;
+            if (mine === shown) similarLoading = false;
         }
     }
 
-    async function loadDiscography() {
-        if (discoFetched || discoLoading) return;
-        discoLoading = true;
-        try {
-            discography = await getArtistDiscographyMb(artistName);
-        } catch (e) {
-            console.warn("[ArtistDetail] Discography fetch failed:", e);
-        } finally {
-            discoLoading = false;
-            discoFetched = true;
-        }
+    async function loadAbout() {
+        const mine = shown;
+        await loadMbInfo();
+        if (mine === shown && !mbError) await loadSimilarArtists();
     }
 
-    function handleAboutTab() {
-        activeTab = "about";
-        // Fire all three in parallel — each self-guards against double-fetching
-        loadMbInfo();
-        loadSimilarArtists();
-        loadDiscography();
-    }
+    // A tab's own things load when it is first opened
+    $: if (!loading && activeTab === "albums") loadDiscography();
+    $: if (!loading && activeTab === "about") loadAbout();
+    // Signing in on the page brings the songs
+    $: if (!loading && $session.signed_in) loadSongs();
 
     $: totalDuration = tracks.reduce((sum, t) => sum + (t.duration || 0), 0);
 
@@ -157,10 +188,11 @@
 
     function retryMbInfo() {
         mbFetched = false;
-        loadMbInfo();
+        loadAbout();
     }
 
     async function loadArtistData() {
+        const mine = shown;
         loading = true;
         loadError = null;
         try {
@@ -168,36 +200,34 @@
                 getAlbumsByArtist(artistName),
                 getTracksByArtist(artistName),
             ]);
+            if (mine !== shown) return;
             albums = albumData;
             tracks = trackData;
+            activeTab = albums.length > 0 ? "albums" : "tracks";
         } catch (error: any) {
+            if (mine !== shown) return;
             console.error("Failed to load artist:", error);
             loadError = error?.message || error?.toString?.() || $_("common.error", { default: "Failed to load artist" });
         } finally {
-            loading = false;
+            if (mine === shown) loading = false;
         }
     }
 
-    function handleShufflePlay() {
-        if (tracks.length === 0) return;
-        shuffle.set(true);
-        const randomIndex = Math.floor(Math.random() * tracks.length);
-        playTracks(tracks, randomIndex, {
+    function playArtist(from: number) {
+        if (playable.length === 0) return;
+        playTracks(playable, from, {
             type: "artist",
             artistName,
             displayName: artistName,
         });
     }
 
-    function handlePlayAll() {
-        if (tracks.length > 0) {
-            playTracks(tracks, 0, {
-                type: "artist",
-                artistName: artistName,
-                displayName: artistName,
-            });
-        }
+    function handleShufflePlay() {
+        shuffle.set(true);
+        playArtist(Math.floor(Math.random() * playable.length));
     }
+
+    const handlePlayAll = () => playArtist(0);
 
     function getArtistInitial(name: string): string {
         return name.charAt(0).toUpperCase();
@@ -221,8 +251,9 @@
         }
 
         try {
+            const mine = shown;
             const result = await resolveArtistPicture(name);
-            if (result) {
+            if (result && mine === shown) {
                 artistPictureUrl = result;
                 failedImage = false;
             }
@@ -238,33 +269,33 @@
         failedImage = true;
     }
 
-    onMount(() => {
-        loadArtistData();
-        getArtistPicture(artistName);
-    });
+    onMount(watchRequests);
 
-    // Reload when artistName changes
-    $: if (artistName) {
-        loadArtistData();
-        getArtistPicture(artistName);
-        // Reset MB info so it gets re-fetched for the new artist
+    function show(..._artist: unknown[]) {
+        shown++;
+        albums = [];
+        tracks = [];
+        artistPictureUrl = null;
+        failedImage = false;
         mbInfo = null;
+        mbLoading = false;
         mbFetched = false;
         mbError = null;
         similarArtists = [];
+        similarLoading = false;
         similarFetched = false;
-        discography = [];
-        discoFetched = false;
-        showAllDiscoTypes = false;
-        failedCovers = new Set();
-        heroAccentColor = null;
-        heroIsLight = false;
-        if (activeTab === "about") {
-            loadMbInfo();
-            loadSimilarArtists();
-            loadDiscography();
-        }
+        songs = null;
+        songsLoading = false;
+        songsError = "";
+        discography = null;
+        discoLoading = false;
+        discoError = "";
+        showAllReleases = false;
+        loadArtistData();
+        getArtistPicture(artistName);
     }
+
+    $: show(artistName, mbid);
 
     $: hasDownloadable = hasDownloadableTracks(tracks);
 
@@ -344,7 +375,7 @@
             ? artistPictureUrl
             : albums.length > 0
               ? getAlbumCoverFromTracks(albums[0].id)
-              : null;
+              : artUrl(songs?.songs.find((s) => s.art)?.art);
 
     async function updateHeroPalette(coverUrl: string | null) {
         const thisRequestId = ++heroPaletteRequestId;
@@ -386,7 +417,7 @@
     }
 
     $: isThisArtistPlaying =
-        $isPlaying && tracks.some((t) => t.id === $currentTrack?.id);
+        $isPlaying && playable.some((t) => t.id === $currentTrack?.id);
 
     function handlePlayPause() {
         if (isThisArtistPlaying) {
@@ -466,16 +497,18 @@
                 </div>
             </div>
             <div class="sticky-right">
-                <button
-                    class="top-bar-btn sticky-reveal"
-                    class:revealed={isScrolledPastHero}
-                    class:liked={isArtistLiked}
-                    on:click={handleToggleLike}
-                    aria-label={isArtistLiked ? $_("liked.unlike") : $_("liked.like")}
-                    title={isArtistLiked ? $_("liked.unlike") : $_("liked.like")}
-                >
-                    <Icon name={isArtistLiked ? "heart-filled" : "heart"} size={18} />
-                </button>
+                {#if tracks.length > 0}
+                    <button
+                        class="top-bar-btn sticky-reveal"
+                        class:revealed={isScrolledPastHero}
+                        class:liked={isArtistLiked}
+                        on:click={handleToggleLike}
+                        aria-label={isArtistLiked ? $_("liked.unlike") : $_("liked.like")}
+                        title={isArtistLiked ? $_("liked.unlike") : $_("liked.like")}
+                    >
+                        <Icon name={isArtistLiked ? "heart-filled" : "heart"} size={18} />
+                    </button>
+                {/if}
                 <button
                     class="sticky-play-btn sticky-reveal"
                     class:revealed={isScrolledPastHero}
@@ -536,11 +569,17 @@
                 <span class="artist-type">{$_('artist.type')}</span>
                 <h1 class="artist-name">{artistName}</h1>
                 <div class="artist-meta">
-                    <span>{$_('artist.albums', { values: { count: albums.length } })}</span>
-                    <span class="separator">•</span>
-                    <span>{$_('artist.songs', { values: { count: tracks.length } })}</span>
-                    <span class="separator">•</span>
-                    <span>{formatDuration(totalDuration)}</span>
+                    {#if tracks.length > 0}
+                        {#if albums.length > 0}
+                            <span>{$_('artist.albums', { values: { count: albums.length } })}</span>
+                            <span class="separator">•</span>
+                        {/if}
+                        <span>{$_('artist.songs', { values: { count: tracks.length } })}</span>
+                        <span class="separator">•</span>
+                        <span>{formatDuration(totalDuration)}</span>
+                    {:else}
+                        <span>{$_('artist.notInLibrary')}</span>
+                    {/if}
                 </div>
                 <div class="artist-actions">
                     {#if $isMobile}
@@ -549,22 +588,24 @@
                                 type="button"
                                 class="mobile-icon-action"
                                 on:click={handleShufflePlay}
-                                disabled={tracks.length === 0}
+                                disabled={playable.length === 0}
                                 aria-label={$_("liked.shuffle")}
                                 title={$_("liked.shuffle")}
                             >
                                 <Icon name="shuffle" size={20} />
                             </button>
-                            <button
-                                type="button"
-                                class="mobile-icon-action"
-                                class:liked={isArtistLiked}
-                                on:click={handleToggleLike}
-                                aria-label={isArtistLiked ? $_("liked.unlike") : $_("liked.like")}
-                                title={isArtistLiked ? $_("liked.unlike") : $_("liked.like")}
-                            >
-                                <Icon name={isArtistLiked ? "heart-filled" : "heart"} size={20} />
-                            </button>
+                            {#if tracks.length > 0}
+                                <button
+                                    type="button"
+                                    class="mobile-icon-action"
+                                    class:liked={isArtistLiked}
+                                    on:click={handleToggleLike}
+                                    aria-label={isArtistLiked ? $_("liked.unlike") : $_("liked.like")}
+                                    title={isArtistLiked ? $_("liked.unlike") : $_("liked.like")}
+                                >
+                                    <Icon name={isArtistLiked ? "heart-filled" : "heart"} size={20} />
+                                </button>
+                            {/if}
                             {#if hasDownloadable}
                                 <button
                                     type="button"
@@ -595,7 +636,7 @@
                             type="button"
                             class="mobile-fab-play"
                             on:click={handlePlayPause}
-                            disabled={tracks.length === 0}
+                            disabled={playable.length === 0}
                             aria-label={isThisArtistPlaying ? $_("common.pause") : $_("artist.playAll")}
                             title={isThisArtistPlaying ? $_("common.pause") : $_("artist.playAll")}
                         >
@@ -605,6 +646,7 @@
                         <button
                             class="btn-primary play-all-btn"
                             on:click={handlePlayAll}
+                            disabled={playable.length === 0}
                         >
                             <Icon name="play" size={24} />
                             {$_('artist.playAll')}
@@ -648,7 +690,7 @@
             <button
                 class="tab"
                 class:active={activeTab === "about"}
-                on:click={handleAboutTab}
+                on:click={() => (activeTab = "about")}
             >
                 {$_('artist.tabAbout')}
             </button>
@@ -656,21 +698,44 @@
 
         <div class="artist-content">
             {#if activeTab === "albums"}
-                {#if albums.length === 0}
-                    <EmptyState
-                        icon="disc"
-                        title={$_("albums.emptyTitle", { default: "No albums found" })}
-                    />
-                {:else}
+                {#if albums.length > 0}
                     <AlbumGrid {albums} externalScroll={true} />
                 {/if}
+                <section class="outside" class:only={albums.length === 0}>
+                    {#if albums.length > 0 && (discoLoading || discoError || releases.albums.length > 0)}
+                        <h2 class="outside-title">{$_("artist.moreAlbums")}</h2>
+                    {/if}
+                    {#if discoLoading}
+                        <div class="about-loading" role="status">
+                            <div class="spinner"></div>
+                            <span>{$_("artist.lookingUp")}</span>
+                        </div>
+                    {:else if discoError}
+                        <EmptyState
+                            icon="alert-circle"
+                            title={$_("auralis.notLoaded")}
+                            description={discoError}
+                            actionLabel={$_("common.retry")}
+                            onAction={loadDiscography}
+                        />
+                    {:else if releases.albums.length > 0}
+                        <OutsideRows which="albums" found={shownReleases} on:album={(e) => openRelease(e.detail)} />
+                        {#if main.length > 0 && main.length < releases.albums.length}
+                            <button class="outside-more" on:click={() => (showAllReleases = !showAllReleases)}>
+                                {showAllReleases
+                                    ? $_("auralis.showLess")
+                                    : $_("artist.showAll", { values: { count: releases.albums.length } })}
+                            </button>
+                        {/if}
+                    {:else if discography && albums.length === 0}
+                        <EmptyState
+                            icon="disc"
+                            title={$_("artist.noAlbumsFound", { values: { name: artistName } })}
+                        />
+                    {/if}
+                </section>
             {:else if activeTab === "tracks"}
-                {#if tracks.length === 0}
-                    <EmptyState
-                        icon="music"
-                        title={$_("tracks.emptyTitle", { default: "No tracks found" })}
-                    />
-                {:else}
+                {#if tracks.length > 0}
                     <TrackList
                         {tracks}
                         showAlbum={true}
@@ -682,6 +747,43 @@
                         }}
                     />
                 {/if}
+                <section class="outside" class:only={tracks.length === 0}>
+                    {#if tracks.length > 0 && (songsLoading || songsError || outsideSongs?.songs.length)}
+                        <h2 class="outside-title">{$_("artist.moreSongs")}</h2>
+                    {/if}
+                    {#if !$session.signed_in}
+                        {#if tracks.length === 0}
+                            <EmptyState
+                                icon="music"
+                                title={$_("auralis.signInTitle")}
+                                description={$_("artist.signInHint")}
+                                actionLabel={$_("auralis.signIn")}
+                                onAction={startSignIn}
+                            />
+                        {/if}
+                    {:else if songsLoading}
+                        <div class="about-loading" role="status">
+                            <div class="spinner"></div>
+                            <span>{$_("artist.lookingForSongs")}</span>
+                        </div>
+                    {:else if songsError}
+                        <EmptyState
+                            icon="alert-circle"
+                            title={$_("auralis.notLoaded")}
+                            description={songsError}
+                            actionLabel={$_("common.retry")}
+                            onAction={loadSongs}
+                        />
+                    {:else if outsideSongs?.songs.length}
+                        <SongRows found={outsideSongs} />
+                    {:else if songs && tracks.length === 0}
+                        <EmptyState
+                            icon="music"
+                            title={$_("artist.noSongsFound", { values: { name: artistName } })}
+                            description={songs.streaming === "unavailable" ? $_("auralis.streamingUnavailable") : ""}
+                        />
+                    {/if}
+                </section>
             {:else}
                 <!-- About tab: MusicBrainz info -->
                 <div class="about-panel">
@@ -786,85 +888,6 @@
                         {/if}
                     </section>
 
-                    <!-- ── Discography ── -->
-                    <section class="about-section">
-                        <div class="disco-section-header">
-                            <h3 class="about-heading">
-                                {$_('artist.discography')}
-                            </h3>
-                            {#if discoFetched && (hiddenDiscoCount > 0 || showAllDiscoTypes)}
-                                <button
-                                    class="disco-toggle-btn"
-                                    on:click={() =>
-                                        (showAllDiscoTypes =
-                                            !showAllDiscoTypes)}
-                                >
-                                    {showAllDiscoTypes
-                                        ? $_('artist.albumsAndSingles')
-                                        : $_('artist.showAll', { values: { count: discography.length } })}
-                                </button>
-                            {/if}
-                        </div>
-                        {#if discoLoading}
-                            <div class="disco-grid">
-                                {#each Array(6) as _}
-                                    <SkeletonCard variant="square" />
-                                {/each}
-                            </div>
-                        {:else if filteredDisco.length > 0}
-                            <div class="disco-grid">
-                                {#each filteredDisco as item (item.mbid)}
-                                    <MediaCard
-                                        primaryText={item.title}
-                                        secondaryText={item.year
-                                            ? `${item.release_type} • ${item.year}`
-                                            : item.release_type}
-                                        ariaLabel={item.title}
-                                    >
-                                        <svelte:fragment slot="cover">
-                                            {#if !failedCovers.has(item.mbid)}
-                                                <img
-                                                    class="disco-cover"
-                                                    src={item.cover_url}
-                                                    alt={item.title}
-                                                    loading="lazy"
-                                                    decoding="async"
-                                                    on:error={() =>
-                                                        handleCoverError(
-                                                            item.mbid,
-                                                        )}
-                                                />
-                                            {:else}
-                                                <div
-                                                    class="disco-cover-placeholder {discoTypeClass(
-                                                        item.release_type,
-                                                    )}"
-                                                >
-                                                    {#if item.release_type.toLowerCase() === "album"}
-                                                        <Icon name="disc" size={28} />
-                                                    {:else if item.release_type.toLowerCase() === "single"}
-                                                        <Icon name="music" size={28} />
-                                                    {:else if item.release_type.toLowerCase() === "ep"}
-                                                        <Icon name="disc" size={28} />
-                                                    {:else if item.release_type.toLowerCase() === "live"}
-                                                        <Icon name="mic-2" size={28} />
-                                                    {:else if item.release_type.toLowerCase() === "compilation"}
-                                                        <Icon name="library" size={28} />
-                                                    {:else if item.release_type.toLowerCase() === "soundtrack"}
-                                                        <Icon name="disc-3" size={28} />
-                                                    {:else}
-                                                        <Icon name="disc" size={28} />
-                                                    {/if}
-                                                </div>
-                                            {/if}
-                                        </svelte:fragment>
-                                    </MediaCard>
-                                {/each}
-                            </div>
-                        {:else if discoFetched}
-                            <p class="about-empty-sm">{$_('artist.noDiscography')}</p>
-                        {/if}
-                    </section>
                 </div>
             {/if}
         </div>
@@ -881,16 +904,6 @@
         -webkit-overflow-scrolling: touch;
         overscroll-behavior-y: contain;
         position: relative;
-    }
-
-    .loading {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        height: 100%;
-        gap: var(--spacing-md);
-        color: var(--text-secondary);
     }
 
     .spinner {
@@ -1219,26 +1232,6 @@
         position: relative;
     }
 
-    .back-btn {
-        position: absolute;
-        top: var(--spacing-md);
-        left: var(--spacing-md);
-        width: 32px;
-        height: 32px;
-        border-radius: var(--radius-full);
-        background-color: rgba(0, 0, 0, 0.5);
-        color: var(--text-primary);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        transition: all var(--transition-fast);
-    }
-
-    .back-btn:hover {
-        background-color: rgba(0, 0, 0, 0.7);
-        transform: scale(1.1);
-    }
-
     .artist-avatar {
         width: 200px;
         height: 200px;
@@ -1402,11 +1395,6 @@
         padding: var(--spacing-xl) 0;
     }
 
-    .about-error {
-        color: var(--color-error, #f87171);
-        font-size: var(--font-size-base);
-    }
-
     .about-section {
         display: flex;
         flex-direction: column;
@@ -1481,12 +1469,6 @@
         margin: 0;
     }
 
-    .about-empty {
-        color: var(--text-secondary);
-        font-size: var(--font-size-base);
-        padding: var(--spacing-xl) 0;
-    }
-
     .about-empty-sm {
         font-size: 0.8rem;
         color: var(--text-subdued);
@@ -1519,98 +1501,33 @@
         flex-shrink: 0;
     }
 
-    /* ── Discography ── */
-    .disco-section-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin-bottom: var(--spacing-sm);
+    /* ── What the library lacks ── */
+    .outside {
+        padding: 0 var(--spacing-md) var(--spacing-lg);
     }
 
-    .disco-section-header .about-heading {
-        margin-bottom: 0;
+    .outside.only {
+        padding-top: var(--spacing-md);
     }
 
-    .disco-toggle-btn {
+    .outside-title {
+        font-size: var(--font-size-lg);
+        font-weight: var(--font-weight-bold);
+        color: var(--text-primary);
+        margin: var(--spacing-lg) 0 var(--spacing-sm);
+    }
+
+    .outside-more {
+        display: block;
+        margin: var(--spacing-md) auto 0;
         background: var(--bg-highlight);
         color: var(--text-secondary);
         border: 1px solid var(--border-color);
         border-radius: var(--radius-full);
-        padding: var(--spacing-xs) var(--spacing-md);
-        font-size: 0.72rem;
+        padding: var(--spacing-sm) var(--spacing-lg);
+        font-size: var(--font-size-sm);
         font-weight: var(--font-weight-semibold);
         cursor: pointer;
-        transition: all var(--transition-fast);
-        white-space: nowrap;
-    }
-
-    .disco-toggle-btn:hover {
-        background: var(--accent-subtle);
-        color: var(--accent-primary);
-        border-color: var(--accent-primary);
-    }
-
-    .disco-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-        gap: var(--spacing-sm);
-    }
-
-    .disco-cover-wrap {
-        width: 100%;
-        aspect-ratio: 1;
-        overflow: hidden;
-        background: var(--bg-surface);
-    }
-
-    .disco-cover {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        display: block;
-    }
-
-    .disco-cover-placeholder {
-        width: 100%;
-        height: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: var(--text-subdued);
-        background: var(--bg-surface);
-    }
-
-    .disco-cover-placeholder.rt-album {
-        color: #3b82f6;
-        background: rgba(59, 130, 246, 0.08);
-    }
-    .disco-cover-placeholder.rt-single {
-        color: #22c55e;
-        background: rgba(34, 197, 94, 0.08);
-    }
-    .disco-cover-placeholder.rt-ep {
-        color: #a855f7;
-        background: rgba(168, 85, 247, 0.08);
-    }
-    .disco-cover-placeholder.rt-live {
-        color: #ef4444;
-        background: rgba(239, 68, 68, 0.08);
-    }
-    .disco-cover-placeholder.rt-compilation {
-        color: #f59e0b;
-        background: rgba(245, 158, 11, 0.08);
-    }
-    .disco-cover-placeholder.rt-soundtrack {
-        color: #ec4899;
-        background: rgba(236, 72, 153, 0.08);
-    }
-    .disco-cover-placeholder.rt-remix {
-        color: #06b6d4;
-        background: rgba(6, 182, 212, 0.08);
-    }
-    .disco-cover-placeholder.rt-other {
-        color: #6b7280;
-        background: rgba(107, 114, 128, 0.08);
     }
 
     /* ── Mobile ── */
@@ -1632,14 +1549,12 @@
     }
 
     :global(html.layout-mobile) .skeleton-cards-grid,
-    :global(html.layout-mobile) .similar-list,
-    :global(html.layout-mobile) .disco-grid {
+    :global(html.layout-mobile) .similar-list {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: var(--spacing-sm);
     }
 
-    :global(html.layout-wide-mobile) .similar-list,
-    :global(html.layout-wide-mobile) .disco-grid {
+    :global(html.layout-wide-mobile) .similar-list {
         grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
     }
 
@@ -1786,7 +1701,6 @@
         min-height: 44px;
     }
 
-    :global(html.layout-mobile) .disco-toggle-btn,
     :global(html.layout-mobile) .wiki-link {
         min-height: 44px;
         display: inline-flex;
