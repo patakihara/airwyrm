@@ -600,7 +600,7 @@ fn tray_update_playback(
     artist: Option<String>,
 ) {
     let state = app.state::<TrayState>();
-    let label = if is_playing { "â¸  Pause" } else { "â–¶  Play" };
+    let label = if is_playing { "⏸  Pause" } else { "▶  Play" };
     if let Err(e) = state.play_pause.set_text(label) {
         tracing::warn!("[Tray] Failed to update play/pause label: {}", e);
     }
@@ -630,9 +630,9 @@ fn tray_update_toggles(
         tracing::warn!("[Tray] Failed to update shuffle checkmark: {}", e);
     }
     let repeat_label = match repeat.as_str() {
-        "all" => "ðŸ”  Repeat: All",
-        "one" => "ðŸ”  Repeat: One",
-        _     => "ðŸ”  Repeat: Off",
+        "all" => "🔁  Repeat: All",
+        "one" => "🔁  Repeat: One",
+        _     => "🔁  Repeat: Off",
     };
     if let Err(e) = state.repeat.set_text(repeat_label) {
         tracing::warn!("[Tray] Failed to update repeat label: {}", e);
@@ -941,7 +941,7 @@ pub fn run() {
                 use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
                 use windows::core::HSTRING;
                 if let Err(e) = unsafe {
-                    SetCurrentProcessExplicitAppUserModelID(&HSTRING::from("com.audionplayer.audion"))
+                    SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(app.config().identifier.as_str()))
                 } {
                     tracing::warn!("[App] SetCurrentProcessExplicitAppUserModelID failed: {:?}", e);
                 }
@@ -950,7 +950,7 @@ pub fn run() {
             // "Play with Audion" right click context menu entry - idempotent
             #[cfg(desktop)]
             {
-                integrations::context_menu::register_context_menu(ASSOCIATED_AUDIO_EXTENSIONS);
+                integrations::context_menu::register_context_menu(&app.package_info().name, ASSOCIATED_AUDIO_EXTENSIONS);
             }
 
             // Get app data directory and create database
@@ -1431,7 +1431,7 @@ pub fn run() {
             // =============================================================================
             #[cfg(desktop)]
             {
-                let icon_img = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png")).unwrap();
+                let icon_img = app.default_window_icon().cloned().unwrap_or_else(|| tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png")).unwrap());
 
                 // static header (clicking focuses the window, reuses show handler) =================================
                 let header_i = IconMenuItem::with_id(
@@ -1440,21 +1440,21 @@ pub fn run() {
                 )?;
 
                 // track info (dynamic) =====================================
-                let title_i  = MenuItem::with_id(app, "now_playing_title",  "â€”", true, None::<&str>)?;
-                let artist_i = MenuItem::with_id(app, "now_playing_artist", "â€”", true, None::<&str>)?;
+                let title_i  = MenuItem::with_id(app, "now_playing_title",  "—", true, None::<&str>)?;
+                let artist_i = MenuItem::with_id(app, "now_playing_artist", "—", true, None::<&str>)?;
 
                 let sep1 = PredefinedMenuItem::separator(app)?;
 
                 // transport =================================
-                let prev_i  = MenuItem::with_id(app, "previous",  "â®  Previous", true, None::<&str>)?;
-                let pp_i    = MenuItem::with_id(app, "play_pause", "â¸  Pause",    true, None::<&str>)?;
-                let next_i  = MenuItem::with_id(app, "next",       "â­  Next",     true, None::<&str>)?;
+                let prev_i  = MenuItem::with_id(app, "previous",  "⏮  Previous", true, None::<&str>)?;
+                let pp_i    = MenuItem::with_id(app, "play_pause", "⏸  Pause",    true, None::<&str>)?;
+                let next_i  = MenuItem::with_id(app, "next",       "⏭  Next",     true, None::<&str>)?;
 
                 let sep2 = PredefinedMenuItem::separator(app)?;
 
                 // toggles ==========================
-                let shuffle_i = CheckMenuItem::with_id(app, "shuffle", "ðŸ”€  Shuffle", true, false, None::<&str>)?;
-                let repeat_i  = MenuItem::with_id(app, "repeat", "ðŸ”  Repeat: Off", true, None::<&str>)?;
+                let shuffle_i = CheckMenuItem::with_id(app, "shuffle", "🔀  Shuffle", true, false, None::<&str>)?;
+                let repeat_i  = MenuItem::with_id(app, "repeat", "🔁  Repeat: Off", true, None::<&str>)?;
 
                 let sep3 = PredefinedMenuItem::separator(app)?;
 
@@ -1477,7 +1477,7 @@ pub fn run() {
 
                 let tray = TrayIconBuilder::new()
                     .icon(icon_img)
-                    .tooltip("Audion")
+                    .tooltip(&app.package_info().name)
                     .menu(&menu)
                     .on_menu_event(|app, event| {
                         match event.id.as_ref() {

@@ -172,7 +172,7 @@ mod desktop_impl {
 
             // must match the AUMID
             // registered via SetCurrentProcessExplicitAppUserModelID in lib.rs
-            let mut toast = Toast::new("com.audionplayer.audion")
+            let mut toast = Toast::new(&app.config().identifier)
                 .title(&opts.title)
                 .text1(&opts.body);
 
