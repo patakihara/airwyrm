@@ -64,7 +64,7 @@ const steps = async () => {
 
   await tab('Library'); await sub('Podcasts'); await see('Podcasts in Library', 3000);
   await way('a channel', () => click('.media-card,.spotify-card,.card', ''));
-  await way('play an episode', async () => { log(await must(`const e=[...document.querySelectorAll('.episode button,.episodes button,[class*=episode] button')].filter(e=>e.offsetParent);if(!e.length)return 'not found episode '+[...document.querySelectorAll('main button')].map(b=>b.className+'/'+(b.ariaLabel??b.textContent)).slice(0,25).join(';');const t=e[0].ariaLabel??e[0].textContent;e[0].click();await wait(9000);return t`)); });
+  await way('an episode', () => click('.page .row')); await way('play it', async () => { await click('.page .fab'); await wait(9000); });
   log('mini', await js(`return document.querySelector('.mobile-mini-player')?.innerText`));
   await full(); await see('full player', 1500);
   await way('queue', () => must(`const b=[...document.querySelectorAll('.mobile-player-container button')].find(b=>/^queue$/i.test(b.getAttribute('aria-label')));if(!b)return 'not found queue';b.click();await wait(1500);return 'ok'`));
