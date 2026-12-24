@@ -8,6 +8,7 @@ import {
     playbackContext, pluginEvents
 } from './stores';
 import type { Track } from '$lib/api/tauri';
+import { ownsQueue, queueOwner } from '$lib/auralis/owner';
 
 // Progress as percentage (0-1)
 export const progress = derived(
@@ -81,6 +82,7 @@ export function _advanceQueueIndex(dry = false): number | null {
 // ─── Queue mutations ──────────────────────────────────────────────────────────
 
 export function addToQueue(tracks: Track[]): void {
+    if (ownsQueue()) return queueOwner.addToQueue(tracks);
     tracks.forEach(t => {
         if (typeof t.id !== 'number' || isNaN(t.id)) {
             const key = t.external_id || t.path || (t as any)?.stream_url || t.title || String(Date.now() + Math.random());
@@ -128,6 +130,7 @@ export function addToQueue(tracks: Track[]): void {
 }
 
 export function removeFromQueue(index: number): void {
+    if (ownsQueue()) return queueOwner.removeFromQueue(index);
     const currentIdx = get(queueIndex);
 
     queue.update(q => {
@@ -163,6 +166,7 @@ export function removeFromQueue(index: number): void {
 }
 
 export function reorderQueue(fromIndex: number, toIndex: number): void {
+    if (ownsQueue()) return queueOwner.reorderQueue(fromIndex, toIndex);
     const currentIdx = get(queueIndex);
     const isShuffle = get(shuffle);
 
@@ -235,6 +239,7 @@ export function registerReorderCallback(cb: () => void): void {
 }
 
 export function clearUpcoming(): void {
+    if (ownsQueue()) return queueOwner.clearUpcoming();
     const currentIdx = get(queueIndex);
     queue.update(q => q.slice(0, currentIdx + 1));
     userQueueCount.set(0);

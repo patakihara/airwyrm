@@ -9,6 +9,7 @@ import { getTrackById, type Track } from '$lib/api/tauri';
 import { currentTrack, isPlaying, queue, queueIndex, removeFromQueue, userQueueCount } from '$lib/stores/player';
 import { session } from './api';
 import { follow, listsRead, look } from './lists';
+import { ownsQueue } from './owner';
 import { AURALIS } from './paths';
 import { loadRequests, moves, requests } from './requests';
 import { loadNext, loadSpoken } from './spoken';
@@ -31,6 +32,8 @@ async function reload(): Promise<void> {
 
 /** Takes the songs the server no longer has out of the queue. One that plays is let finish. */
 async function dropGone(): Promise<void> {
+    // Auralis's queue is not the phone's to change.
+    if (ownsQueue()) return;
     const gone = new Set<string>();
     for (const t of get(queue)) {
         const key = t.external_id;

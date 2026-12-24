@@ -54,6 +54,7 @@ import { updateMediaSessionPosition } from './media-session';
 import { getTrackByIdSync } from '$lib/stores/library';
 import { isFullScreen, toggleFullScreen } from '$lib/stores/ui';
 import { invoke } from '@tauri-apps/api/core';
+import { ownsQueue } from '$lib/auralis/owner';
 
 let audioBackendUnsubscribers: Array<() => void> = [];
 let audioBackendUnlistens: Array<UnlistenFn> = [];
@@ -278,7 +279,7 @@ export async function initAudioBackend(): Promise<void> {
                     bufferedProgress.set(Math.max(0, Math.min(1, ratio)));
                 }
             } else if (event.type === 'Error') {
-                if (get(activeBackend) !== 'native') return;
+                if (get(activeBackend) !== 'native' || ownsQueue()) return;
                 clearNativeStreamAwaiting();
                 console.error('[Player] Backend error event:', JSON.stringify(event));
                 console.error('[Player] Backend error:', event.data.message);

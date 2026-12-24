@@ -8,6 +8,7 @@ import {
 import { lyricsVisible } from './lyrics';
 import { updateSmtcMetadata, updateSmtcPlaybackState } from './player';
 import type { Track } from '$lib/api/tauri';
+import { ownsQueue } from '$lib/auralis/owner';
 
 const STORAGE_KEY = 'rlist_player_state';
 
@@ -115,7 +116,7 @@ export function initializeFromPersistedState(pendingJumpListTrackId: number | nu
     lyricsVisible.set(state.lyricsVisible);
 
     // Restore queue and playback state
-    if (state.queue && state.queue.length > 0) {
+    if (!ownsQueue() && state.queue && state.queue.length > 0) {
         queue.set(state.queue);
         queueIndex.set(state.queueIndex || 0);
         userQueueCount.set(state.userQueueCount || 0);

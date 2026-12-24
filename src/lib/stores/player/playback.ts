@@ -65,6 +65,7 @@ import { sendRemoteCommand, throttledRemoteCommand } from './remote';
 import { wsStore } from '$lib/stores/websocket';
 import { globalProviders } from '$lib/plugins/providers';
 import { streamUrl as auralisStreamUrl } from '$lib/auralis/paths';
+import { ownsControls, ownsQueue, queueOwner } from '$lib/auralis/owner';
 import {
     registerPlayerDirectiveHandler, playerSyncQueue, playerAdvance,
     playerNativeStarted, playerHtml5CrossfadeCommitted, playerHtml5Ended,
@@ -305,6 +306,7 @@ function _stopAtQueueEnd(): void {
 }
 
 registerPlayerDirectiveHandler((directive: PlayerDirective) => {
+    if (ownsQueue()) return;
     if (directive.type === 'QueueExhausted') {
         const lastTrack = get(currentTrack);
         pluginEvents.emit('queueExhausted', { lastTrack });
@@ -736,6 +738,7 @@ export async function playTrack(
     startTime = 0,
     direction?: 'next' | 'previous',
 ): Promise<void> {
+    if (ownsQueue()) return queueOwner.playTrack(track, startTime);
     _ensureNumericId(track);
     const fromErrorSkip = _skippingFromError;
     _skippingFromError = false;
@@ -1377,6 +1380,7 @@ export function playTracks(
     context?: PlaybackContext,
     startTime: number = 0,
 ): void {
+    if (ownsQueue()) return queueOwner.playTracks(tracks, startIndex, context, startTime);
     const currentQueue = get(queue);
 
     let isSameQueue = false;
@@ -1427,6 +1431,7 @@ export function playTracks(
 }
 
 export async function togglePlay(): Promise<void> {
+    if (ownsControls()) return queueOwner.togglePlay();
     if (get(isTrackLoading)) {
         // Cancel an in-flight load rather than calling pause()/resume() on an unready element
         ++_currentSessionId;
@@ -1447,6 +1452,7 @@ export async function togglePlay(): Promise<void> {
 }
 
 export async function pause(): Promise<void> {
+    if (ownsControls()) return queueOwner.pause();
     if (get(activeBackend) === 'remote') {
         const targetId = get(activeRemoteDevice);
         if (targetId) {
@@ -1475,6 +1481,7 @@ export async function pause(): Promise<void> {
 }
 
 export function dismissPlayer(): void {
+    if (ownsQueue()) return queueOwner.dismissPlayer();
     ++_currentSessionId;
     _activeLoadAbort?.abort();
     _activeLoadAbort = null;
@@ -1512,6 +1519,7 @@ export function dismissPlayer(): void {
 }
 
 export async function resume(): Promise<void> {
+    if (ownsControls()) return queueOwner.resume();
     if (get(activeBackend) === 'remote') {
         const targetId = get(activeRemoteDevice);
         if (targetId) {
@@ -1551,6 +1559,7 @@ export async function resume(): Promise<void> {
 }
 
 export function nextTrack(): void {
+    if (ownsControls()) return queueOwner.nextTrack();
     if (get(activeBackend) === 'remote') {
         const targetId = get(activeRemoteDevice);
         if (targetId) {
@@ -1625,6 +1634,7 @@ function playRandomFromLibrary(): void {
 }
 
 export async function previousTrack(): Promise<void> {
+    if (ownsControls()) return queueOwner.previousTrack();
     if (get(activeBackend) === 'remote') {
         const targetId = get(activeRemoteDevice);
         if (targetId) {
@@ -1681,6 +1691,7 @@ export async function previousTrack(): Promise<void> {
 }
 
 export async function seek(position: number, previousPositionOverride?: number): Promise<void> {
+    if (ownsControls()) return queueOwner.seek(position, previousPositionOverride);
     if (get(activeBackend) === 'remote') {
         const targetId = get(activeRemoteDevice);
         if (targetId) {
@@ -1809,6 +1820,7 @@ async function scheduleSmartShuffleUpgrade(targetQueue: Track[], anchorIndex: nu
 }
 
 export function toggleShuffle(): void {
+    if (ownsControls()) return queueOwner.toggleShuffle();
     if (get(activeBackend) === 'remote') {
         const targetId = get(activeRemoteDevice);
         if (targetId) {
@@ -1848,6 +1860,7 @@ export function toggleShuffle(): void {
 }
 
 export function cycleRepeat(): void {
+    if (ownsControls()) return queueOwner.cycleRepeat();
     if (get(activeBackend) === 'remote') {
         const targetId = get(activeRemoteDevice);
         if (targetId) {
@@ -1881,6 +1894,7 @@ export function cycleRepeat(): void {
 
 /** Settles once the track plays, or something else was started instead. */
 export async function playFromQueue(index: number, startTime = 0): Promise<void> {
+    if (ownsQueue()) return queueOwner.playFromQueue(index, startTime);
     const q = get(queue);
     const currentIdx = get(queueIndex);
     const userCount = get(userQueueCount);
@@ -1911,7 +1925,7 @@ export async function playFromQueue(index: number, startTime = 0): Promise<void>
 
 // ─── Track-end handlers ───────────────────────────────────────────────────────
 
-function _scrobblePrev(track: Track, durationPlayed: number): void {
+export function _scrobblePrev(track: Track, durationPlayed: number): void {
     const trackDuration = track.duration ?? 0;
     if (get(appSettings).listenBrainzEnabled && trackDuration > 0) {
         const threshold = Math.min(Math.floor(trackDuration / 2), 240);
@@ -2047,6 +2061,7 @@ async function _advanceUiToTrack(track: Track): Promise<void> {
 // ─── Gapless preload ──────────────────────────────────────────────────────────
 
 export function _schedulePreload(): void {
+    if (ownsQueue()) return;
     if (get(activeBackend) !== 'native') return;
 
     const q = get(queue);
@@ -2441,6 +2456,7 @@ export function resetPlaybackErrorSkipCount(): void {
  * failures, single-track queues, or repeat-one mode.
  */
 export function trySkipOnPlaybackError(reason: string): boolean {
+    if (ownsQueue()) return false;
     const haltPlayback = () => {
         isPlaying.set(false);
         isTrackLoading.set(false);
