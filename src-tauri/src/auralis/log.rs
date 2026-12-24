@@ -33,7 +33,7 @@ const FAILING_FOR: i64 = 10 * 60 * 1000;
 
 const COMMANDS: &str = "/api/sessions/this/commands";
 /// Whose the sign-in is.
-const SESSION: &str = "/api/sessions/this";
+pub const SESSION: &str = "/api/sessions/this";
 /// Asked only to see whether the server answers.
 const SESSIONS: &str = "/api/sessions";
 

@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -27,17 +28,17 @@ use tokio::sync::{mpsc, oneshot};
 
 mod files;
 pub mod library;
-// Nothing plays from these three yet. The part that has the app play Auralis's queue takes the allowances out.
-#[allow(dead_code)]
 mod line;
 pub mod lists;
-#[allow(dead_code)]
 mod log;
+pub mod outside;
 pub mod plays;
-#[allow(dead_code)]
 mod queue;
+mod shell;
 
 use files::write_private;
+use queue::Event;
+use shell::Message;
 
 /// The server a build signs in to unless another is typed in, given at build time.
 const DEFAULT_SERVER: Option<&str> = option_env!("AURALIS_SERVER");
@@ -63,6 +64,20 @@ struct Saved {
     library: Option<String>,
     /// Whether the server may not hear of the songs played.
     songs_private: bool,
+    /// Whether music plays from the person's queue on the server. Set by hand while that is being built.
+    server_queue: bool,
+}
+
+impl Saved {
+    /// Whether songs played are told: the person is signed in and has not turned it off.
+    fn learns(&self) -> bool {
+        self.token.is_some() && !self.songs_private
+    }
+
+    /// Whether Auralis has the queue of music.
+    fn owns_queue(&self) -> bool {
+        self.server_queue && self.learns()
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -81,6 +96,11 @@ pub(crate) struct Auralis {
     tracker: Mutex<Tracker>,
     jobs: mpsc::UnboundedSender<Job>,
     plays: mpsc::UnboundedSender<plays::Told>,
+    /// To the player of Auralis's queue.
+    queue: crossbeam::channel::Sender<Message>,
+    /// Whether that plays now, and Audion's own player may not.
+    queue_plays: AtomicBool,
+    loudness: Mutex<outside::Loudness>,
 }
 
 static AURALIS: OnceLock<Auralis> = OnceLock::new();
@@ -95,6 +115,8 @@ pub struct Status {
     signed_in: bool,
     username: Option<String>,
     learns: bool,
+    /// Whether Auralis has the queue of music.
+    owns_queue: bool,
     /// What to put before an `/api/media/...` path to load it.
     media_base: String,
 }
@@ -121,12 +143,19 @@ impl Auralis {
             media_base: media_base(&saved),
             signed_in: saved.token.is_some(),
             learns: !saved.songs_private,
+            owns_queue: saved.owns_queue(),
             server: saved.server,
             username: saved.username,
         }
     }
 
+    fn tell_queue(&self, message: Message) {
+        let _ = self.queue.send(message);
+    }
+
     fn tell_status(&self) {
+        // First, so that a tap of a page that now has Auralis's queue comes after it.
+        self.tell_queue(Message::Look);
         let _ = self.app.emit("auralis-status", self.status());
     }
 
@@ -280,7 +309,12 @@ pub fn start(app: &AppHandle) {
     let client = || Client::builder().connect_timeout(Duration::from_secs(10));
     let (jobs, queue) = mpsc::unbounded_channel();
     let (plays, told) = mpsc::unbounded_channel();
+    let way = shell::way();
     let started = AURALIS.set(Auralis {
+        queue: way.0.clone(),
+        // Audion's player is not to start anything before this one has looked.
+        queue_plays: AtomicBool::new(saved.owns_queue()),
+        loudness: Mutex::default(),
         app: app.clone(),
         file,
         saved: Mutex::new(saved),
@@ -297,7 +331,10 @@ pub fn start(app: &AppHandle) {
     me.update(|_| ());
     tauri::async_runtime::spawn(serve(me, listener));
     tauri::async_runtime::spawn(report(me, queue));
-    tauri::async_runtime::spawn(plays::keep(me, told, dir));
+    tauri::async_runtime::spawn(plays::keep(me, told, dir.clone()));
+    let (player, talk) = shell::new(outside::Here::new(me), dir, way);
+    std::thread::spawn(move || player.run());
+    tauri::async_runtime::spawn(talk.run(me));
 }
 
 // ── Signing in ──────────────────────────────────────────────────────────────
@@ -358,6 +395,7 @@ async fn exchange(me: &Auralis, pending: Pending, code: Option<String>) -> Resul
         s.username = None;
         s.person = None;
     });
+    me.tell_queue(Message::Look);
     if let Ok((200, who)) = me.call(Method::GET, "/api/auth/me", None).await {
         me.update(|s| s.username = who["username"].as_str().map(str::to_string));
     }
@@ -503,11 +541,15 @@ struct Tracker {
     saved_files: HashMap<String, String>,
     /// How long the songs planned are, as the engine does not know it of a stream.
     lengths: HashMap<String, f64>,
+    /// The file that the player of Auralis's queue has the engine play, when it was last seen, and whether it moved.
+    queued: Option<(String, Instant, bool)>,
 }
 
 struct Now {
     player: Player,
     item: String,
+    /// Whether it plays from Auralis's queue, whose commands say where it is.
+    queued: bool,
     /// Where in the whole item playback is.
     position: f64,
     playing: bool,
@@ -562,12 +604,14 @@ impl Now {
 
     fn report(&mut self, jobs: &mpsc::UnboundedSender<Job>) {
         self.reported = Instant::now();
-        let _ = jobs.send(Job::Report(Report {
-            item: self.item.clone(),
-            position: self.position,
-            listened: std::mem::take(&mut self.listened),
-            paused: !self.playing,
-        }));
+        if !self.queued {
+            let _ = jobs.send(Job::Report(Report {
+                item: self.item.clone(),
+                position: self.position,
+                listened: std::mem::take(&mut self.listened),
+                paused: !self.playing,
+            }));
+        }
         if let Some(song) = &self.song {
             let _ = jobs.send(Job::Song { play: song.left_at(&self.item, self.position), over: false });
         }
@@ -575,6 +619,13 @@ impl Now {
 }
 
 impl Tracker {
+    /// For how many seconds `seen` was heard since it was last seen.
+    fn heard(&mut self, seen: &Seen) -> f64 {
+        let before = self.queued.replace((seen.path.into(), Instant::now(), seen.playing));
+        let before = before.filter(|(path, _, playing)| *playing && path == seen.path);
+        before.map_or(0.0, |(_, at, _)| at.elapsed().as_secs_f64())
+    }
+
     fn see(&mut self, player: Player, seen: Option<Seen>, me: &Auralis) {
         let playing_here = seen.and_then(|seen| {
             let url = self.saved_files.get(seen.path).map_or(seen.path, String::as_str);
@@ -596,7 +647,8 @@ impl Tracker {
         }
         self.leaving = None;
         let duration = duration.or_else(|| self.lengths.get(&item).copied());
-        if self.now.as_ref().is_some_and(|now| now.item != item) {
+        let queued = is_song(&item) && me.queue_plays.load(Ordering::Acquire);
+        if self.now.as_ref().is_some_and(|now| now.item != item || now.queued != queued) {
             self.leave(&me.jobs);
         }
         let Some(now) = &mut self.now else {
@@ -606,6 +658,7 @@ impl Tracker {
                     player,
                     song: is_song(&item).then(Song::starting),
                     item,
+                    queued,
                     position,
                     playing,
                     seen: Instant::now(),
@@ -653,10 +706,8 @@ impl Tracker {
 }
 
 impl Auralis {
-    /// Whether songs played are told: the person is signed in and has not turned it off.
     fn learns(&self) -> bool {
-        let saved = self.saved.lock().unwrap();
-        saved.token.is_some() && !saved.songs_private
+        self.saved.lock().unwrap().learns()
     }
 
     /// Drops the play of the song that plays now, and has `plays` do as `told`.
@@ -687,9 +738,34 @@ pub fn saved_as(url: &str, file: &str) {
 
 /// What the native engine plays, or none. Called on its every tick.
 pub fn engine_plays(seen: Option<Seen>) {
-    if let Some(me) = AURALIS.get() {
-        me.tracker.lock().unwrap().see(Player::Native, seen, me);
+    let Some(me) = AURALIS.get() else { return };
+    let mut tracker = me.tracker.lock().unwrap();
+    match seen.as_ref().filter(|_| queue_plays()) {
+        Some(seen) => {
+            let listened = tracker.heard(seen);
+            me.tell_queue(Message::Engine(Event::Position { path: seen.path.into(), at: seen.position, listened }));
+        }
+        None => tracker.queued = None,
     }
+    tracker.see(Player::Native, seen, me);
+}
+
+/// What the native engine says as it goes.
+pub fn engine_says(event: &crate::audio::AudioEvent) {
+    if let Some((me, event)) = AURALIS.get().filter(|_| queue_plays()).zip(outside::heard(event)) {
+        me.tell_queue(Message::Engine(event));
+    }
+}
+
+/// Whether the engine plays from Auralis's queue, so that nothing else may tell it what to play.
+pub fn queue_plays() -> bool {
+    AURALIS.get().is_some_and(|me| me.queue_plays.load(Ordering::Acquire))
+}
+
+/// Pauses Auralis's queue. False when that does not play.
+pub fn pause_queue() -> bool {
+    let me = AURALIS.get().filter(|_| queue_plays());
+    me.map(|me| me.tell_queue(Message::Tap(queue::Tap::Pause))).is_some()
 }
 
 /// What an `<audio>` plays, for the few files the native engine cannot.

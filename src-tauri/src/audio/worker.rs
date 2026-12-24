@@ -19,6 +19,7 @@ use super::directive;
 pub enum AudioCommand {
     Play(String, Option<f32>),
     Preload(String, Option<f32>, u32),
+    ClearPreload,
     Pause,
     Resume,
     Stop,
@@ -126,6 +127,7 @@ impl PlaybackStateSync {
             let emit = |evt: AudioEvent| {
                 use tauri::Emitter;
                 let _ = player_event_tx.send(evt.clone());
+                crate::auralis::engine_says(&evt);
 
                 // keeps auto/the notification's seek bar moving without a webview
                 // see notify_position's doc comment
@@ -393,7 +395,11 @@ impl PlaybackStateSync {
                                         fmt.sample_rate.get() != engine.device_sample_rate.get()
                                             || fmt.channels.get() != engine.device_channels.get()
                                     });
-                                if skip {
+                                if engine.pending_track_advanced && crate::auralis::queue_plays() {
+                                    // the track before has ended, so this is what plays now
+                                    engine.play(&path, rg);
+                                    engine.pending_track_advanced = true;
+                                } else if skip {
                                     // gapless across rates would need resampling, which
                                     // exclusive explicitly refuses
                                     tracing::info!(
@@ -404,6 +410,7 @@ impl PlaybackStateSync {
                                     tracing::warn!("[AUDIO] preload error: {}", e);
                                 }
                             }
+                            AudioCommand::ClearPreload => engine.clear_preload(),
                             AudioCommand::Pause => engine.pause(),
                             AudioCommand::Resume => {
                                 #[cfg(target_os = "ios")]
@@ -735,6 +742,15 @@ impl PlaybackStateSync {
                                     handle.schedule_now(&engine.gated_clock);
 
                                     let duration = handle.duration;
+                                    if engine.pending_track_advanced && crate::auralis::queue_plays() {
+                                        // it was opened as a preload, so nothing knows of it yet
+                                        engine.current_info = Some(TrackInfo {
+                                            path: handle.path.clone(),
+                                            duration,
+                                            started: Instant::now(),
+                                            offset: Duration::ZERO,
+                                        });
+                                    }
                                     if let Some(ref mut info) = engine.current_info {
                                         info.duration = duration;
                                     }

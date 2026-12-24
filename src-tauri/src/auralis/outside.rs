@@ -1,0 +1,401 @@
+//! The app around the player of Auralis's queue: where a song plays from, the engine, the page and the sign-in.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::Ordering;
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use tauri::{Emitter, Manager, State};
+use tokio::sync::oneshot;
+
+use super::library::{TRACK, stream_url};
+use super::line::{Entry, QueueType};
+use super::queue::{Effect, Event, Snapshot, Sound, Tap, World};
+use super::shell::{self, Message, Outside, Who};
+use super::{Auralis, auralis, saved_as};
+use crate::audio::worker::AudioCommand;
+use crate::audio::{AudioEvent, PlaybackStateSync};
+use crate::db::{Database, models::Track, queries};
+use crate::sync::SyncState;
+
+/// How loudness is evened out, by the settings on the page. Whether it is at all, the engine knows.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Loudness {
+    /// By the album's loudness, and not each song's.
+    album: bool,
+    preamp: f32,
+    prevent_clipping: bool,
+}
+
+impl Default for Loudness {
+    fn default() -> Loudness {
+        Loudness { album: false, preamp: 0.0, prevent_clipping: true }
+    }
+}
+
+/// What the database knows of a song's loudness, in decibels and as a part of the loudest there is.
+#[derive(Clone, Copy, Default)]
+struct Measured {
+    track_db: Option<f32>,
+    track_peak: Option<f32>,
+    album_db: Option<f32>,
+    album_peak: Option<f32>,
+}
+
+impl Loudness {
+    /// The gain for a song, as `resolveTrackReplayGainDb` on the page has it.
+    fn gain(&self, of: Measured) -> Option<f32> {
+        let (db, peak) = match of.album_db.filter(|_| self.album) {
+            Some(db) => (db, of.album_peak.or(of.track_peak)),
+            None => (of.track_db?, of.track_peak.or(of.album_peak)),
+        };
+        let most = peak.filter(|peak| self.prevent_clipping && *peak > 0.0).map(|peak| -20.0 * peak.log10());
+        let gain = db + self.preamp;
+        Some(most.map_or(gain, |most| gain.min(most)).clamp(-24.0, 6.0))
+    }
+}
+
+/// A song the audio cache keeps, or is to keep: where it is streamed from, and its id there.
+struct Cached {
+    url: String,
+    id: i64,
+}
+
+pub(super) struct Here {
+    me: &'static Auralis,
+    /// One of the player's own, which waits for no sync or scan that has the app's.
+    db: Option<Connection>,
+    /// By the path that plays.
+    cached: HashMap<String, Cached>,
+}
+
+/// A song's file on this device, if there is one.
+#[derive(Default)]
+struct Found {
+    file: Option<String>,
+    /// Whether that is the audio cache's.
+    in_cache: bool,
+    id: Option<i64>,
+    measured: Measured,
+}
+
+/// Looks for the song `key` in the database, by indexes only.
+fn find(db: &Connection, key: &str, is_there: impl Fn(&str) -> bool) -> rusqlite::Result<Found> {
+    let mut rows = db.prepare_cached(
+        "SELECT t.id, t.local_src, c.file_path, t.replay_gain_track_db, t.replay_gain_track_peak,
+                t.replay_gain_album_db, t.replay_gain_album_peak
+         FROM tracks t LEFT JOIN audio_cache_entries c ON c.track_id = t.id
+         WHERE t.external_id = ?1",
+    )?;
+    let mut found = Found::default();
+    let mut rows = rows.query(params![key])?;
+    while let Some(row) = rows.next()? {
+        let measured = Measured {
+            track_db: row.get(3)?,
+            track_peak: row.get(4)?,
+            album_db: row.get(5)?,
+            album_peak: row.get(6)?,
+        };
+        let id = Some(row.get(0)?);
+        let there = |path: Option<String>| path.filter(|path| is_there(path));
+        let cached = there(row.get(2)?);
+        // The app notes a file of the cache as the song's own too.
+        let own = there(row.get(1)?).filter(|own| Some(own) != cached.as_ref());
+        if own.is_some() {
+            return Ok(Found { file: own, in_cache: false, id, measured });
+        }
+        if found.id.is_none() || cached.is_some() {
+            found = Found { in_cache: cached.is_some(), file: cached, id, measured };
+        }
+    }
+    if found.id.is_none() {
+        let mut cache = db.prepare_cached("SELECT file_path FROM audio_cache_entries WHERE track_id = ?1")?;
+        let file: Option<String> = cache.query_row(params![song_id(key)], |row| row.get(0)).optional()?;
+        found.file = file.filter(|path| is_there(path));
+        found.in_cache = found.file.is_some();
+    }
+    Ok(found)
+}
+
+/// The id of a song that is in no library, as `songId` on the page has it. The audio cache keeps songs by their id.
+fn song_id(key: &str) -> i64 {
+    let hash = key.encode_utf16().fold(5381u32, |hash, unit| hash.wrapping_mul(33).wrapping_add(unit.into()));
+    -i64::from(hash % 899_999_999) - 100_000_000
+}
+
+/// What the engine is to be told, in order.
+fn commands(effect: Effect) -> Vec<AudioCommand> {
+    match effect {
+        Effect::Play { sound, from } => {
+            let mut commands = vec![AudioCommand::Play(sound.path, sound.gain)];
+            if from > 0.0 {
+                // While a song is being opened, that is where it is to start.
+                commands.push(AudioCommand::SeekAbsolute(from));
+            }
+            commands
+        }
+        // The engine has the crossfade from the settings.
+        Effect::Load(sound) => vec![AudioCommand::Preload(sound.path, sound.gain, 0)],
+        Effect::Unload => vec![AudioCommand::ClearPreload],
+        Effect::Pause => vec![AudioCommand::Pause],
+        Effect::Resume => vec![AudioCommand::Resume],
+        Effect::Seek(to) => vec![AudioCommand::SeekAbsolute(to)],
+        Effect::Stop => vec![AudioCommand::Stop],
+        Effect::Loop(on) => vec![AudioCommand::SetRepeatOne(on)],
+        Effect::Log(_) | Effect::ReadSession { .. } | Effect::Wake { .. } | Effect::Show(_) => vec![],
+    }
+}
+
+/// What the player hears of the engine's word, if anything.
+pub(super) fn heard(event: &AudioEvent) -> Option<Event> {
+    match event {
+        AudioEvent::TrackAdvanced { new_path, .. } => Some(Event::Advanced { path: new_path.clone() }),
+        AudioEvent::TrackFinished { .. } => Some(Event::Finished),
+        AudioEvent::Error { message } => Some(Event::Failed { message: message.clone() }),
+        _ => None,
+    }
+}
+
+impl Here {
+    pub(super) fn new(me: &'static Auralis) -> Here {
+        let db = me.app.state::<Database>().open_secondary_connection();
+        if let Err(e) = &db {
+            tracing::error!("[AURALIS] the queue finds no files on this device: {e}");
+        }
+        Here { me, db: db.ok(), cached: HashMap::new() }
+    }
+
+    /// Has the audio cache keep a stream that is about to be opened, and notes that a file of it is in use.
+    fn use_cache(&mut self, sound: &Sound) {
+        let Some(Cached { url, id }) = self.cached.remove(&sound.path) else { return };
+        let (db, sync) = (self.me.app.state::<Database>(), self.me.app.try_state::<SyncState>());
+        if let Some(sync) = sync {
+            let _ = tauri::async_runtime::block_on(crate::audio::resolve_audio_path(&url, Some(id), &db, &sync));
+        }
+        saved_as(&url, &sound.path);
+    }
+}
+
+impl World for Here {
+    fn now(&self) -> i64 {
+        shell::now()
+    }
+
+    fn new_id(&mut self) -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (uuid::Uuid::new_v4().as_u128() % n as u128) as usize
+    }
+
+    /// Books and podcasts play from Audion's queue still.
+    fn sound(&mut self, entry: &Entry) -> Option<Sound> {
+        if entry.queue != QueueType::Music {
+            return None;
+        }
+        let key = entry.item.named.media.key();
+        let found = self.db.as_ref().map(|db| find(db, &key, |path| Path::new(path).exists()));
+        let found = found.and_then(|found| found.inspect_err(|e| tracing::warn!("[AURALIS] {e}")).ok()).unwrap_or_default();
+        let gain = self.me.loudness.lock().unwrap().gain(found.measured);
+        let url = stream_url(&format!("{TRACK}{key}"));
+        let id = found.id.unwrap_or_else(|| song_id(&key));
+        let streamed = found.file.is_none();
+        let path = found.file.or_else(|| url.clone())?;
+        if let Some(url) = url.filter(|_| streamed || found.in_cache) {
+            self.cached.insert(path.clone(), Cached { url, id });
+        }
+        Some(Sound { path, gain, streamed })
+    }
+}
+
+impl Outside for Here {
+    fn who(&self) -> Who {
+        let saved = self.me.saved();
+        Who { owns: saved.owns_queue(), person: saved.person }
+    }
+
+    fn person_is(&self, person: String) {
+        self.me.update(|s| s.person = Some(person));
+    }
+
+    fn plays_here(&self, here: bool) {
+        self.me.queue_plays.store(here, Ordering::Release);
+    }
+
+    fn engine(&mut self, effect: Effect) {
+        if let Effect::Play { sound, .. } | Effect::Load(sound) = &effect {
+            self.use_cache(sound);
+        }
+        let Some(engine) = self.me.app.try_state::<PlaybackStateSync>() else { return };
+        for command in commands(effect) {
+            if let Err(e) = engine.send(command) {
+                tracing::error!("[AURALIS] the engine is gone: {e}");
+            }
+        }
+    }
+
+    fn show(&self, shown: Option<Box<Snapshot>>) {
+        let _ = self.me.app.emit("auralis-queue", shown);
+    }
+}
+
+// ── What the page asks ──────────────────────────────────────────────────────
+
+/// Passes on what a person does. What comes of it is told with the event `auralis-queue`.
+#[tauri::command]
+pub fn auralis_queue(tap: Tap) -> Result<(), String> {
+    auralis()?.tell_queue(Message::Tap(tap));
+    Ok(())
+}
+
+/// What there is to show now.
+#[tauri::command]
+pub async fn auralis_queue_now() -> Result<Option<Snapshot>, String> {
+    let (reply, now) = oneshot::channel();
+    auralis()?.tell_queue(Message::Now(reply));
+    now.await.map_err(|_| "The queue is not ready".into())
+}
+
+/// Has Auralis's queue fall silent, for Audion's own to play until the next tap.
+#[tauri::command]
+pub async fn auralis_queue_aside() -> Result<(), String> {
+    let (done, silent) = oneshot::channel();
+    auralis()?.tell_queue(Message::SetAside(done));
+    silent.await.map_err(|_| "The queue is not ready".into())
+}
+
+#[tauri::command]
+pub fn auralis_queue_loudness(loudness: Loudness) -> Result<(), String> {
+    *auralis()?.loudness.lock().unwrap() = loudness;
+    Ok(())
+}
+
+/// The library's tracks for the refs `keys`, those it has.
+#[tauri::command]
+pub async fn auralis_queue_tracks(keys: Vec<String>, db: State<'_, Database>) -> Result<Vec<Track>, String> {
+    let db = db.inner().clone();
+    let read = tauri::async_runtime::spawn_blocking(move || {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        tracks_of(&conn, &keys).map_err(|e| e.to_string())
+    });
+    read.await.map_err(|e| e.to_string())?
+}
+
+fn tracks_of(conn: &Connection, keys: &[String]) -> rusqlite::Result<Vec<Track>> {
+    // One saved on this device comes first.
+    let mut ids =
+        conn.prepare_cached("SELECT id FROM tracks WHERE external_id = ?1 ORDER BY local_src IS NULL, id LIMIT 1")?;
+    let mut tracks = Vec::new();
+    for key in keys {
+        let id: Option<i64> = ids.query_row(params![key], |row| row.get(0)).optional()?;
+        if let Some(id) = id {
+            tracks.extend(queries::get_track_by_id(conn, id)?);
+        }
+    }
+    Ok(tracks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn database() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::schema::init_schema(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO tracks (id, path, title, content_hash, external_id, local_src, replay_gain_track_db) VALUES
+               (1, 'auralis://jellyfin:a', 'a', '1', 'jellyfin:a', NULL, NULL),
+               (2, '/music/b.flac', 'b', '2', 'jellyfin:b', '/music/b.flac', -4.5),
+               (3, 'auralis://jellyfin:c', 'c', '3', 'jellyfin:c', '/cache/3.audio', NULL),
+               (4, 'auralis://jellyfin:b', 'b', '4', 'jellyfin:b', NULL, NULL);
+             INSERT INTO audio_cache_entries (track_id, file_path, size_bytes, last_accessed, created_at) VALUES
+               (3, '/cache/3.audio', 1, 1, 1);",
+        )
+        .unwrap();
+        conn
+    }
+
+    #[test]
+    fn a_song_plays_from_its_download_then_the_cache_and_else_from_the_server() {
+        let conn = database();
+        let of = |key: &str| find(&conn, key, |_| true).unwrap();
+        assert_eq!((of("jellyfin:a").file, of("jellyfin:a").id), (None, Some(1)));
+        let saved = of("jellyfin:b");
+        assert_eq!((saved.file.as_deref(), saved.in_cache, saved.id), (Some("/music/b.flac"), false, Some(2)));
+        assert_eq!(saved.measured.track_db, Some(-4.5));
+        let cached = of("jellyfin:c");
+        assert_eq!((cached.file.as_deref(), cached.in_cache, cached.id), (Some("/cache/3.audio"), true, Some(3)));
+        // A file that was deleted is as good as none.
+        let gone = find(&conn, "jellyfin:b", |_| false).unwrap();
+        assert_eq!((gone.file, gone.id), (None, Some(2)));
+    }
+
+    #[test]
+    fn a_song_of_no_library_is_in_the_cache_by_the_page_s_id_for_it() {
+        // As `songId` in `provider.ts` has it.
+        assert_eq!(song_id("ytmusic:abc"), -468828695);
+        let conn = database();
+        assert!(find(&conn, "ytmusic:abc", |_| true).unwrap().file.is_none());
+        conn.execute(
+            "INSERT INTO audio_cache_entries (track_id, file_path, size_bytes, last_accessed, created_at)
+             VALUES (?1, '/cache/abc.audio', 1, 1, 1)",
+            params![song_id("ytmusic:abc")],
+        )
+        .unwrap();
+        let found = find(&conn, "ytmusic:abc", |_| true).unwrap();
+        assert_eq!((found.file.as_deref(), found.in_cache), (Some("/cache/abc.audio"), true));
+    }
+
+    #[test]
+    fn the_library_s_tracks_come_in_the_order_asked_and_without_those_it_lacks() {
+        let conn = database();
+        let keys = ["jellyfin:c", "ytmusic:abc", "jellyfin:b"].map(String::from);
+        let ids: Vec<i64> = tracks_of(&conn, &keys).unwrap().iter().map(|track| track.id).collect();
+        assert_eq!(ids, [3, 2]);
+    }
+
+    #[test]
+    fn loudness_is_evened_out_as_the_page_does_it() {
+        let song = Measured { track_db: Some(3.0), track_peak: Some(0.5), album_db: Some(-2.0), album_peak: Some(1.0) };
+        let plain = Loudness::default();
+        assert_eq!(plain.gain(Measured::default()), None);
+        assert_eq!(plain.gain(song), Some(3.0));
+        assert_eq!(Loudness { album: true, ..plain }.gain(song), Some(-2.0));
+        // A peak close to the loudest there is leaves less than a decibel.
+        let louder = Loudness { preamp: 5.0, ..plain };
+        assert!((louder.gain(Measured { track_peak: Some(0.9), ..song }).unwrap() - 0.915).abs() < 0.01);
+        assert_eq!(Loudness { prevent_clipping: false, ..louder }.gain(song), Some(6.0));
+    }
+
+    #[test]
+    fn the_engine_is_told_each_thing_in_its_own_words() {
+        let told = |effect: Effect| -> Vec<String> {
+            let name = |command| match command {
+                AudioCommand::Play(path, gain) => format!("play {path} {gain:?}"),
+                AudioCommand::Preload(path, gain, _) => format!("preload {path} {gain:?}"),
+                AudioCommand::ClearPreload => "clear preload".into(),
+                AudioCommand::Pause => "pause".into(),
+                AudioCommand::Resume => "resume".into(),
+                AudioCommand::Stop => "stop".into(),
+                AudioCommand::SeekAbsolute(to) => format!("seek {to}"),
+                AudioCommand::SetRepeatOne(on) => format!("repeat one {on}"),
+                _ => "something else".into(),
+            };
+            commands(effect).into_iter().map(name).collect()
+        };
+        let sound = || Sound { path: "/a".into(), gain: Some(-2.0), streamed: false };
+        assert_eq!(told(Effect::Play { sound: sound(), from: 0.0 }), ["play /a Some(-2.0)"]);
+        assert_eq!(told(Effect::Play { sound: sound(), from: 8.5 }), ["play /a Some(-2.0)", "seek 8.5"]);
+        assert_eq!(told(Effect::Load(sound())), ["preload /a Some(-2.0)"]);
+        assert_eq!(told(Effect::Unload), ["clear preload"]);
+        assert_eq!(told(Effect::Pause), ["pause"]);
+        assert_eq!(told(Effect::Resume), ["resume"]);
+        assert_eq!(told(Effect::Seek(3.0)), ["seek 3"]);
+        assert_eq!(told(Effect::Stop), ["stop"]);
+        assert_eq!(told(Effect::Loop(true)), ["repeat one true"]);
+        assert_eq!(told(Effect::Show(None)), [""; 0]);
+    }
+}

@@ -117,8 +117,6 @@ pub enum Event {
     SignedIn { kept: Option<Box<Kept>> },
     SignedOut,
     Tap(Tap),
-    /// The engine plays what it was last told to.
-    Started,
     /// The engine went on into what was loaded.
     Advanced { path: String },
     /// The engine came to the end of what it plays, with nothing loaded.
@@ -219,6 +217,8 @@ pub enum Notice {
     Stopped { title: String, in_a_row: usize },
     /// Nothing follows this song.
     RanOut { title: String },
+    /// The sound has nowhere to go, in the engine's words, and the player paused.
+    NoOutput { message: String },
 }
 
 /// What is kept of the player on the disk, for the app's next start.
@@ -287,7 +287,8 @@ enum Wanted {
 enum Whose {
     Current,
     Loaded,
-    /// A song's that was left meanwhile, or the output's.
+    Output,
+    /// A song's that was left meanwhile.
     Other,
 }
 
@@ -462,7 +463,6 @@ impl Player {
             Event::SignedIn { kept } => self.sign_in(kept, world),
             Event::SignedOut => self.sign_out(world),
             Event::Tap(tap) => self.tapped(tap, world),
-            Event::Started => self.opened(),
             Event::Advanced { path } => self.advanced(&path, world),
             Event::Finished => self.finished(world),
             Event::Failed { message } => self.has_failed(&message, world),
@@ -894,15 +894,15 @@ impl Player {
         self.ask(Wanted::Next, goes_on, world);
     }
 
-    /// The error names the path when a sound could not be opened, and begins with "Stream" when one broke off.
+    /// The error names the path when a sound could not be opened, and begins with "Stream" when one broke off. Any
+    /// other is of what the sound goes to.
     fn whose(&self, message: &str) -> Whose {
         let Some(now) = &self.now else { return Whose::Other };
         let names = |sound: &Sound| message.contains(&sound.path);
         let names_a_path = message.contains(['/', '\\']);
         match now.stage {
             Stage::Opening if now.sound.as_ref().is_some_and(names) => Whose::Current,
-            // The output that cannot be opened has let go of the song too.
-            Stage::Opening if !names_a_path && !message.starts_with("Stream ") => Whose::Current,
+            Stage::Opening | Stage::Open if !names_a_path && !message.starts_with("Stream ") => Whose::Output,
             Stage::Open if self.loaded.as_ref().is_some_and(|loaded| names(&loaded.sound)) => Whose::Loaded,
             Stage::Open if message.starts_with("Stream ") || now.sound.as_ref().is_some_and(names) => Whose::Current,
             _ => Whose::Other,
@@ -915,6 +915,16 @@ impl Player {
             Whose::Loaded => {
                 // The engine says so only once the song before it is over. It plays as if it had not been loaded.
                 self.finished(world);
+            }
+            Whose::Output => {
+                // The engine may have let go of the song. It is given it anew when it is to play.
+                self.say_position(true, world);
+                (self.playing, self.loaded) = (false, None);
+                if let Some(now) = &mut self.now {
+                    now.stage = Stage::Idle;
+                }
+                self.notice = Some(Notice::NoOutput { message: message.into() });
+                self.effects.push(Effect::Stop);
             }
             Whose::Current => {
                 self.loaded = None;
@@ -1499,7 +1509,7 @@ mod tests {
         assert_eq!(bench.taps(Tap::Play), ["play a from 20"]);
         assert_eq!(bench.state(), (true, true));
         // What follows is loaded once the engine has it.
-        assert_eq!(bench.does(Event::Started), ["load b"]);
+        assert_eq!(bench.hears("a", 20.0), ["load b"]);
         assert_eq!(bench.state(), (true, false));
     }
 
@@ -1593,7 +1603,7 @@ mod tests {
         assert_eq!(bench.hears("a", 0.1), ["loop true"]);
         // A tap goes on all the same, and the next one repeats.
         assert_eq!(bench.taps(Tap::Next), ["play b from 0"]);
-        assert_eq!(bench.does(Event::Started), ["loop true"]);
+        assert_eq!(bench.hears("b", 0.1), ["loop true"]);
         assert_eq!(bench.taps(one(Repeat::Off)), ["loop false", "load c"]);
         assert_eq!(bench.told, [Told::Repeat { mode: Repeat::Off }]);
     }
@@ -1845,14 +1855,26 @@ mod tests {
     }
 
     #[test]
-    fn an_error_of_another_song_or_of_the_output_is_not_this_song_s() {
+    fn an_error_of_another_song_is_not_this_song_s() {
         let mut bench = Bench::playing();
-        assert_eq!(bench.does(Event::Failed { message: "output lost".into() }), [""; 0]);
         bench.taps(Tap::Next);
         assert_eq!(bench.fails("a", GONE), [""; 0]);
         assert_eq!(bench.does(broken_off()), [""; 0]);
-        // An output that does not open plays nothing.
-        assert_eq!(bench.does(Event::Failed { message: "no output".into() }), ["stop", "wake in 2"]);
+    }
+
+    #[test]
+    fn an_output_that_fails_pauses_the_song_where_it_is() {
+        let message = "output lost".to_string();
+        let mut bench = Bench::playing();
+        bench.hears("a", 30.0);
+        assert_eq!(bench.does(Event::Failed { message: message.clone() }), ["stop"]);
+        assert_eq!((bench.now(), bench.state()), ("a", (false, false)));
+        assert_eq!(bench.notice(), Some(Notice::NoOutput { message: message.clone() }));
+        assert_eq!(bench.taps(Tap::Play), ["play a from 30"]);
+        assert_eq!(bench.notice(), None);
+        // Nor is a song passed by because no output opens for it.
+        assert_eq!(bench.does(Event::Failed { message }), ["stop"]);
+        assert_eq!((bench.now(), bench.state()), ("a", (false, false)));
     }
 
     #[test]

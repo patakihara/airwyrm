@@ -631,6 +631,20 @@ impl AudioEngine {
         Ok(())
     }
 
+    /// drops what preload() got ready, or is still opening
+    pub fn clear_preload(&mut self) {
+        // the track before it has ended and waits for it: whoever hears of the advance puts it right
+        if self.pending_track_advanced {
+            return;
+        }
+        if let Some(old_next) = self.decision.clear_next() {
+            old_next.handle.retire();
+        }
+        self.preload_abort.store(true, Ordering::Relaxed);
+        self.preload_abort = Arc::new(AtomicBool::new(false));
+        self.gated_preload_generation = 0;
+    }
+
     /// ported straight to decision.current()'s own GatedTrackHandle::seek_tx
     /// mid-crossfade there's still only one "current" (the outgoing track), so next's
     /// handle is deliberately untouched here; seeking never applies to the incoming crossfade track

@@ -446,6 +446,7 @@ impl PlayerStateSync {
                             Ok(e) => e,
                             Err(_) => continue, // audio thread not up yet / restarting
                         };
+                        if crate::auralis::queue_plays() { continue }
                         // only the two "a track transition definitely happened" events matter
                         // everything else (StateChanged, Error, DeviceListChanged) is still forwarded to the frontend via audio://event by the worker thread itself
                         // player.rs doesn't need to see those to make advance decisions, so it doesn't re-emit them

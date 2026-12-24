@@ -166,7 +166,7 @@ fn evict_audio_cache_if_needed(db: &Database, protect_track_id: Option<i64>) {
     evict_audio_cache_if_needed_conn(&db.conn, protect_track_id);
 }
 
-async fn resolve_audio_path(
+pub(crate) async fn resolve_audio_path(
     path: &str,
     track_id: Option<i64>,
     db: &Database,
@@ -573,7 +573,9 @@ pub fn sleep_timer_arm(
         if SLEEP_DEADLINE_GEN.load(Ordering::SeqCst) != generation {
             return;
         }
-        let _ = state.send(AudioCommand::Pause);
+        if !crate::auralis::pause_queue() {
+            let _ = state.send(AudioCommand::Pause);
+        }
         #[cfg(target_os = "ios")]
         crate::integrations::ios_audio::avplayer_pause();
         let _ = app.emit("sleep-timer-expired", ());
