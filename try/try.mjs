@@ -66,7 +66,10 @@ const steps = async () => {
   log('## 2 left after 12 s, then one heard 36 s of 50'); await play(B); await wait(12000); await play(C); await wait(3000); rows('2: B 12 s, skipped');
   log('## 3 screen off, on to its end'); adb('shell', 'input', 'keyevent', 'KEYCODE_SLEEP'); await wait(55000); log(adb('shell', 'dumpsys power | grep mWakefulness=').trim()); rows('3: C whole');
   adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP'); await wait(1500); adb('shell', 'wm', 'dismiss-keyguard'); await wait(1500);
-  log('## 4 the same song twice'); await play(D); await wait(52000); await play(D); await wait(8000); await stop(); await wait(3000); rows('4: D whole, then D 8 s');
+  log('## 4 the same song twice, as repeat does'); await play(D); await wait(47000); await play(D); await wait(8000); await stop(); await wait(3000); rows('4: D 47 s, then D 8 s');
+  await js(`await inv('auralis_request',{method:'PUT',path:'/api/settings',body:{showEveryonesLibrary:true}})`);
+  const lib = fs.readFileSync('try/server.log', 'utf8').match(/music: +(jellyfin:\w+)/)[1];
+  log('## 4b a song of the library', lib); log(await js(`const s=await inv('auralis_status');await inv('audio_play',{path:s.media_base+'/api/media/${lib}/tracks/0?item=${lib}&at=0',trackId:null,replayGainDb:null});return 'ok'`)); await wait(9000); await stop(); await wait(3000); rows('4b');
   log('## 5 a pause is not listening'); await play(E); await wait(9000); await js(`await inv('audio_pause')`); await wait(15000); await js(`await inv('audio_resume')`); await wait(4000); await stop(); await wait(3000); rows('5: E about 13 s');
   log('## 6 offline'); adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable'); await wait(4000);
   log(await play(C)); await wait(35000); log(await play(D)); await wait(6000); await stop(); await wait(2000); kept(); rows('6: nothing new');
