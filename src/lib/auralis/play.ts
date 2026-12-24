@@ -12,8 +12,8 @@ import {
 } from '$lib/stores/player';
 import { addToast } from '$lib/stores/toast';
 import { artUrl, byline, plan, refKey, type Chapter, type Plan } from './api';
+import { ownsQueue } from './owner';
 import { AURALIS, streamUrl } from './paths';
-import { initAuralisQueue } from './queue';
 
 /** Ids above Subsonic's range, so a track never looks like one of the phone's own. */
 function trackId(url: string): number {
@@ -84,7 +84,7 @@ export async function playItem(key: string, from: { at?: number } = {}): Promise
         const p = await plan(key);
         if (mine !== asked) return;
         const tracks = tracksOf(key, p);
-        if (p.meta.variant === 'spoken' && get(shuffle)) toggleShuffle();
+        if (p.meta.variant === 'spoken' && get(shuffle) && !ownsQueue()) toggleShuffle();
         // An item finished before starts again.
         const last = p.tracks[p.tracks.length - 1];
         const length = last.offset + last.duration;
@@ -192,7 +192,6 @@ function playNextItem(): boolean {
 export function initAuralisPlayback(): void {
     registerItemHooks({ step: stepByTime, ended: playNextItem, restart });
     reportWebviewPlayback();
-    initAuralisQueue();
 }
 
 /** The few files only the webview can play: `auralis.rs` learns from here what plays, as the engine tells it. */

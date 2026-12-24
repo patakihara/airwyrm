@@ -25,9 +25,13 @@ export interface QueueOwner {
     removeFromQueue(index: number): void;
     reorderQueue(fromIndex: number, toIndex: number): void;
     clearUpcoming(): void;
+    /** Has it stop once the current song is over, or not after all. */
+    stopAfterThis(on: boolean): void;
+    /** Whether it has the queue again for these tracks, after Audion's played something it cannot hold. */
+    takesBack(tracks: Track[]): boolean;
 }
 
-/** Whether Auralis has the queue. Nothing turns it on yet. */
+/** Whether Auralis has the queue. `queue.ts` sets it. */
 export const queueOwned = writable(false);
 
 export let queueOwner: QueueOwner;
@@ -37,6 +41,9 @@ export function registerQueueOwner(owner: QueueOwner): void {
 }
 
 export const ownsQueue = (): boolean => get(queueOwned);
+
+/** Whether it has the queue, or takes it back to play these. */
+export const ownsFor = (tracks: Track[]): boolean => ownsQueue() || !!queueOwner?.takesBack(tracks);
 
 /** Whether the controls are for Auralis's queue too, and not for another device that is controlled from here. */
 export const ownsControls = (): boolean => ownsQueue() && get(activeBackend) !== 'remote';

@@ -65,7 +65,7 @@ import { sendRemoteCommand, throttledRemoteCommand } from './remote';
 import { wsStore } from '$lib/stores/websocket';
 import { globalProviders } from '$lib/plugins/providers';
 import { streamUrl as auralisStreamUrl } from '$lib/auralis/paths';
-import { ownsControls, ownsQueue, queueOwner } from '$lib/auralis/owner';
+import { ownsControls, ownsFor, ownsQueue, queueOwner } from '$lib/auralis/owner';
 import {
     registerPlayerDirectiveHandler, playerSyncQueue, playerAdvance,
     playerNativeStarted, playerHtml5CrossfadeCommitted, playerHtml5Ended,
@@ -1380,7 +1380,7 @@ export function playTracks(
     context?: PlaybackContext,
     startTime: number = 0,
 ): void {
-    if (ownsQueue()) return queueOwner.playTracks(tracks, startIndex, context, startTime);
+    if (ownsFor(tracks)) return queueOwner.playTracks(tracks, startIndex, context, startTime);
     const currentQueue = get(queue);
 
     let isSameQueue = false;

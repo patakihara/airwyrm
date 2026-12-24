@@ -9,6 +9,7 @@ const { rust, spies } = vi.hoisted(() => {
         /** What the Rust side has and gets. */
         rust: {
             now: null as unknown, library: [] as unknown[], taps: [] as unknown[], asked: [] as string[][],
+            asides: 0, loudness: [] as unknown[],
             tell: (_: { payload: unknown }) => {},
         },
         spies: {
@@ -22,6 +23,9 @@ vi.mock('@tauri-apps/api/core', () => ({
     invoke: vi.fn(async (command: string, given: { tap: unknown; keys: string[] }) => {
         if (command === 'auralis_queue') rust.taps.push(given.tap);
         if (command === 'auralis_queue_now') return rust.now;
+        if (command === 'auralis_queue_aside') rust.asides++;
+        if (command === 'auralis_queue_loudness') rust.loudness.push((given as unknown as { loudness: unknown }).loudness);
+        if (command === 'auralis_status') return { server: '', signed_in: false, owns_queue: false };
         if (command === 'auralis_queue_tracks') {
             rust.asked.push(given.keys);
             return rust.library.filter((track) => given.keys.includes((track as Track).external_id!));
@@ -61,6 +65,8 @@ vi.mock('$lib/stores/player/media-session', async (original) => ({
 
 import * as player from '$lib/stores/player';
 import { appSettings } from '$lib/stores/settings';
+import { sleepTimerMode, startSleepTimerEndOfTrack, stopSleepTimer } from '$lib/stores/sleepTimer';
+import { session } from './api';
 import { queueOwned } from './owner';
 import { initAuralisQueue } from './queue';
 
@@ -97,11 +103,11 @@ const taps = async (): Promise<Tap[]> => {
 const titles = () => get(player.queue).map((track) => track.title);
 
 vi.useFakeTimers();
-initAuralisQueue();
+await initAuralisQueue();
 
 beforeEach(async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    Object.assign(rust, { now: snapshot(), library: [], taps: [], asked: [] });
+    Object.assign(rust, { now: snapshot(), library: [], taps: [], asked: [], asides: 0 });
     player.shuffle.set(false);
     player.activeBackend.set('none');
     queueOwned.set(true);
@@ -358,13 +364,93 @@ describe('what is asked of Audion’s functions, as taps', () => {
         ['another server’s song', { external_id: '1234', source_type: 'subsonic' }],
         ['a file of a book', { external_id: 'abs:b1#0' }],
         ['a chapter', { external_id: 'abs:b1', spoken: true }],
-    ])('%s is not sent', async (_, more) => {
+    ])('%s is not added, and plays from the phone’s own queue', async (_, more) => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        player.playTracks([song('s1'), song('s2', more)], 0);
-        player.addToQueue([song('s2', more)]);
-        player.playTrack(song('s2', more));
+        const other = song('s2', more);
+        player.addToQueue([other]);
+        expect(warn).toHaveBeenCalledOnce();
+        await told(snapshot({ repeat: 'one' }));
+        player.playTracks([song('s1'), other], 1);
+        // The other queue is silent before this one starts.
+        expect([get(queueOwned), get(player.currentTrack), get(player.queue)]).toEqual([false, null, []]);
         expect(await taps()).toEqual([]);
-        expect(warn).toHaveBeenCalledTimes(3);
+        expect(rust.asides).toBe(1);
+        expect([titles(), get(player.currentTrack)?.title, get(player.repeat)]).toEqual([['s1', 's2'], 's2', 'none']);
+        await told(snapshot());
+        expect(titles()).toEqual(['s1', 's2']);
+    });
+});
+
+describe('whose queue it is', () => {
+    const file = song('s2', { external_id: null });
+    const owns = async (on: boolean) => {
+        session.update((s) => ({ ...s, owns_queue: on }));
+        await settled();
+    };
+
+    it('is Auralis’s again once a list of songs plays', async () => {
+        player.playTracks([file], 0);
+        await taps();
+        expect(get(queueOwned)).toBe(false);
+        player.addToQueue([song('s1')]);
+        expect(await taps()).toEqual([]);
+        player.playTracks([song('s1')], 0);
+        expect(get(queueOwned)).toBe(true);
+        expect((await taps()).map((tap) => tap.type)).toEqual(['playList']);
+    });
+
+    it('stays shuffled while a book plays, which is not', async () => {
+        rust.now = snapshot({ shuffle: true });
+        await told(snapshot({ shuffle: true }));
+        player.playTracks([song('s2', { external_id: 'abs:b1#0', spoken: true })], 0);
+        await taps();
+        expect(get(player.shuffle)).toBe(false);
+        player.playTracks([song('s1')], 0);
+        expect((await taps()).map((tap) => tap.type)).toEqual(['playList']);
+        expect(get(player.shuffle)).toBe(true);
+    });
+
+    it('is Auralis’s when a song is asked for before the phone’s file has started', async () => {
+        player.playTracks([file], 0);
+        player.playTracks([song('s1')], 0);
+        expect((await taps()).map((tap) => tap.type)).toEqual(['playList']);
+        expect([rust.asides, get(queueOwned)]).toEqual([1, true]);
+        expect(get(player.currentTrack)?.title).not.toBe('s2');
+    });
+
+    it('is as the sign-in says, and a song that plays goes on until another does', async () => {
+        await told(null);
+        queueOwned.set(false);
+        await owns(true);
+        expect(get(queueOwned)).toBe(true);
+        await owns(false);
+        expect(get(queueOwned)).toBe(false);
+        player.currentTrack.set(file);
+        await owns(true);
+        expect([get(queueOwned), get(player.currentTrack)]).toEqual([false, file]);
+        player.playTracks([song('s1')], 0);
+        expect(get(queueOwned)).toBe(true);
+        await owns(false);
+    });
+
+    it('hears how loudness is evened out', () => {
+        rust.loudness = [];
+        appSettings.setReplayGainMode('album');
+        appSettings.setReplayGainMode('track');
+        expect(rust.loudness).toMatchObject([{ album: true, preamp: 0, preventClipping: true }, { album: false }]);
+    });
+
+    it('stops after this song by the sleep timer, which is over then', async () => {
+        startSleepTimerEndOfTrack();
+        stopSleepTimer();
+        startSleepTimerEndOfTrack();
+        const on = (value: boolean) => ({ type: 'stopAfterThis', on: value });
+        expect(await taps()).toEqual([on(true), on(false), on(true)]);
+        await told(snapshot({ stopsAfterThis: true, position: 199.9 }));
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(get(sleepTimerMode)).toBe('end_of_track');
+        await told(playing('s4', 4, { playing: false }));
+        expect(get(sleepTimerMode)).toBeNull();
     });
 });
 

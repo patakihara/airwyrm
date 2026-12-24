@@ -34,7 +34,8 @@ export interface Row extends Song {
 
 export type Notice =
     | { kind: 'skipped' | 'stopped'; title: string; inARow: number }
-    | { kind: 'ranOut'; title: string };
+    | { kind: 'ranOut'; title: string }
+    | { kind: 'noOutput'; message: string };
 
 /** All there is to show, whole each time. The position is that of the moment. */
 export interface Snapshot {
@@ -69,12 +70,19 @@ export type Tap =
 let last: Promise<void> = Promise.resolve();
 
 /** Passes a tap on, each after the one before it has arrived. Settles once this one has. */
-export function tap(what: Tap): Promise<void> {
-    last = last
-        .then(() => invoke<void>('auralis_queue', { tap: what }))
-        .catch((e) => console.error(`[Auralis] The queue did not take "${what.type}":`, e));
+export const tap = (what: Tap): Promise<void> => inTurn(what.type, () => invoke('auralis_queue', { tap: what }));
+
+/** Has the player let go of the engine until the next tap. */
+export const setAside = (): Promise<void> => inTurn('aside', () => invoke('auralis_queue_aside'));
+
+function inTurn(name: string, ask: () => Promise<void>): Promise<void> {
+    last = last.then(ask).catch((e) => console.error(`[Auralis] The queue did not take "${name}":`, e));
     return last;
 }
+
+/** How loudness is evened out. */
+export const setLoudness = (loudness: { album: boolean; preamp: number; preventClipping: boolean }) =>
+    invoke<void>('auralis_queue_loudness', { loudness });
 
 /** What there is to show now; null without a session. */
 export const readSnapshot = () => invoke<Snapshot | null>('auralis_queue_now');

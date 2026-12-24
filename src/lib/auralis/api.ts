@@ -56,11 +56,15 @@ export interface Session {
     signed_in: boolean;
     /** Whether the songs played are told to the server. */
     learns: boolean;
+    /** Whether music plays from the person's queue on the server. */
+    owns_queue: boolean;
     username: string | null;
     media_base: string;
 }
 
-export const session = writable<Session>({ server: '', signed_in: false, learns: true, username: null, media_base: '' });
+export const session = writable<Session>({
+    server: '', signed_in: false, learns: true, owns_queue: false, username: null, media_base: '',
+});
 export const signInError = writable<string | null>(null);
 /** Settings is being opened for its Auralis section, which then brings itself into view. */
 export const signInWanted = writable(false);

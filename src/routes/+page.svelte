@@ -25,6 +25,7 @@
     initializeFromPersistedState,
     setupAutoSave,
   } from "$lib/stores/persist";
+  import { initAuralisQueue } from "$lib/auralis/queue";
   import { playTrack, playFromQueue, queue, openAssociatedFile, dispatchSmtcEvent } from "$lib/stores/player";
   import { theme } from "$lib/stores/theme";
   import { isMiniPlayer, withViewTransition, isStatsWrappedOpen, appBootTransitionActive } from "$lib/stores/ui";
@@ -66,6 +67,8 @@
         console.error("[Player] Failed to check pending play-track:", error);
       }
     }
+
+    if (isTauri()) await initAuralisQueue();
 
     // Initialize persisted state (volume, lyrics visibility, etc.)
     initializeFromPersistedState(pendingJumpListTrackId);

@@ -406,7 +406,7 @@ export async function initAudioBackend(): Promise<void> {
     if (nativeUsed) {
         try {
             const state = equalizer.getState();
-            nativeAudioSetRepeatOne(get(repeat) === 'one').catch(console.error);
+            if (!ownsQueue()) nativeAudioSetRepeatOne(get(repeat) === 'one').catch(console.error);
             await nativeAudioSetEq({
                 enabled: state.enabled,
                 bands: toNativeBands(state.bands),

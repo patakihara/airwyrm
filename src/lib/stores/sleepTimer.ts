@@ -1,6 +1,7 @@
 import { derived, get, writable } from 'svelte/store';
 import { pause, isPlaying, setVolume, volume, currentTime, duration, currentTrack, registerSleepTimerHooks } from './player';
 import { addToast } from './toast';
+import { ownsQueue, queueOwner } from '$lib/auralis/owner';
 
 const STORAGE_KEY = 'audion_sleep_timer';
 const TICK_INTERVAL_MS = 1000;
@@ -196,7 +197,7 @@ function startTicker(): void {
                 return;
             }
 
-            if (endOfTrackTargetId !== null && track.id !== endOfTrackTargetId) {
+            if (!ownsQueue() && endOfTrackTargetId !== null && track.id !== endOfTrackTargetId) {
                 // Track already shifted to next one => expire now
                 void expireTimer();
                 return;
@@ -208,7 +209,7 @@ function startTicker(): void {
 
             handleFade(remainingMs, fadeWindowMs);
 
-            if (dur > 0 && remainingSec <= 0.6) {
+            if (!ownsQueue() && dur > 0 && remainingSec <= 0.6) {
                 void expireTimer();
             }
         }
@@ -296,11 +297,13 @@ export function startSleepTimerEndOfTrack(): void {
     startTicker();
     void armNativeDeadline(null);
     persist();
+    if (ownsQueue()) queueOwner.stopAfterThis(true);
     addToast('Sleep timer set: finish current track', 'info');
 }
 
 export function stopSleepTimer(showToast = true): void {
     const wasActive = get(mode) !== null;
+    if (ownsQueue() && get(mode) === 'end_of_track') queueOwner.stopAfterThis(false);
 
     if (baseVolume !== null) {
         const restore = baseVolume;
