@@ -55,6 +55,7 @@
               on:open={() => play(song)}
             >
               <span class="plays" title={$_('home.playsCount', { values: { count: song.plays } })}>{song.plays}</span>
+              {#if !song.track}<span class="no-menu"></span>{/if}
             </ItemRow>
           </div>
         {/each}
@@ -95,6 +96,8 @@
   .ranked { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; }
   .rank { text-align: center; font-size: var(--font-size-sm); color: var(--text-subdued); font-variant-numeric: tabular-nums; }
   .plays { flex-shrink: 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--accent-primary); font-variant-numeric: tabular-nums; }
+  /* As wide as the menu button of the other rows, so that every count is in one column. */
+  .no-menu { width: 44px; flex-shrink: 0; }
   .none { margin: 0; color: var(--text-secondary); font-size: var(--font-size-sm); }
   .more {
     min-height: 40px;
