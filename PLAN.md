@@ -120,12 +120,16 @@ Each step from 8 on waits for a yes.
   played, not even where they are, so Jellyfin does not count them and a streamed song is not added by itself. Books and
   podcasts still save their position.
 - **A file of the phone's own is not told,** as nothing says for certain which of the server's songs it is.
-- **The app is moving to Auralis's play queue.** Nothing uses it yet. `auralis/line.rs` says what the player's own
+- **The app is moving to Auralis's play queue.** Music plays from it when `server_queue` in `auralis.json` is `true`,
+  which is set by hand until the rest is built. `auralis/queue.rs` decides what plays, `auralis/shell.rs` runs it without
+  the page, and `auralis/outside.rs` ties it to the engine and the database. `auralis/line.rs` says what the player's own
   commands make of the queue before the server has answered, and `auralis/log.rs` keeps each person's commands until it has.
+  Books, podcasts and songs that Auralis cannot name play from Audion's own queue, with the music paused.
 - **The server's address** comes from the repository secret `AURALIS_SERVER` at build time. The repo never names it.
 - **Changes to Audion's engine:** it seeks by seconds; it keeps its place when it reopens the output after a
-  pause of a minute; a file it saved on disk no longer shows a stopped clock; and it tries Opus when the codec is
-  refused, as an Auralis address has no extension to know it by.
+  pause of a minute; a file it saved on disk no longer shows a stopped clock; it tries Opus when the codec is
+  refused, as an Auralis address has no extension to know it by; and Repeat one starts a WebM song over, where it hung
+  at the song's end.
 - **Changes to its Android side:** earbuds' play and pause keys work, and one press of Next is one step, not two.
 - **In a book or an episode, Next and Back skip** 30 seconds forward and 15 back, wherever they are pressed: on each
   screen, in the notification, on the lock screen and on a headset. `play.ts` does it for all of them. A skip goes on into the
