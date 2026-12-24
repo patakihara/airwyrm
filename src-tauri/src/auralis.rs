@@ -146,7 +146,18 @@ impl Auralis {
         let (source, id) = item.split_once(':').ok_or("Not an Auralis item")?;
         let body = json!({ "ref": { "source": source, "id": id } });
         match self.call(Method::POST, "/api/play", Some(body)).await? {
-            (200, plan) => Ok(plan),
+            (200, plan) => {
+                if is_song(item) {
+                    // A song may be planned with what plays on from it in its album.
+                    let own = format!("/{item}/");
+                    let mut tracks = plan["tracks"].as_array().into_iter().flatten();
+                    let song = tracks.find(|t| t["url"].as_str().is_some_and(|url| url.contains(&own)));
+                    if let Some(length) = song.and_then(|t| t["duration"].as_f64()) {
+                        self.tracker.lock().unwrap().lengths.insert(item.to_string(), length);
+                    }
+                }
+                Ok(plan)
+            }
             (status, answer) => Err(refusal(status, &answer)),
         }
     }
@@ -453,6 +464,8 @@ struct Tracker {
     leaving: Option<String>,
     /// The address each file saved by the audio cache came from.
     saved_files: HashMap<String, String>,
+    /// How long the songs planned are, as the engine does not know it of a stream.
+    lengths: HashMap<String, f64>,
 }
 
 struct Now {
@@ -471,7 +484,6 @@ struct Now {
 struct Song {
     at: i64,
     listened: f64,
-    duration: Option<f64>,
 }
 
 /// Where a song counts as heard to its end, as a part of it.
@@ -487,9 +499,9 @@ fn near_end(position: f64, duration: Option<f64>) -> bool {
 }
 
 impl Song {
-    fn starting(duration: Option<f64>) -> Song {
+    fn starting() -> Song {
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        Song { at: at.map_or(0, |at| at.as_millis() as i64), listened: 0.0, duration }
+        Song { at: at.map_or(0, |at| at.as_millis() as i64), listened: 0.0 }
     }
 
     fn left_at(&self, item: &str, position: f64) -> plays::Play {
@@ -497,7 +509,7 @@ impl Song {
             item: item.to_string(),
             at: self.at,
             listened: self.listened,
-            skipped: self.duration.is_some() && !near_end(position, self.duration),
+            position,
             planned: false,
         }
     }
@@ -546,6 +558,7 @@ impl Tracker {
             return;
         }
         self.leaving = None;
+        let duration = duration.or_else(|| self.lengths.get(&item).copied());
         if self.now.as_ref().is_some_and(|now| now.item != item) {
             self.leave(&me.jobs);
         }
@@ -554,7 +567,7 @@ impl Tracker {
             if playing {
                 self.now = Some(Now {
                     player,
-                    song: is_song(&item).then(|| Song::starting(duration)),
+                    song: is_song(&item).then(Song::starting),
                     item,
                     position,
                     playing,
@@ -571,14 +584,13 @@ impl Tracker {
         now.listened += passed;
         if let Some(song) = &mut now.song {
             song.listened += passed;
-            song.duration = duration.or(song.duration);
         }
         // Played again from its start after its end, it is a second play.
         if position < now.position && position < 5.0 && near_end(now.position, duration) {
             now.over(&me.jobs);
         }
         if playing && now.song.is_none() && is_song(&now.item) && !near_end(position, duration) {
-            now.song = Some(Song::starting(duration));
+            now.song = Some(Song::starting());
         }
         now.player = player;
         now.position = position;

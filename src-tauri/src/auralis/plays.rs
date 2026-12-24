@@ -26,8 +26,8 @@ pub struct Play {
     pub at: i64,
     /// Seconds spent playing it, by the clock.
     pub listened: f64,
-    /// Whether it was left early.
-    pub skipped: bool,
+    /// Where in it, in seconds, it was left. The server knows its length, and so whether it was skipped.
+    pub position: f64,
     /// Whether the server planned it as it played, and so counted it already.
     pub planned: bool,
 }
@@ -39,7 +39,7 @@ impl Play {
             "ref": { "source": source, "id": id },
             "at": self.at,
             "listened": self.listened,
-            "skipped": self.skipped,
+            "position": self.position,
             "planned": self.planned,
         }))
     }
