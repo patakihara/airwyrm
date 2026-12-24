@@ -10,6 +10,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { playbackSpeed } from './speed';
 import { activeRemoteDevice } from '$lib/stores/websocket';
 import { throttledRemoteCommand } from './remote';
+import { coverUrl, isCover } from '$lib/auralis/paths';
 import {
     html5Seek,
 } from '$lib/services/html5-audio';
@@ -382,6 +383,7 @@ export async function updateSmtcMetadata(track: Track, direction?: 'next' | 'pre
         }
     }
     rawCover = rawCover || track.track_cover_path || track.cover_url || null;
+    if (isCover(rawCover)) rawCover = coverUrl(rawCover);
     try {
         await invoke('smtc_set_metadata', {
             title: track.title || 'Unknown Title',
