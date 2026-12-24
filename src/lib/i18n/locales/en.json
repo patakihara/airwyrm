@@ -1520,6 +1520,7 @@
       "changed": "This playlist has changed on the server. Here it is as it is now",
       "gone": "The playlist or the song is no longer on the server",
       "full": "This playlist is full",
+      "importing": "Songs can be moved or removed once the import is done",
       "unreachable": "Auralis couldn’t be reached, so nothing was changed",
       "signedOut": "Sign in to Auralis to change this playlist"
     },

@@ -98,6 +98,7 @@ const WHY: Record<string, string> = {
     only_on_phone: 'onlyOnPhone',
     not_on_auralis: 'notOnAuralis',
     list_changed: 'changed',
+    importing: 'importing',
     not_found: 'gone',
     list_full: 'full',
     'Could not reach Auralis': 'unreachable',

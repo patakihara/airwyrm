@@ -154,6 +154,7 @@ describe('what a refused edit says', () => {
     it('says in words what is known', () => {
         expect(editError('Not on Auralis: only_on_phone', t)).toBe('auralis.lists.onlyOnPhone');
         expect(editError(new Error('Changed on the server: list_changed'), t)).toBe('auralis.lists.changed');
+        expect(editError('Import still running: importing', t)).toBe('auralis.lists.importing');
         expect(editError('Could not reach Auralis', t)).toBe('auralis.lists.unreachable');
     });
 
