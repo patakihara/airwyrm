@@ -175,6 +175,9 @@ pub struct Snapshot {
     /// The queue the controls drive. What plays is its item in `currents`.
     pub active: QueueType,
     pub currents: Both<Option<Row>>,
+    /// How many items have been begun. As long as it stays, the same play goes on, though the server may have given
+    /// its entry another id.
+    pub begun: u64,
     /// What was heard in the active queue, newest last. `playNow` plays one again. No other tap knows their ids.
     pub heard: Vec<Row>,
     /// What plays after the current item, Autoplay's picks last. It may begin with, or lead into, the other queue.
@@ -293,6 +296,7 @@ pub struct Player {
     session: Option<Session>,
     changes: u64,
     now: Option<Now>,
+    begun: u64,
     /// Whether the current item is to play.
     playing: bool,
     loaded: Option<Loaded>,
@@ -519,6 +523,7 @@ impl Player {
         Some(Snapshot {
             active: session.active,
             currents: Both { music: row(QueueType::Music), spoken: row(QueueType::Spoken) },
+            begun: self.begun,
             heard: heard.map(Row::from).collect(),
             following: self.line().iter().map(Row::from).collect(),
             shuffle: session.shuffle,
@@ -566,9 +571,10 @@ impl Player {
             Tap::AddToQueue { songs } => self.add(entries_of(songs, world), How::End, world),
             Tap::Next => {
                 if self.go_on(world) {
+                    self.playing = true;
                     self.begin(world);
                 } else {
-                    self.ask(Wanted::Next, self.playing, world);
+                    self.ask(Wanted::Next, true, world);
                 }
             }
             Tap::Back => self.back(world),
@@ -719,12 +725,13 @@ impl Player {
         if self.now.as_ref().is_some_and(|now| now.position > BACK_RESTARTS) {
             self.seek(0.0, world);
         } else if self.go_back(world) {
+            self.playing = true;
             self.begin(world);
         } else {
             self.say_position(true, world);
             self.log(vec![Told::Back], world);
             self.changes += 1;
-            self.ask(Wanted::Current, self.playing, world);
+            self.ask(Wanted::Current, true, world);
         }
     }
 
@@ -742,7 +749,9 @@ impl Player {
             // On with what was queued since it ended, or once more.
             Some(Stage::Ended) => {
                 self.asked = None;
-                self.go_on(world);
+                if !self.go_on(world) {
+                    self.begun += 1;
+                }
                 self.playing = true;
                 self.begin(world);
             }
@@ -983,12 +992,12 @@ impl Player {
             (Some(now), Some(current)) if now.entry.id() == current.id() => now.entry = current,
             // Only the server knew what was to play.
             (_, Some(current)) if awaited => {
-                self.now = Some(Now::of(current));
+                self.put(Some(current));
                 self.playing = self.asked.take().is_some_and(|asked| asked.plays);
                 return self.begin(world);
             }
             // The engine has nothing that this could break off.
-            (None | Some(Now { stage: Stage::Idle, .. }), current) => self.now = current.map(Now::of),
+            (None | Some(Now { stage: Stage::Idle, .. }), current) => self.put(current),
             _ => {}
         }
         match self.asked.take() {
@@ -1050,7 +1059,7 @@ impl Player {
     fn sign_in(&mut self, kept: Option<Box<Kept>>, world: &mut dyn World) {
         self.sign_out(world);
         let Some(Kept { session, heard, unshuffled }) = kept.map(|kept| *kept) else { return };
-        self.now = session.current_entry(session.active).map(Now::of);
+        self.put(session.current_entry(session.active));
         (self.session, self.heard, self.unshuffled) = (Some(session), heard, unshuffled);
     }
 
@@ -1062,6 +1071,7 @@ impl Player {
         }
         *self = Player {
             changes: self.changes + 1,
+            begun: self.begun,
             turn: self.turn,
             looping: self.looping,
             shown: self.shown.take(),
@@ -1148,9 +1158,15 @@ impl Player {
                 self.heard.drain(..self.heard.len().saturating_sub(MOST_HEARD));
             }
         }
-        self.now = to.current_entry(to.active).map(Now::of);
+        self.put(to.current_entry(to.active));
         self.asked = None;
         self.hold(to);
+    }
+
+    /// Has `entry` for the current item, not yet played.
+    fn put(&mut self, entry: Option<Entry>) {
+        self.begun += u64::from(entry.is_some());
+        self.now = entry.map(Now::of);
     }
 
     /// Has the engine play the current item, from where it is. Paused, the engine gets it only once it is to play.
@@ -1889,12 +1905,57 @@ mod tests {
     }
 
     #[test]
-    fn next_while_paused_goes_on_and_stays_paused() {
+    fn next_and_back_while_paused_play_what_they_go_to() {
         let mut bench = Bench::playing();
         bench.taps(Tap::Pause);
-        assert_eq!(bench.taps(Tap::Next), ["stop"]);
-        assert_eq!((bench.now(), bench.state()), ("b", (false, false)));
-        assert_eq!(bench.taps(Tap::Play), ["play b from 0"]);
+        assert_eq!(bench.taps(Tap::Next), ["play b from 0"]);
+        assert_eq!((bench.now(), bench.state()), ("b", (true, true)));
+        bench.hears("b", 1.0);
+        bench.taps(Tap::Pause);
+        assert_eq!(bench.taps(Tap::Back), ["play a from 0"]);
+        assert_eq!(bench.state(), (true, true));
+        // To the start of the same song it stays paused.
+        bench.hears("a", 9.0);
+        bench.taps(Tap::Pause);
+        assert_eq!(bench.taps(Tap::Back), ["seek 0"]);
+        assert_eq!(bench.state(), (false, false));
+    }
+
+    #[test]
+    fn while_paused_they_play_what_the_server_says_too() {
+        let mut bench = Bench::plays(queue_with(&[], &[]));
+        bench.taps(Tap::Pause);
+        bench.taps(Tap::Next);
+        assert_eq!(bench.answers(queue_with(&[], &["p"]))[0], "play p from 0");
+        let mut bench = Bench::playing();
+        bench.taps(Tap::Pause);
+        bench.taps(Tap::Back);
+        let went_back = session_of(Some(song("z")), vec![song("a")], vec![song("a")]);
+        assert_eq!(bench.answers(went_back)[0], "play z from 0");
+    }
+
+    #[test]
+    fn each_play_is_counted_once_whatever_its_entry_is_called() {
+        let mut bench = Bench::playing();
+        let begun = |bench: &Bench| bench.shown.as_ref().unwrap().begun;
+        let first = begun(&bench);
+        bench.taps(Tap::Pause);
+        bench.taps(Tap::Play);
+        bench.taps(Tap::Remove { ids: vec!["c".into()] });
+        let ids = HashMap::from([("a".to_string(), "given".to_string())]);
+        let asked = bench.player.changes();
+        bench.does(Event::Answer { session: None, ids, asked, all_told: true });
+        let row = bench.shown.as_ref().unwrap().currents.music.clone().unwrap();
+        assert_eq!((row.item.id(), begun(&bench)), ("given", first));
+        bench.advances("b");
+        assert_eq!(begun(&bench), first + 1);
+        // Played once more after its end, it is another play.
+        let mut bench = Bench::plays(queue_with(&[], &[]));
+        let first = begun(&bench);
+        bench.does(Event::Finished);
+        assert_eq!(begun(&bench), first);
+        bench.taps(Tap::Play);
+        assert_eq!((bench.now(), begun(&bench)), ("a", first + 1));
     }
 
     // ── Playing a list ──────────────────────────────────────────────────────
@@ -2175,6 +2236,7 @@ mod tests {
             json!({
                 "active": "music",
                 "currents": { "music": row("a", json!(1)), "spoken": null },
+                "begun": 2,
                 "heard": [row("a", json!(null))],
                 "following": [row("b", json!(1)), row("a", json!(2))],
                 "shuffle": false, "repeat": "queue", "stopsAfterThis": false,
