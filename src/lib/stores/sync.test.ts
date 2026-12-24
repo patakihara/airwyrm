@@ -36,6 +36,10 @@ vi.mock('$lib/stores/network', async () => {
     };
 });
 
+vi.mock('$lib/stores/plugin-store', () => ({
+    pluginStore: { getRuntime: () => null },
+}));
+
 vi.mock('$lib/stores/activity', () => ({
     loadActivityData: vi.fn(async () => {}),
     clearActivityData: vi.fn(() => {}),
