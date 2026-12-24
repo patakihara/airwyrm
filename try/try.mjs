@@ -61,33 +61,18 @@ const steps = async () => {
 
   const type = (q) => must(`const i=[...document.querySelectorAll('input')].find(i=>i.offsetParent);if(!i)return 'not found input';const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(i,${JSON.stringify(q)});i.dispatchEvent(new Event('input',{bubbles:true}));await wait(16000)`);
 
-  const rows = `return [...document.querySelectorAll('.discover-content .rows .item-row,.artist-detail .item-row')].filter(e=>e.offsetParent).length`;
-  await tab('Library'); await sub('Artists'); await way('owned artist from Library', () => click('.media-card'));
-  await js('await wait(12000)'); await see('owned: more albums', 100); await js(`document.querySelector('.artist-detail').scrollTo(0,560);await wait(500)`); await see('owned: more albums lower', 100);
-  await click('.artist-detail .tab', 'Songs').catch((e) => log(String(e))); await see('owned: its songs', 5000);
-  await click('.artist-detail .tab', 'About').catch(() => {}); await see('owned: about', 15000);
-  await tab('Library'); await sub('Tracks').catch(() => {}); await way('owned artist from a song menu', async () => { await menuOn('.track-row'); await goTo(); });
-  await tab('Home'); await wait(3000);
-  await way('Home Quick Picks menu or play', () => must(`const s=[...document.querySelectorAll('.carousel-section')].find(s=>s.querySelector('.section-title')?.innerText.includes('Quick'));if(!s)return 'not found quick picks';const c=s.querySelectorAll('.spotify-card')[1];c.scrollIntoView({block:'center'});await wait(400);c.querySelector('.card-play-btn').click();await wait(9000);return c.innerText`).then(log));
-  await tab('Discover'); await type('never gonna give you up');
-  await way('not owned: from a song row menu in Discover', async () => { log(await must(`const b=[...document.querySelectorAll('.discover-content .rows .more')].find(e=>e.offsetParent);if(!b)return 'not found song more';b.scrollIntoView({block:'center'});b.click();await wait(900)`)); await goTo(); await wait(5000); });
-  log('rows', await js(rows));
-  await click('.artist-detail .tab', 'Albums').catch(() => {}); await see('not owned: albums', 14000);
-  await click('.artist-detail .tab', 'About').catch(() => {}); await see('not owned: about', 12000);
-  await click('.artist-detail .tab', 'Songs').catch(() => {}); await way('not owned: Play', async () => { await click('.mobile-fab-play'); await wait(9000); log(await js(`return document.querySelector('.mobile-mini-player')?.innerText`)); });
-  await full(); await see('full player', 1000);
-  await way('not owned: from the full player', () => click('.mobile-player-container .artist-chip'));
-  await full(); await js(`document.querySelector('.more-btn').click();await wait(1200)`); await way('not owned: from the player sheet', goTo);
-  await full(); await way('not owned: from the queue', async () => { await must(`const b=[...document.querySelectorAll('.mobile-player-container button')].find(b=>/^queue$/i.test(b.getAttribute('aria-label')));if(!b)return 'not found queue';b.click();await wait(1500)`); shot('queue'); await click('.queue-panel .artist-chip,[class*=queue] .artist-chip'); });
+
+  await tab('Library'); await sub('Podcasts'); await see('Podcasts in Library', 3000);
+  await way('a channel', () => click('.media-card,.spotify-card,.card', ''));
+  await way('play an episode', async () => { log(await must(`const e=[...document.querySelectorAll('.episode button,.episodes button,[class*=episode] button')].filter(e=>e.offsetParent);if(!e.length)return 'not found episode '+[...document.querySelectorAll('main button')].map(b=>b.className+'/'+(b.ariaLabel??b.textContent)).slice(0,25).join(';');const t=e[0].ariaLabel??e[0].textContent;e[0].click();await wait(9000);return t`)); });
+  log('mini', await js(`return document.querySelector('.mobile-mini-player')?.innerText`));
+  await full(); await see('full player', 1500);
+  await way('queue', () => must(`const b=[...document.querySelectorAll('.mobile-player-container button')].find(b=>/^queue$/i.test(b.getAttribute('aria-label')));if(!b)return 'not found queue';b.click();await wait(1500);return 'ok'`));
+  log(await js(`return document.querySelector('.queue-panel,[class*=queue]')?.innerText.slice(0,400)`));
+  adb('shell', 'cmd', 'statusbar', 'expand-notifications'); await wait(2500); shot('notification'); adb('shell', 'cmd', 'statusbar', 'collapse'); await wait(1000);
   await js(`document.querySelector('.header-back-btn')?.click();await wait(1000)`);
-  await tab('Discover'); await type('radiohead'); await see('Discover radiohead', 8000);
-  await way('not owned: from Discover Artists', async () => { await click('button', 'Artists'); await wait(1500); log(await click('.discover-content .media-card')); await wait(6000); });
-  await click('.artist-detail .tab', 'Albums').catch(() => {}); await see('radiohead: albums', 15000);
-  await js(`document.querySelector('.artist-detail').scrollTo(0,500);await wait(500)`); await see('radiohead: albums lower', 100);
-  await way('an album from the artist page', async () => { log(await click('.artist-detail .outside .item-row')); await wait(12000); });
-  await way('artist from Discover album page', async () => { await click('.artist-pill-btn'); await wait(4000); });
-  for (const n of [1, 2, 3]) { adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); await see('back ' + n, 2500); }
-  await way('ask for an album', async () => { log(await must(`const b=[...document.querySelectorAll('.artist-detail .outside .item-row .act,.discover-content .btn-secondary')].find(e=>e.offsetParent);if(!b)return 'not found request button';b.click();await wait(5000);return b.closest('.item-row')?.innerText??document.querySelector('.discover-content').innerText.slice(0,200)`)); });
+  await tab('Home'); await see('Home', 3000);
+  await tab('Discover'); await type('revolutions'); await see('Discover revolutions', 6000);
 };
 try { await steps(); } catch (e) { log('FAILED', e.stack); try { shot('fail'); } catch {} process.exitCode = 1; }
 fs.writeFileSync('try/logcat.txt', adb('logcat', '-d'));
