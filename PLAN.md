@@ -118,7 +118,8 @@ Each step from 8 on waits for a yes.
   nothing for Home, and a song left early half. Auralis works out where Home starts once an hour.
 - **Learn from What I Play,** in Settings under Library, turns this off. The server is then told nothing of the songs
   played, not even where they are, so Jellyfin does not count them and a streamed song is not added by itself. Books and
-  podcasts still save their position.
+  podcasts still save their position. While music plays from Auralis's queue, turning it off has that music go on from
+  Audion's queue, and music stays there until Learn is on again and another list is played.
 - **A file of the phone's own is not told,** as nothing says for certain which of the server's songs it is. A song that
   plays from Auralis's queue is told from its file too, as the queue names it.
 - **The app is moving to Auralis's play queue.** Music plays from it when `server_queue` in `auralis.json` is `true`,
@@ -127,7 +128,16 @@ Each step from 8 on waits for a yes.
   commands make of the queue before the server has answered, and `auralis/log.rs` keeps each person's commands until it has.
   Its commands are all that tells the server where a song is and that it was played, so `/api/play` is not asked. `queue.rs`
   also tells `auralis/plays.rs` of each time a song is heard, marked as counted already but for the later rounds of Repeat one.
-  Books, podcasts and songs that Auralis cannot name play from Audion's own queue, with the music paused.
+  Books and podcasts play from Audion's own queue, with the music paused.
+- **A song that Auralis cannot name,** a file of the phone's or another server's, has Audion's own queue take over with what
+  plays and what is to come, without a stop in the sound, until a list without such a song is played. `shell.rs` alone
+  decides which of the two queues has the engine, and `queueOwned` on the page follows it. The engine first lets go of the
+  next song, or finishes a change to it that has begun, then Audion's queue is filled, then it has the engine. What is
+  tapped meanwhile is done after. Songs in Audion's queue that Auralis can name are still told, from what the engine plays,
+  and the others never are. When that queue runs out, Autoplay goes on with Auralis's picks.
+- **Audion keeps only its own queue over a restart,** as the app keeps Auralis's. Its music is set aside while a book plays
+  (`own.ts`), and `bringOwnBack` puts it back, which nothing asks for yet. Signing out leaves in it only what is the phone's.
+  The queue it had when Auralis's was first switched on goes to Auralis, if that can name all of it.
 - **The server's address** comes from the repository secret `AURALIS_SERVER` at build time. The repo never names it.
 - **Changes to Audion's engine:** it seeks by seconds; it keeps its place when it reopens the output after a
   pause of a minute; a file it saved on disk no longer shows a stopped clock; it tries Opus when the codec is

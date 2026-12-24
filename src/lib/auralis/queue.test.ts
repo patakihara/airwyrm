@@ -1,15 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
-import type { Row, Snapshot, Tap } from './player';
+import type { Adopted, Handed, Row, Snapshot, Tap } from './player';
 
 const { rust, spies } = vi.hoisted(() => {
     const none = () => vi.fn(async () => {});
+    const kept = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+        getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value),
+        removeItem: (key: string) => kept.delete(key),
+    });
     return {
         /** What the Rust side has and gets. */
         rust: {
             now: null as unknown, library: [] as unknown[], taps: [] as unknown[], asked: [] as string[][],
-            asides: 0, loudness: [] as unknown[],
+            asides: [] as boolean[], loudness: [] as unknown[],
+            /** What it hands over, and what the engine then has. Each answers once the test lets it. */
+            handed: null as unknown, adopted: null as unknown, lets: null as Promise<void> | null,
+            /** What it is asked, but for taps, in order. */
+            did: [] as string[],
             tell: (_: { payload: unknown }) => {},
         },
         spies: {
@@ -20,10 +29,17 @@ const { rust, spies } = vi.hoisted(() => {
 });
 vi.mock('@tauri-apps/api/core', () => ({
     convertFileSrc: (path: string) => path,
-    invoke: vi.fn(async (command: string, given: { tap: unknown; keys: string[] }) => {
+    isTauri: () => true,
+    invoke: vi.fn(async (command: string, given: { tap: unknown; keys: string[]; clear: boolean }) => {
         if (command === 'auralis_queue') rust.taps.push(given.tap);
+        else if (/^(audio_(play|pause|resume|stop|preload)|player_|auralis_(learn|queue_(aside|hand)))/.test(command)) rust.did.push(command);
+        if (command === 'auralis_queue_hand_over') {
+            await rust.lets;
+            return rust.handed;
+        }
+        if (command === 'auralis_queue_handed_over') return rust.adopted;
         if (command === 'auralis_queue_now') return rust.now;
-        if (command === 'auralis_queue_aside') rust.asides++;
+        if (command === 'auralis_queue_aside') rust.asides.push(given.clear);
         if (command === 'auralis_queue_loudness') rust.loudness.push((given as unknown as { loudness: unknown }).loudness);
         if (command === 'auralis_status') return { server: '', signed_in: false, owns_queue: false };
         if (command === 'auralis_queue_tracks') {
@@ -45,9 +61,14 @@ vi.mock('$lib/stores/websocket', async () => {
     const { writable } = await import('svelte/store');
     return { activeRemoteDevice: writable(null), wsStore: { send: vi.fn(), onMessage: () => () => {} } };
 });
+vi.mock('$lib/stores/lyrics', async () => ({ lyricsVisible: (await import('svelte/store')).writable(false) }));
+vi.mock('$lib/services/html5-audio', async (original) => {
+    const real = await original<typeof import('$lib/services/html5-audio')>();
+    return Object.fromEntries(Object.entries(real).map(([name, it]) => [name, typeof it === 'function' ? vi.fn(async () => {}) : it]));
+});
 vi.mock('$lib/api/tauri', async (original) => ({
     ...(await original<typeof import('$lib/api/tauri')>()),
-    submitListenbrainzListen: spies.listenbrainz,
+    convertFileSrc: (path: string) => path, submitListenbrainzListen: spies.listenbrainz,
     submitLastfmNowPlaying: spies.nowPlaying, submitLastfmScrobble: spies.scrobble,
 }));
 vi.mock('$lib/stores/activity', () => ({
@@ -63,12 +84,14 @@ vi.mock('$lib/stores/player/media-session', async (original) => ({
     updateSmtcMetadata: vi.fn(async () => {}), updateSmtcPlaybackState: vi.fn(),
 }));
 
+import { html5Play } from '$lib/services/html5-audio';
 import * as player from '$lib/stores/player';
 import { appSettings } from '$lib/stores/settings';
 import { sleepTimerMode, startSleepTimerEndOfTrack, stopSleepTimer } from '$lib/stores/sleepTimer';
 import { session } from './api';
-import { queueOwned } from './owner';
-import { initAuralisQueue } from './queue';
+import { queueOwned, queueOwner } from './owner';
+import { bringOwnBack, ownAside } from './own';
+import { initAuralisQueue, setLearns } from './queue';
 
 const toggleScrobbling = () => {
     appSettings.toggleListenBrainz();
@@ -107,18 +130,24 @@ await initAuralisQueue();
 
 beforeEach(async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    Object.assign(rust, { now: snapshot(), library: [], taps: [], asked: [], asides: 0 });
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    Object.assign(rust, { now: snapshot(), library: [], taps: [], asked: [], asides: [], did: [], lets: null });
     player.shuffle.set(false);
     player.activeBackend.set('none');
-    queueOwned.set(true);
+    player.currentTrack.set(null);
+    player.repeat.set('none');
+    session.update((s) => ({ ...s, signed_in: true, learns: true, owns_queue: true, server_queue: true, username: 'kara' }));
     await settled();
+    rust.taps = [];
     vi.clearAllMocks();
 });
 
 afterEach(async () => {
     // It counts no song of the test before.
     await told(null);
-    queueOwned.set(false);
+    session.update((s) => ({ ...s, signed_in: false, owns_queue: false, server_queue: false }));
+    await settled();
+    localStorage.removeItem('auralis_own_queue_aside');
     vi.restoreAllMocks();
 });
 
@@ -364,18 +393,15 @@ describe('what is asked of Audion’s functions, as taps', () => {
         ['another server’s song', { external_id: '1234', source_type: 'subsonic' }],
         ['a file of a book', { external_id: 'abs:b1#0' }],
         ['a chapter', { external_id: 'abs:b1', spoken: true }],
-    ])('%s is not added, and plays from the phone’s own queue', async (_, more) => {
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    ])('a list with %s plays from the phone’s own queue', async (_, more) => {
         const other = song('s2', more);
-        player.addToQueue([other]);
-        expect(warn).toHaveBeenCalledOnce();
         await told(snapshot({ repeat: 'one' }));
         player.playTracks([song('s1'), other], 1);
-        // The other queue is silent before this one starts.
-        expect([get(queueOwned), get(player.currentTrack), get(player.queue)]).toEqual([false, null, []]);
         expect(await taps()).toEqual([]);
-        expect(rust.asides).toBe(1);
+        // Music paused for a book stays queued.
+        expect(rust.asides).toEqual([!('spoken' in more)]);
         expect([titles(), get(player.currentTrack)?.title, get(player.repeat)]).toEqual([['s1', 's2'], 's2', 'none']);
+        expect(get(queueOwned)).toBe(false);
         await told(snapshot());
         expect(titles()).toEqual(['s1', 's2']);
     });
@@ -414,13 +440,13 @@ describe('whose queue it is', () => {
         player.playTracks([file], 0);
         player.playTracks([song('s1')], 0);
         expect((await taps()).map((tap) => tap.type)).toEqual(['playList']);
-        expect([rust.asides, get(queueOwned)]).toEqual([1, true]);
+        expect([rust.asides, get(queueOwned)]).toEqual([[true], true]);
         expect(get(player.currentTrack)?.title).not.toBe('s2');
     });
 
     it('is as the sign-in says, and a song that plays goes on until another does', async () => {
         await told(null);
-        queueOwned.set(false);
+        await owns(false);
         await owns(true);
         expect(get(queueOwned)).toBe(true);
         await owns(false);
@@ -457,6 +483,311 @@ describe('whose queue it is', () => {
         expect(get(sleepTimerMode)).toBe('end_of_track');
         await told(playing('s4', 4, { playing: false }));
         expect(get(sleepTimerMode)).toBeNull();
+    });
+});
+
+describe('a song only the phone has joins', () => {
+    const file = song('mine', { external_id: null, source_type: null, path: '/music/mine.mp3', id: 900 });
+    const hands = (more: Partial<Handed> = {}, has: Partial<Adopted> = {}) => {
+        const from = { ...snapshot({ following: [row('s4'), row('s5'), row('p1', { autoplay: true })] }), unshuffled: ['e-s4', 'e-s5'], ...more };
+        rust.handed = from;
+        rust.adopted = { sounds: true, ended: false, playing: from.playing, position: from.position, ...has };
+    };
+    /** Holds the answer back, as while the engine still opens the next song. */
+    const heldBack = () => {
+        let go = () => {};
+        rust.lets = new Promise((done) => (go = () => done()));
+        return async () => {
+            go();
+            await settled();
+        };
+    };
+    const plays = () => get(player.currentTrack)?.title;
+
+    it('its queue goes on with what plays, that song next, and without Autoplay’s picks', async () => {
+        hands();
+        await vi.advanceTimersByTimeAsync(20_000);
+        player.addToQueue([file]);
+        await settled();
+        expect(get(queueOwned)).toBe(false);
+        expect(titles()).toEqual(['s1', 's2', 's3', 'mine', 's4', 's5']);
+        expect([plays(), get(player.queueIndex), get(player.userQueueCount)]).toEqual(['s3', 2, 1]);
+        expect([get(player.isPlaying), get(player.activeBackend), get(player.currentTime)]).toEqual([true, 'native', 12]);
+        // The engine is told nothing but what follows, and that only once it is Audion's.
+        const before = rust.did.slice(0, rust.did.indexOf('auralis_queue_handed_over') + 1);
+        expect(before).toEqual(['auralis_queue_hand_over', 'player_sync_queue', 'auralis_queue_handed_over']);
+        expect(rust.did.filter((did) => /audio_(play|stop|pause|resume)$/.test(did))).toEqual([]);
+        expect(rust.did.at(-1)).toBe('player_sync_queue');
+        expect(rust.did).toContain('audio_preload');
+        expect(await taps()).toEqual([]);
+        // It was heard once, from its start on.
+        expect(spies.recordTrackPlay).not.toHaveBeenCalled();
+    });
+
+    it('it is kept at once, for a start of the app', async () => {
+        hands();
+        player.addToQueue([file]);
+        await settled();
+        expect(localStorage.getItem('auralis_queue_owner')).toBe('own');
+        expect(JSON.parse(localStorage.getItem('rlist_player_state')!)).toMatchObject({ queueIndex: 2, currentTime: 12 });
+    });
+
+    it('a shuffled queue keeps the order it plays in, and has the one from before for when it is not', async () => {
+        hands({ shuffle: true, following: [row('s5'), row('s4')], unshuffled: ['e-s4', 'e-s5'] });
+        player.addToQueue([file]);
+        await settled();
+        expect(titles()).toEqual(['s1', 's2', 's3', 'mine', 's4', 's5']);
+        const order = get(player.shuffledIndices).map((i) => titles()[i]);
+        expect(order).toEqual(['s1', 's2', 's3', 'mine', 's5', 's4']);
+        expect([get(player.shuffle), get(player.shuffledIndex)]).toEqual([true, 2]);
+    });
+
+    it('a queue that repeats goes on round, each song once', async () => {
+        hands({ repeat: 'queue', following: [row('s4'), row('s1', { again: 1 }), row('s2', { again: 1 }), row('s3', { again: 1 })], unshuffled: [] });
+        player.addToQueue([file]);
+        await settled();
+        expect(titles()).toEqual(['s3', 'mine', 's4', 's1', 's2']);
+        expect([get(player.repeat), get(player.queueIndex)]).toEqual(['all', 0]);
+    });
+
+    it('one paused stays paused', async () => {
+        await told(snapshot({ playing: false }));
+        hands({ playing: false });
+        player.addToQueue([file]);
+        await settled();
+        expect([get(player.isPlaying), plays(), get(player.activeBackend)]).toEqual([false, 's3', 'native']);
+        expect(rust.did.filter((did) => /audio_(play|resume)/.test(did))).toEqual([]);
+    });
+
+    it('one that ended just then goes on to that song', async () => {
+        hands({}, { sounds: false, ended: true, position: 0 });
+        player.addToQueue([file]);
+        await settled();
+        expect(rust.did.at(-1)).toBe('player_advance');
+        expect(rust.did.indexOf('player_advance')).toBeGreaterThan(rust.did.lastIndexOf('player_sync_queue') - 1);
+    });
+
+    it('one that waits to be tried again, or is not open yet, is played by Audion from where it was', async () => {
+        hands({ loading: true, position: 40 }, { sounds: false, position: 40 });
+        player.addToQueue([file]);
+        await settled();
+        expect([plays(), get(player.currentTime)]).toEqual(['s3', 40]);
+        expect(html5Play).toHaveBeenCalledOnce();
+    });
+
+    it('and not when it was paused meanwhile', async () => {
+        const go = heldBack();
+        hands({ position: 40 }, { sounds: false, position: 40 });
+        player.addToQueue([file]);
+        player.pause();
+        await go();
+        expect(html5Play).not.toHaveBeenCalled();
+        expect([plays(), get(player.isPlaying), get(player.currentTime)]).toEqual(['s3', false, 40]);
+    });
+
+    it('the engine goes on to the next song meanwhile, and that is the one it goes on with', async () => {
+        const go = heldBack();
+        player.addToQueue([file]);
+        await told(playing('s4', 4, { heard: [row('s1'), row('s2'), row('s3')], following: [row('s5')] }));
+        expect(plays()).toBe('s4');
+        hands({ currents: { music: row('s4'), spoken: null }, begun: 4, heard: [row('s1'), row('s2'), row('s3')], following: [row('s5')], position: 1 });
+        await go();
+        expect([plays(), titles()]).toEqual(['s4', ['s1', 's2', 's3', 's4', 'mine', 's5']]);
+    });
+
+    it('taps made meanwhile are done once it has the queue, in order, and only the last that is to play', async () => {
+        const go = heldBack();
+        hands();
+        player.addToQueue([file]);
+        player.addToQueue([song('s7')]);
+        player.toggleShuffle();
+        player.playTracks([file], 0);
+        player.playTracks([song('s8')], 0);
+        await settled();
+        expect([await taps(), get(queueOwned)]).toEqual([[], true]);
+        await go();
+        // The last is a list Auralis can name, so it has the queue again.
+        expect(get(queueOwned)).toBe(true);
+        expect((await taps()).at(-1)).toMatchObject({ type: 'playList', songs: [{ title: 's8' }] });
+        expect(rust.did.filter((did) => did === 'auralis_queue_hand_over')).toHaveLength(1);
+    });
+
+    it('what the player shows while the page gets ready is not drawn over it', async () => {
+        const go = heldBack();
+        hands();
+        player.addToQueue([file]);
+        await go();
+        await told(snapshot({ position: 80 }));
+        expect(titles()).toContain('mine');
+        expect(get(player.currentTime)).toBe(12);
+    });
+
+    it('the stop after this song goes over too, whichever song it was set at', async () => {
+        startSleepTimerEndOfTrack();
+        await told(playing('s4', 4));
+        hands({ currents: { music: row('s4'), spoken: null }, begun: 4 });
+        player.addToQueue([file]);
+        await vi.advanceTimersByTimeAsync(2000);
+        expect([get(sleepTimerMode), get(player.isPlaying)]).toEqual(['end_of_track', true]);
+        player.currentTrack.set(file);
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(get(sleepTimerMode)).toBeNull();
+    });
+
+    it('without an answer from the player, Audion starts the song itself once the engine is silent', async () => {
+        rust.handed = rust.adopted = null;
+        player.addToQueue([file]);
+        await settled();
+        expect(rust.asides).toEqual([true]);
+        expect([plays(), titles().includes('mine'), get(queueOwned)]).toEqual(['s3', true, false]);
+    });
+
+    it('the next list without such a song is Auralis’s, shuffled and repeated as the phone’s queue was', async () => {
+        hands({ repeat: 'one' });
+        player.addToQueue([file]);
+        await settled();
+        player.toggleShuffle();
+        player.playTracks([song('s8')], 0);
+        expect(await taps()).toEqual([
+            { type: 'repeat', mode: 'one' }, { type: 'shuffle', on: true }, { type: 'playList', songs: [wanted('s8')], from: 0 },
+        ]);
+        expect([get(queueOwned), localStorage.getItem('auralis_queue_owner')]).toEqual([true, 'auralis']);
+    });
+
+    describe('and its queue runs out', () => {
+        const other = vi.fn();
+        beforeEach(async () => {
+            other.mockClear();
+            hands();
+            player.addToQueue([file]);
+            await settled();
+        });
+
+        it('music goes on from Auralis’s picks', async () => {
+            expect(queueOwner.goesOn(other)).toBe(true);
+            expect(await taps()).toEqual([{ type: 'goOn' }]);
+            await told(playing('p1', 9));
+            await vi.advanceTimersByTimeAsync(20_000);
+            expect([other.mock.calls.length, plays(), get(queueOwned)]).toEqual([0, 'p1', true]);
+        });
+
+        it('without any, or without an answer, Audion’s random song plays from the phone’s queue', async () => {
+            queueOwner.goesOn(other);
+            await told(snapshot({ playing: false, notice: { kind: 'ranOut', title: '' } }));
+            expect([other.mock.calls.length, get(queueOwned)]).toEqual([1, false]);
+            rust.now = snapshot({ playing: false });
+            expect(queueOwner.goesOn(other)).toBe(true);
+            await vi.advanceTimersByTimeAsync(9_000);
+            expect(other).toHaveBeenCalledTimes(1);
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect([other.mock.calls.length, get(queueOwned)]).toEqual([2, false]);
+        });
+
+        it('something tapped meanwhile is what plays', async () => {
+            rust.now = snapshot({ playing: false });
+            queueOwner.goesOn(other);
+            player.pause();
+            await vi.advanceTimersByTimeAsync(20_000);
+            expect(other).not.toHaveBeenCalled();
+        });
+
+        it('a book’s end is not for Auralis’s music to follow', () => {
+            player.currentTrack.set({ ...song('b'), external_id: 'abs:b#0', spoken: true });
+            expect(queueOwner.goesOn(other)).toBe(false);
+        });
+    });
+
+    describe('and a book plays over it', () => {
+        const book = song('b1', { external_id: 'abs:b1#0', spoken: true });
+        beforeEach(async () => {
+            hands({ shuffle: true });
+            player.addToQueue([file]);
+            await settled();
+            player.currentTime.set(77);
+        });
+
+        it('it is set aside, over another book too, and can be put back', async () => {
+            player.playTracks([book], 0);
+            player.playTracks([{ ...book, id: 7 }], 0);
+            await settled();
+            expect(titles()).toEqual(['b1']);
+            expect(bringOwnBack()).toBe(true);
+            expect([titles(), plays(), get(player.currentTime)]).toEqual([['s1', 's2', 's3', 'mine', 's4', 's5'], 's3', 77]);
+            expect([get(player.shuffle), get(player.shuffledIndices).length]).toEqual([true, 6]);
+            expect(bringOwnBack()).toBe(false);
+        });
+
+        it('it is gone once another list of music plays', async () => {
+            player.playTracks([book], 0);
+            await settled();
+            expect(ownAside()?.currentTime).toBe(77);
+            player.playTracks([song('s8')], 0);
+            expect(ownAside()).toBeNull();
+        });
+    });
+
+    describe('and somebody signs out', () => {
+        beforeEach(async () => {
+            hands();
+            player.addToQueue([file]);
+            await settled();
+            rust.did = [];
+        });
+        const signsOut = async () => {
+            session.update((s) => ({ ...s, signed_in: false, owns_queue: false, username: null }));
+            await settled();
+        };
+
+        it('only the phone’s own songs stay, the next of them paused', async () => {
+            await signsOut();
+            expect([titles(), plays(), get(player.isPlaying), get(player.currentTime)]).toEqual([['mine'], 'mine', false, 0]);
+            expect(rust.did).toContain('audio_stop');
+        });
+
+        it('one of the phone’s own plays on', async () => {
+            player.currentTrack.set(file);
+            player.queueIndex.set(3);
+            await signsOut();
+            expect([titles(), plays(), get(player.isPlaying), get(player.queueIndex)]).toEqual([['mine'], 'mine', true, 0]);
+            expect(rust.did).not.toContain('audio_stop');
+        });
+
+        it('the same goes for what was set aside, and when another person signs in instead', async () => {
+            player.playTracks([song('b1', { external_id: 'abs:b1#0', spoken: true })], 0);
+            await settled();
+            session.update((s) => ({ ...s, username: 'omar' }));
+            await settled();
+            expect([titles(), plays()]).toEqual([[], undefined]);
+            expect(ownAside()?.queue.map((track) => track.title)).toEqual(['mine']);
+        });
+    });
+
+    describe('Learn from What I Play', () => {
+        const learns = async (on: boolean) => {
+            await setLearns(on);
+            session.update((s) => ({ ...s, learns: on, owns_queue: on }));
+            await settled();
+        };
+
+        it('turned off, hands the queue over before the server is to hear no more, and takes no list back', async () => {
+            hands();
+            await learns(false);
+            expect(rust.did.filter((did) => did.startsWith('auralis'))).toEqual(
+                ['auralis_queue_hand_over', 'auralis_queue_handed_over', 'auralis_learn']);
+            expect([titles(), plays(), get(player.isPlaying)]).toEqual([['s1', 's2', 's3', 's4', 's5'], 's3', true]);
+            player.playTracks([song('s8')], 0);
+            expect([await taps(), get(queueOwned), titles()]).toEqual([[], false, ['s8']]);
+        });
+
+        it('turned on again, changes nothing until a list is played', async () => {
+            hands();
+            await learns(false);
+            player.dismissPlayer();
+            await learns(true);
+            expect(get(queueOwned)).toBe(false);
+            player.playTracks([song('s8')], 0);
+            expect(get(queueOwned)).toBe(true);
+        });
     });
 });
 

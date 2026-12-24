@@ -517,7 +517,7 @@ pub async fn audio_play(
         return Ok(());
     }
     crate::auralis::saved_as(&path, &resolved_path);
-    let res = state.send(AudioCommand::Play(resolved_path, replay_gain_db));
+    let res = state.send_own(AudioCommand::Play(resolved_path, replay_gain_db));
     #[cfg(target_os = "ios")]
     crate::integrations::ios_audio::end_bg_task();
     res
@@ -541,7 +541,7 @@ pub async fn audio_preload(
 
     let resolved_path = resolve_audio_path(&path, track_id, &db, &sync_state).await?;
     crate::auralis::saved_as(&path, &resolved_path);
-    state.send(AudioCommand::Preload(
+    state.send_own(AudioCommand::Preload(
         resolved_path,
         replay_gain_db,
         crossfade_seconds,
@@ -550,7 +550,7 @@ pub async fn audio_preload(
 
 #[tauri::command]
 pub fn audio_pause(state: State<'_, PlaybackStateSync>) -> Result<(), String> {
-    state.send(AudioCommand::Pause)
+    state.send_own(AudioCommand::Pause)
 }
 
 static SLEEP_DEADLINE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -592,17 +592,17 @@ pub fn sleep_timer_cancel() {
 pub fn audio_resume(state: State<'_, PlaybackStateSync>) -> Result<(), String> {
     #[cfg(target_os = "ios")]
     crate::integrations::ios_audio::ensure_session_active();
-    state.send(AudioCommand::Resume)
+    state.send_own(AudioCommand::Resume)
 }
 
 #[tauri::command]
 pub fn audio_stop(state: State<'_, PlaybackStateSync>) -> Result<(), String> {
-    state.send(AudioCommand::Stop)
+    state.send_own(AudioCommand::Stop)
 }
 
 #[tauri::command]
 pub fn audio_seek(seconds: f64, state: State<'_, PlaybackStateSync>) -> Result<(), String> {
-    state.send(AudioCommand::SeekAbsolute(seconds))
+    state.send_own(AudioCommand::SeekAbsolute(seconds))
 }
 
 #[tauri::command]
@@ -628,7 +628,7 @@ pub fn audio_set_repeat_one(
     enabled: bool,
     state: State<'_, PlaybackStateSync>,
 ) -> Result<(), String> {
-    state.send(AudioCommand::SetRepeatOne(enabled))
+    state.send_own(AudioCommand::SetRepeatOne(enabled))
 }
 
 #[tauri::command]
@@ -663,7 +663,7 @@ pub fn audio_set_crossfade_seconds(
 
 #[tauri::command]
 pub fn audio_trigger_crossfade(state: State<'_, PlaybackStateSync>) -> Result<(), String> {
-    state.send(AudioCommand::TriggerCrossfade)
+    state.send_own(AudioCommand::TriggerCrossfade)
 }
 
 #[tauri::command]

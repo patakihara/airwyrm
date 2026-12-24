@@ -41,7 +41,7 @@ vi.mock('$lib/services/native-audio', async (original) => ({
 }));
 
 import * as html5 from '$lib/services/html5-audio';
-import { initializeFromPersistedState } from '$lib/stores/persist';
+import { initializeFromPersistedState, savePersistedState } from '$lib/stores/persist';
 import * as player from '$lib/stores/player';
 import { _schedulePreload, trySkipOnPlaybackError } from '$lib/stores/player/playback';
 import { initPlayerBridge } from '$lib/stores/player/player';
@@ -214,6 +214,18 @@ describe('while Auralis has the queue', () => {
         initializeFromPersistedState();
         expect(get(player.queue)).toEqual([track(8)]);
     });
+});
+
+it('what Auralis’s queue shows is not kept as the phone’s own', () => {
+    let kept = '';
+    vi.stubGlobal('localStorage', { getItem: () => kept, setItem: (_: string, value: string) => (kept = value) });
+    player.volume.set(0.3);
+    queueOwned.set(true);
+    savePersistedState();
+    expect(JSON.parse(kept)).toMatchObject({ volume: 0.3, queue: [], lastTrack: null, currentTime: 0 });
+    queueOwned.set(false);
+    savePersistedState();
+    expect(JSON.parse(kept)).toMatchObject({ queue: list, currentTime: 20 });
 });
 
 describe('while the phone has the queue', () => {

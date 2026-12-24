@@ -65,19 +65,45 @@ export type Tap =
     | { type: 'shuffle' | 'stopAfterThis'; on: boolean }
     | { type: 'repeat'; mode: Repeat }
     | { type: 'switch'; queue: QueueType }
-    | { type: 'seek'; to: number };
+    | { type: 'seek'; to: number }
+    | { type: 'takeList'; songs: Song[]; at: number; shuffle: boolean; repeat: Repeat }
+    | { type: 'goOn' };
 
-let last: Promise<void> = Promise.resolve();
+/** What Audion's queue goes on from. */
+export interface Handed extends Snapshot {
+    /** The ids of the music still to come, in the order it has when it is not shuffled. */
+    unshuffled: string[];
+}
+
+/** What the engine has of the current song as Audion's queue takes it over. */
+export interface Adopted {
+    sounds: boolean;
+    ended: boolean;
+    playing: boolean;
+    position: number;
+}
+
+let last: Promise<unknown> = Promise.resolve();
 
 /** Passes a tap on, each after the one before it has arrived. Settles once this one has. */
-export const tap = (what: Tap): Promise<void> => inTurn(what.type, () => invoke('auralis_queue', { tap: what }));
+export const tap = async (what: Tap): Promise<void> => void (await inTurn(what.type, 'auralis_queue', { tap: what }));
 
-/** Has the player let go of the engine until the next tap. */
-export const setAside = (): Promise<void> => inTurn('aside', () => invoke('auralis_queue_aside'));
+/** Has the player let go of the engine until the next tap. With `clear`, no music that was still to come is kept. */
+export const setAside = async (clear: boolean): Promise<void> => void (await inTurn('aside', 'auralis_queue_aside', { clear }));
 
-function inTurn(name: string, ask: () => Promise<void>): Promise<void> {
-    last = last.then(ask).catch((e) => console.error(`[Auralis] The queue did not take "${name}":`, e));
-    return last;
+/** Begins to hand what plays over to Audion's queue. Null when the player does not have it. */
+export const handOver = () => inTurn<Handed>('hand over', 'auralis_queue_hand_over');
+
+/** Audion's queue is ready, and has the engine from here on. Null when the player went on by itself meanwhile. */
+export const handedOver = () => inTurn<Adopted>('handed over', 'auralis_queue_handed_over');
+
+function inTurn<T>(name: string, command: string, given?: Record<string, unknown>): Promise<T | null> {
+    const answer = last.then(() => invoke<T | null>(command, given)).catch((e) => {
+        console.error(`[Auralis] The queue did not take "${name}":`, e);
+        return null;
+    });
+    last = answer;
+    return answer;
 }
 
 /** How loudness is evened out. */

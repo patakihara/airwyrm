@@ -27,6 +27,10 @@ export interface QueueOwner {
     clearUpcoming(): void;
     /** Has it stop once the current song is over, or not after all. */
     stopAfterThis(on: boolean): void;
+    /** Runs this once Audion's own queue goes on with what plays. Never, when the queue is not on its way there. */
+    later(then: () => void): void;
+    /** Whether music goes on from Auralis's picks, now that Audion's queue ran out. Without any, `otherwise` runs. */
+    goesOn(otherwise: () => void): boolean;
     /** Whether it has the queue again for these tracks, after Audion's played something it cannot hold. */
     takesBack(tracks: Track[]): boolean;
 }

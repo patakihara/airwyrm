@@ -3,8 +3,13 @@
 //! the log and reads the session, a request at a time. Neither needs the page.
 //!
 //! The queue is Auralis's while someone is signed in whose songs may be told and `server_queue` is on. Audion's own
-//! queue has it for a while when something plays that this one does not hold: the player is then set aside, paused,
-//! until the next tap.
+//! queue has it for a while when something plays that this one does not hold: the player is then `aside` until the
+//! next tap, and only tells of the songs it hears that queue play. Which of the two has the engine is decided here
+//! alone, and `plays_here` says it to all others.
+//!
+//! What plays goes over to Audion's queue without a stop, in two steps. At `HandOver` the engine gets nothing more to
+//! follow, a change to the next song that is under way is waited for, and the page is told what it takes over. It
+//! gets that ready while the player still hears all the engine says, and at `HandedOver` the engine is Audion's.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -21,7 +26,7 @@ use super::files::{file_of, read_kept, write_private};
 use super::line::Session;
 use super::log::{self, Log, Next, SESSION};
 use super::plays::{Listens, Play};
-use super::queue::{Effect, Event, Kept, Player, Snapshot, Tap, World};
+use super::queue::{Adopted, Effect, Event, Handed, Kept, Player, Snapshot, Song, Tap, World};
 
 /// How soon a change is on the disk, and how often where the song is.
 const KEEP_CHANGE: Duration = Duration::from_secs(1);
@@ -32,10 +37,18 @@ const TAP_WAITS: Duration = Duration::from_secs(30);
 const FIRST_REST: Duration = Duration::from_secs(10);
 const LONGEST_REST: Duration = Duration::from_secs(60);
 
+/// For how long a change to the next song is waited for as the queue is handed over. The song may still have to be
+/// opened. After that, Audion's queue starts it.
+const CHANGE_TAKES: Duration = Duration::from_secs(6);
+/// How soon the page is to have its queue ready.
+const PAGE_TAKES: Duration = Duration::from_secs(10);
+
 /// Who is there to play for.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Who {
-    /// Whether Auralis has their queue.
+    /// Whether Auralis has a queue for them that this app may play from.
+    pub queue: bool,
+    /// Whether it does: their songs are told too.
     pub owns: bool,
     /// Their Auralis id, once the server has said it.
     pub person: Option<String>,
@@ -50,6 +63,11 @@ pub trait Outside: World + Send + 'static {
     fn plays_here(&self, here: bool);
     /// Has the engine do it. The effects that are not the engine's do not come here.
     fn engine(&mut self, effect: Effect);
+    /// Has nothing follow what the engine plays. All it said until then is in the inbox once this returns. True when a
+    /// change to the next song was under way already, of which it still speaks.
+    fn settle(&mut self) -> bool;
+    /// The song that is played from `path`, if Auralis has a name for it.
+    fn song_at(&mut self, path: &str) -> Option<Song>;
     fn show(&self, shown: Option<Box<Snapshot>>);
     /// Whoever is signed in hears this song, or it is over.
     fn heard(&self, play: Play, over: bool);
@@ -61,18 +79,41 @@ pub enum Message {
     Look,
     Tap(Tap),
     Engine(Event),
-    /// Audion's own queue is to play. Answered once this one is silent.
-    SetAside(oneshot::Sender<()>),
+    /// What Audion's queue has the engine play, or None once that is nothing.
+    Overheard(Option<Overheard>),
+    /// Audion's own queue is to play something else. Answered once this one is silent. With `clear`, no music that was
+    /// still to come is kept.
+    SetAside { clear: bool, done: oneshot::Sender<()> },
+    /// Audion's own queue is to go on with what plays. Answered with None when this one does not have it.
+    HandOver(oneshot::Sender<Option<Box<Handed>>>),
+    /// It is ready to. Answered with None when that came too late.
+    HandedOver(oneshot::Sender<Option<Adopted>>),
     Now(oneshot::Sender<Option<Snapshot>>),
     /// The server's answer, to who was there on that visit.
     Answered { visit: u64, event: Event },
     OtherPerson { visit: u64, person: String },
 }
 
+pub struct Overheard {
+    pub path: String,
+    pub at: f64,
+    /// For how many seconds it was heard since the last of these.
+    pub listened: f64,
+    pub playing: bool,
+}
+
+/// How far a handover to Audion's queue is, and until when it may take.
+enum Passing {
+    /// The engine may be changing to the next song.
+    Settling { reply: oneshot::Sender<Option<Box<Handed>>>, until: Instant },
+    /// The page gets its queue ready.
+    Handed { until: Instant },
+}
+
 /// What the task that speaks with the server hears.
 enum Word {
-    /// Someone's queue is open, and this is their log.
-    Open { visit: u64, log: Arc<Mutex<Log>> },
+    /// This is the log of who is there. The session is read only when their queue plays here.
+    Open { visit: u64, log: Arc<Mutex<Log>>, reads: bool },
     Close,
     /// Find out whose the sign-in is.
     FindPerson,
@@ -94,6 +135,9 @@ pub struct Shell<O> {
     /// None until it was first looked.
     owns: Option<bool>,
     aside: bool,
+    passing: Option<Passing>,
+    /// What Audion's queue was last heard to play, by its path.
+    overheard: Option<(String, Option<Song>)>,
     open: Option<Open>,
     /// Every log opened, as a request for one may still be under way when its person comes back.
     logs: HashMap<String, Arc<Mutex<Log>>>,
@@ -108,6 +152,8 @@ pub struct Shell<O> {
 /// Whose queue is open.
 struct Open {
     person: String,
+    /// Whether their songs are told.
+    learns: bool,
     visit: u64,
     log: Arc<Mutex<Log>>,
 }
@@ -118,6 +164,7 @@ pub struct Talk {
     say: Sender<Message>,
     changes: Arc<AtomicU64>,
     to: Option<(u64, Arc<Mutex<Log>>)>,
+    reads: bool,
     finds: bool,
     read: Option<Instant>,
     /// The server is left alone until then.
@@ -143,6 +190,8 @@ pub fn new<O: Outside>(outside: O, dir: PathBuf, (say, inbox): (Sender<Message>,
         changes: changes.clone(),
         owns: None,
         aside: false,
+        passing: None,
+        overheard: None,
         open: None,
         logs: HashMap::new(),
         visits: 0,
@@ -151,7 +200,7 @@ pub fn new<O: Outside>(outside: O, dir: PathBuf, (say, inbox): (Sender<Message>,
         wake: None,
         keep: None,
     };
-    let talk = Talk { words, say, changes, to: None, finds: false, read: None, rests: None, tries: 0 };
+    let talk = Talk { words, say, changes, to: None, reads: false, finds: false, read: None, rests: None, tries: 0 };
     (shell, talk)
 }
 
@@ -159,7 +208,7 @@ impl<O: Outside> Shell<O> {
     pub fn run(mut self) {
         self.look();
         loop {
-            let due = self.wake.map(|(at, _)| at).into_iter().chain(self.keep).min();
+            let due = self.wake.map(|(at, _)| at).into_iter().chain(self.keep).chain(self.passes_until()).min();
             let message = match due {
                 Some(at) => self.inbox.recv_deadline(at),
                 None => self.inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -179,20 +228,35 @@ impl<O: Outside> Shell<O> {
             Message::Engine(event) => {
                 if !self.aside {
                     let plays = matches!(event, Event::Position { listened, .. } if listened > 0.0);
+                    let turns = matches!(event, Event::Advanced { .. } | Event::Finished | Event::Failed { .. });
                     self.happens(event);
                     if plays {
                         self.keep_within(KEEP_PLACE);
                     }
+                    if turns && matches!(self.passing, Some(Passing::Settling { .. })) {
+                        self.settle();
+                    }
                 }
             }
-            Message::SetAside(done) => {
-                self.set_aside();
+            Message::Overheard(what) => self.overhear(what),
+            Message::SetAside { clear, done } => {
+                self.set_aside(clear);
                 let _ = done.send(());
             }
+            Message::HandOver(reply) => self.hand_over(reply),
+            Message::HandedOver(reply) => {
+                let _ = reply.send(self.handed_over());
+            }
             Message::Now(reply) => {
+                // A page that asks is one that has just started, and has no queue to go on with.
+                self.keep_it();
                 let _ = reply.send(self.player.snapshot());
             }
-            Message::Answered { visit, event } if self.is_open(visit) => self.happens(event),
+            Message::Answered { visit, event } if self.is_open(visit) => {
+                if self.open.as_ref().is_some_and(|open| open.learns) {
+                    self.happens(event);
+                }
+            }
             Message::OtherPerson { visit, person } if self.is_open(visit) => {
                 self.outside.person_is(person);
                 self.look();
@@ -213,26 +277,39 @@ impl<O: Outside> Shell<O> {
         if self.keep.is_some_and(|at| at <= now) {
             self.save();
         }
+        if self.passes_until().is_some_and(|at| at <= now) {
+            match self.passing {
+                Some(Passing::Settling { .. }) => {
+                    self.happens(Event::LetGo { sounds: false, clear: false });
+                    self.settled(true);
+                }
+                _ => self.keep_it(),
+            }
+        }
     }
 
     // ── Whose queue it is ───────────────────────────────────────────────────
 
     fn look(&mut self) {
-        let Who { owns, person } = self.outside.who();
+        let Who { queue, owns, person } = self.outside.who();
         if self.owns == Some(false) && owns {
             // Audion's queue has had it, and may be playing.
-            self.aside = true;
+            self.lies_aside();
         }
         self.owns = Some(owns);
-        let person = person.filter(|_| owns);
-        if self.open.as_ref().map(|open| &open.person) != person.as_ref() {
+        let person = person.filter(|_| queue);
+        let is_same = self.open.as_ref().map(|open| &open.person) == person.as_ref();
+        if !is_same || self.open.as_ref().is_some_and(|open| open.learns != owns) {
+            if is_same && !owns {
+                self.unlearn();
+            }
             self.leave();
             if let Some(person) = person {
-                self.enter(person);
+                self.enter(person, owns);
             }
         }
         if self.open.is_none() {
-            self.tell(if owns { Word::FindPerson } else { Word::Close });
+            self.tell(if queue { Word::FindPerson } else { Word::Close });
         }
         if !owns {
             self.early.clear();
@@ -240,15 +317,17 @@ impl<O: Outside> Shell<O> {
         self.outside.plays_here(owns && !self.aside);
     }
 
-    fn enter(&mut self, person: String) {
+    fn enter(&mut self, person: String, learns: bool) {
         let log = self.logs.entry(person.clone()).or_insert_with(|| Arc::new(Mutex::new(Log::open(&self.dir, &person))));
         let log = log.clone();
         self.visits += 1;
-        self.tell(Word::Open { visit: self.visits, log: log.clone() });
+        self.tell(Word::Open { visit: self.visits, log: log.clone(), reads: learns });
         let kept = Kept::deserialize(read_kept(&file_of(&self.dir, "queue", &person))).ok();
-        self.open = Some(Open { person, visit: self.visits, log });
-        self.happens(Event::SignedIn { kept: kept.map(Box::new) });
-        self.tell(Word::Read { after: Duration::ZERO });
+        self.open = Some(Open { person, learns, visit: self.visits, log });
+        if learns {
+            self.happens(Event::SignedIn { kept: kept.map(Box::new) });
+            self.tell(Word::Read { after: Duration::ZERO });
+        }
     }
 
     /// The player says a last time where it was, and falls silent. Only then is the log closed.
@@ -256,6 +335,7 @@ impl<O: Outside> Shell<O> {
         if self.open.is_none() {
             return;
         }
+        self.passing = None;
         self.early.clear();
         self.save();
         self.happens(Event::SignedOut);
@@ -264,20 +344,115 @@ impl<O: Outside> Shell<O> {
         self.tell(Word::Close);
     }
 
-    /// Lets go of the engine, and has all as after a start of the app.
-    fn set_aside(&mut self) {
+    /// Nothing more is told of what was played, but that the queue is empty now.
+    fn unlearn(&mut self) {
+        if let (Some(open), Some(kept)) = (&self.open, self.player.kept(&self.outside)) {
+            open.log.lock().unwrap().forget_music(|id| kept.has_spoken(id));
+        }
+        self.happens(Event::Unlearned);
+    }
+
+    // ── Audion's own queue ──────────────────────────────────────────────────
+
+    fn lies_aside(&mut self) {
+        self.aside = true;
+        self.overheard = None;
+        self.player.lend(true);
+    }
+
+    /// Lets go of the engine, for Audion's queue to play something else.
+    fn set_aside(&mut self, clear: bool) {
+        self.passing = None;
         if self.owns != Some(true) || self.aside {
             return;
         }
-        self.save();
         self.wake = None;
-        match self.player.kept(&self.outside) {
-            Some(kept) => self.happens(Event::SignedIn { kept: Some(Box::new(kept)) }),
-            None => self.outside.engine(Effect::Stop),
-        }
+        self.player.lend(true);
+        self.happens(Event::LetGo { sounds: false, clear });
         self.outside.engine(Effect::Loop(false));
-        self.aside = true;
+        // Once it has done that, what it plays is Audion's.
+        self.outside.settle();
+        self.lies_aside();
+        self.save();
         self.outside.plays_here(false);
+    }
+
+    fn hand_over(&mut self, reply: oneshot::Sender<Option<Box<Handed>>>) {
+        if self.owns != Some(true) || self.aside {
+            let _ = reply.send(None);
+            return;
+        }
+        self.wake = None;
+        self.player.lend(true);
+        self.passing = Some(Passing::Settling { reply, until: Instant::now() + CHANGE_TAKES });
+        self.settle();
+    }
+
+    /// Goes on with the handover once the engine is done with the song before.
+    fn settle(&mut self) {
+        let changes = self.outside.settle();
+        // What it says next may have come already, and then settles it.
+        self.catch_up();
+        self.settled(!changes);
+    }
+
+    fn settled(&mut self, is_settled: bool) {
+        if let Some(Passing::Settling { reply, .. }) =
+            self.passing.take_if(|passing| is_settled && matches!(passing, Passing::Settling { .. }))
+        {
+            self.passing = Some(Passing::Handed { until: Instant::now() + PAGE_TAKES });
+            if reply.send(self.player.handed().map(Box::new)).is_err() {
+                self.keep_it();
+            }
+        }
+    }
+
+    fn handed_over(&mut self) -> Option<Adopted> {
+        self.passing.take_if(|passing| matches!(passing, Passing::Handed { .. }))?;
+        self.outside.plays_here(false);
+        // What the engine said while it was still this queue's is heard here, and nowhere else.
+        self.outside.settle();
+        self.catch_up();
+        self.happens(Event::LetGo { sounds: true, clear: true });
+        let adopted = self.player.adopted();
+        self.lies_aside();
+        self.save();
+        Some(adopted)
+    }
+
+    /// The handover comes to nothing.
+    fn keep_it(&mut self) {
+        if self.passing.take().is_some() {
+            self.happens(Event::Kept);
+        }
+    }
+
+    fn passes_until(&self) -> Option<Instant> {
+        match self.passing.as_ref()? {
+            Passing::Settling { until, .. } | Passing::Handed { until } => Some(*until),
+        }
+    }
+
+    fn catch_up(&mut self) {
+        while let Ok(message) = self.inbox.try_recv() {
+            self.hear(message);
+        }
+    }
+
+    fn overhear(&mut self, what: Option<Overheard>) {
+        if !self.aside || self.owns != Some(true) {
+            return;
+        }
+        let Some(Overheard { path, at, listened, playing }) = what else {
+            self.overheard = None;
+            let (path, at) = (String::new(), 0.0);
+            return self.happens(Event::Overheard { song: None, path, at, listened: 0.0, playing: false });
+        };
+        if self.overheard.as_ref().is_none_or(|(known, _)| *known != path) {
+            self.overheard = Some((path.clone(), self.outside.song_at(&path)));
+        }
+        let song = self.overheard.as_ref().and_then(|(_, song)| song.clone());
+        self.happens(Event::Overheard { song, path, at, listened, playing });
     }
 
     // ── What happens ────────────────────────────────────────────────────────
@@ -287,9 +462,11 @@ impl<O: Outside> Shell<O> {
             return;
         }
         if std::mem::take(&mut self.aside) {
+            // From here on nothing of Audion's reaches the engine, and what did is stopped.
+            self.outside.plays_here(true);
+            self.player.take_back();
             self.outside.engine(Effect::Stop);
             self.outside.engine(Effect::Loop(false));
-            self.outside.plays_here(true);
         }
         if self.has_session {
             self.happens(Event::Tap(tap));
@@ -299,13 +476,14 @@ impl<O: Outside> Shell<O> {
     }
 
     fn happens(&mut self, event: Event) {
+        let tells_all = matches!(event, Event::Unlearned);
         let mut words = Vec::new();
         let mut changed = false;
         for effect in self.player.handle(event, &mut self.outside) {
             changed |= matches!(effect, Effect::Log(_) | Effect::Show(_));
             match effect {
                 Effect::Log(commands) => {
-                    if let Some(open) = &self.open {
+                    if let Some(open) = self.open.as_ref().filter(|open| tells_all || !self.is_private(open)) {
                         open.log.lock().unwrap().add(commands);
                         words.push(Word::Logged);
                     }
@@ -323,7 +501,8 @@ impl<O: Outside> Shell<O> {
                     self.has_session = shown.is_some();
                     self.outside.show(shown);
                 }
-                of_engine => self.outside.engine(of_engine),
+                of_engine if !self.aside => self.outside.engine(of_engine),
+                _ => {}
             }
         }
         // Only what is in the log already counts as told once that is empty.
@@ -341,6 +520,12 @@ impl<O: Outside> Shell<O> {
         }
     }
 
+    /// Whether they turned it off that songs are told.
+    fn is_private(&self, open: &Open) -> bool {
+        let who = self.outside.who();
+        !who.owns && who.person.as_ref() == Some(&open.person)
+    }
+
     fn tell(&self, word: Word) {
         let _ = self.talk.send(word);
     }
@@ -353,9 +538,7 @@ impl<O: Outside> Shell<O> {
     fn save(&mut self) {
         self.keep = None;
         let (Some(open), Some(mut kept)) = (&self.open, self.player.kept(&self.outside)) else { return };
-        let who = self.outside.who();
-        if !who.owns && who.person.as_ref() == Some(&open.person) {
-            // They turned it off that songs are told.
+        if self.is_private(open) {
             kept = kept.untold();
         }
         if let Err(e) = write_private(&file_of(&self.dir, "queue", &open.person), &kept) {
@@ -396,9 +579,10 @@ impl Talk {
 
     fn hear(&mut self, word: Word) {
         match word {
-            Word::Open { visit, log } => {
+            Word::Open { visit, log, reads } => {
                 self.close();
                 self.to = Some((visit, log));
+                self.reads = reads;
             }
             Word::Close => self.close(),
             Word::FindPerson if self.finds => {}
@@ -422,7 +606,7 @@ impl Talk {
 
     /// When the server is to be asked something next. None when there is nothing to ask.
     fn due(&self) -> Option<Instant> {
-        let at = if self.finds || self.logged() { Some(Instant::now()) } else { self.to.as_ref().and(self.read) };
+        let at = if self.finds || self.logged() { Some(Instant::now()) } else { self.read.filter(|_| self.to.is_some() && self.reads) };
         at.map(|at| self.rests.map_or(at, |rests| at.max(rests)))
     }
 
@@ -548,6 +732,10 @@ mod tests {
         shown: Option<Snapshot>,
         heard: Vec<(Play, bool)>,
         ids: usize,
+        inbox: Option<Sender<Message>>,
+        /// What the engine says before it answers that nothing follows, and whether it is changing to the next song.
+        says: Vec<Event>,
+        changes: bool,
     }
 
     impl App {
@@ -576,7 +764,7 @@ mod tests {
         }
 
         fn is(&self, owns: bool, person: Option<&str>) {
-            self.0.lock().unwrap().who = Who { owns, person: person.map(str::to_string) };
+            self.0.lock().unwrap().who = Who { queue: person.is_some() || owns, owns, person: person.map(str::to_string) };
         }
     }
 
@@ -615,6 +803,16 @@ mod tests {
                 other => format!("{other:?}").to_lowercase(),
             });
         }
+        fn settle(&mut self) -> bool {
+            self.does("settle".into());
+            let mut state = self.0.lock().unwrap();
+            let says = std::mem::take(&mut state.says);
+            says.into_iter().for_each(|event| state.inbox.as_ref().unwrap().send(Message::Engine(event)).unwrap());
+            std::mem::take(&mut state.changes)
+        }
+        fn song_at(&mut self, path: &str) -> Option<Song> {
+            path.strip_prefix("/audion/").map(listed)
+        }
         fn show(&self, shown: Option<Box<Snapshot>>) {
             self.0.lock().unwrap().shown = shown.map(|shown| *shown);
         }
@@ -642,7 +840,9 @@ mod tests {
         }
 
         fn of(app: App, folder: &Folder) -> Bench {
-            let (shell, talk) = new(app.clone(), folder.0.clone(), way());
+            let way = way();
+            app.0.lock().unwrap().inbox = Some(way.0.clone());
+            let (shell, talk) = new(app.clone(), folder.0.clone(), way);
             let mut bench = Bench { app, shell, talk };
             bench.shell.look();
             bench
@@ -675,9 +875,33 @@ mod tests {
 
         fn sets_aside(&mut self) -> Vec<String> {
             let (done, mut silent) = oneshot::channel();
-            self.shell.hear(Message::SetAside(done));
+            self.shell.hear(Message::SetAside { clear: false, done });
             silent.try_recv().unwrap();
             self.app.done()
+        }
+
+        /// What Audion's queue is to go on from, by its songs, once the engine is ready for it.
+        fn hands_over(&mut self) -> oneshot::Receiver<Option<Box<Handed>>> {
+            let (reply, handed) = oneshot::channel();
+            self.shell.hear(Message::HandOver(reply));
+            handed
+        }
+
+        fn handed_over(&mut self) -> Option<Adopted> {
+            let (reply, mut adopted) = oneshot::channel();
+            self.shell.hear(Message::HandedOver(reply));
+            adopted.try_recv().unwrap()
+        }
+
+        /// Audion's queue has the engine play `title`, a second more of it.
+        fn overhears(&mut self, title: &str, at: f64) {
+            let path = format!("/audion/{title}");
+            self.shell.hear(Message::Overheard(Some(Overheard { path, at, listened: 1.0, playing: true })));
+        }
+
+        fn overhears_own(&mut self) {
+            let path = "/own/tone.mp3".to_string();
+            self.shell.hear(Message::Overheard(Some(Overheard { path, at: 1.0, listened: 1.0, playing: true })));
         }
 
         /// The server's answer to a read of the session, asked for just now.
@@ -975,7 +1199,7 @@ mod tests {
         bench.app.is(true, Some("kara"));
         bench.looks();
         assert_eq!(bench.app.shown(), Some(("a".into(), false)));
-        assert_eq!(bench.taps(Tap::Play), ["stop", "loop(false)", "ours", "play a from 20"]);
+        assert_eq!(bench.taps(Tap::Play), ["ours", "stop", "loop(false)", "play a from 20"]);
     }
 
     #[test]
@@ -1050,13 +1274,13 @@ mod tests {
         let folder = Folder::new();
         let mut bench = Bench::playing(&folder);
         bench.hears("a", 20.0);
-        assert_eq!(bench.sets_aside(), ["stop", "loop(false)", "not ours"]);
+        assert_eq!(bench.sets_aside(), ["stop", "loop(false)", "settle", "not ours"]);
         assert_eq!(log_of(&folder, "kara"), ["position"]);
         // The engine plays something of Audion's.
         assert_eq!(bench.hears("a", 90.0), [""; 0]);
         bench.shell.hear(Message::Engine(Event::Finished));
         assert_eq!(bench.looks(), ["not ours"]);
-        assert_eq!(bench.taps(Tap::Play), ["stop", "loop(false)", "ours", "play a from 20"]);
+        assert_eq!(bench.taps(Tap::Play), ["ours", "stop", "loop(false)", "play a from 20"]);
     }
 
     #[test]
@@ -1068,6 +1292,185 @@ mod tests {
         bench.app.is(true, Some("kara"));
         assert_eq!(bench.looks(), ["not ours"]);
         bench.answers(session());
-        assert_eq!(bench.taps(Tap::Play), ["stop", "loop(false)", "ours", "play a from 0"]);
+        assert_eq!(bench.taps(Tap::Play), ["ours", "stop", "loop(false)", "play a from 0"]);
+    }
+
+    // ── Audion's own queue ──────────────────────────────────────────────────
+
+    fn current(handed: &mut oneshot::Receiver<Option<Box<Handed>>>) -> String {
+        handed.try_recv().unwrap().unwrap().shown.currents.music.unwrap().item.title
+    }
+
+    const PLAYS_ON: Adopted = Adopted { sounds: true, ended: false, playing: true, position: 1.0 };
+
+    #[test]
+    fn a_song_goes_over_to_audion_s_queue_without_the_engine_being_told_of_it() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        let mut handed = bench.hands_over();
+        assert_eq!(current(&mut handed), "a");
+        assert_eq!(bench.app.done(), ["settle"]);
+        assert_eq!(bench.handed_over(), Some(PLAYS_ON));
+        assert_eq!(bench.app.done(), ["not ours", "settle"]);
+        assert_eq!(log_of(&folder, "kara"), ["position", "clear"]);
+        // It has it only once.
+        assert!(bench.hands_over().try_recv().unwrap().is_none());
+        assert_eq!(bench.handed_over(), None);
+    }
+
+    #[test]
+    fn a_change_to_the_next_song_during_the_handover_is_waited_for() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.app.0.lock().unwrap().changes = true;
+        let mut handed = bench.hands_over();
+        assert!(handed.try_recv().is_err());
+        bench.hears("a", 2.0);
+        assert!(handed.try_recv().is_err());
+        bench.shell.hear(Message::Engine(Event::Advanced { path: path("b") }));
+        assert_eq!(current(&mut handed), "b");
+        assert_eq!(bench.app.done(), ["settle"]);
+        // Or it was said just before the engine answered.
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.app.0.lock().unwrap().says = vec![Event::Advanced { path: path("b") }];
+        assert_eq!(current(&mut bench.hands_over()), "b");
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.app.0.lock().unwrap().says = vec![Event::Advanced { path: path("b") }];
+        bench.app.0.lock().unwrap().changes = true;
+        assert_eq!(current(&mut bench.hands_over()), "b");
+    }
+
+    #[test]
+    fn a_song_that_takes_too_long_to_open_is_left_to_audion_s_queue() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.app.0.lock().unwrap().changes = true;
+        let mut handed = bench.hands_over();
+        bench.app.done();
+        let at = bench.shell.passes_until().unwrap();
+        bench.shell.pass(at);
+        assert_eq!(bench.app.done(), ["stop"]);
+        assert_eq!(current(&mut handed), "a");
+        assert_eq!(bench.handed_over().unwrap().sounds, false);
+    }
+
+    #[test]
+    fn a_song_that_ends_as_the_page_gets_ready_is_said_to_have_ended() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.hands_over();
+        bench.app.0.lock().unwrap().says = vec![Event::Finished];
+        assert_eq!(bench.handed_over(), Some(Adopted { sounds: false, ended: true, playing: true, position: 0.0 }));
+        assert!(!bench.app.done().iter().any(|what| what.starts_with("play")));
+    }
+
+    #[test]
+    fn a_page_that_starts_again_or_never_answers_leaves_the_queue_with_auralis() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.hands_over();
+        let (reply, mut now) = oneshot::channel();
+        bench.shell.hear(Message::Now(reply));
+        assert!(now.try_recv().unwrap().unwrap().playing);
+        assert_eq!(bench.handed_over(), None);
+        assert_eq!(bench.app.done(), ["settle", "load b"]);
+        bench.hands_over();
+        let at = bench.shell.passes_until().unwrap();
+        bench.shell.pass(at);
+        assert_eq!(bench.handed_over(), None);
+        // One whose page was gone before the answer.
+        bench.app.0.lock().unwrap().changes = true;
+        drop(bench.hands_over());
+        bench.shell.hear(Message::Engine(Event::Advanced { path: path("b") }));
+        assert!(bench.shell.passing.is_none());
+        assert_eq!(bench.app.shown(), Some(("b".into(), true)));
+    }
+
+    #[test]
+    fn a_sign_out_during_the_handover_ends_it() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.hands_over();
+        bench.app.is(false, None);
+        bench.looks();
+        assert_eq!(bench.handed_over(), None);
+    }
+
+    #[test]
+    fn a_tap_after_a_handover_takes_the_engine_before_it_stops_audion_s_song() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.hands_over();
+        bench.handed_over();
+        bench.app.done();
+        let done = bench.taps(Tap::PlayList { songs: vec![listed("x")], from: 0 });
+        assert_eq!(done, ["ours", "stop", "loop(false)", "play x from 0"]);
+    }
+
+    #[test]
+    fn songs_audion_s_queue_plays_are_told_and_the_phone_s_own_are_not() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.hands_over();
+        bench.handed_over();
+        bench.app.done();
+        bench.app.heard();
+        bench.overhears("a", 2.0);
+        bench.overhears_own();
+        assert_eq!(bench.app.heard(), ["a for 2, playing", "a for 2, over"]);
+        bench.overhears_own();
+        bench.overhears("x", 1.0);
+        bench.shell.hear(Message::Overheard(None));
+        assert_eq!(bench.app.heard(), ["x for 1, playing", "x for 1, over"]);
+        assert_eq!(log_of(&folder, "kara"), ["position", "clear", "position", "started", "position"]);
+        // None of it is the engine's to know.
+        assert_eq!(bench.app.done(), [""; 0]);
+        let kept = std::fs::read_to_string(file_of(&folder.0, "commands", "kara")).unwrap();
+        assert!(!kept.contains("tone"));
+    }
+
+    #[test]
+    fn once_songs_are_private_only_the_emptied_queue_is_told_and_the_session_is_not_read() {
+        let folder = Folder::new();
+        let server = Fake::new();
+        let mut bench = Bench::playing(&folder);
+        bench.asks(&server);
+        bench.hears("a", 30.0);
+        bench.hands_over();
+        bench.handed_over();
+        server.got.lock().unwrap().clear();
+        server.asked();
+        bench.app.is(false, Some("kara"));
+        bench.looks();
+        bench.overhears("x", 1.0);
+        assert_eq!(log_of(&folder, "kara"), ["clear"]);
+        assert_eq!(bench.app.shown(), None);
+        bench.asks(&server);
+        bench.hears_the_server();
+        bench.asks(&server);
+        assert_eq!(server.asked(), ["POST /api/sessions/this/commands"]);
+        assert_eq!(server.got.lock().unwrap().len(), 1);
+        assert_eq!(bench.app.shown(), None);
+        // Turned on again, nothing changes until a list is played.
+        bench.app.is(true, Some("kara"));
+        bench.app.done();
+        assert_eq!(bench.looks(), ["not ours"]);
+        bench.overhears("y", 1.0);
+        assert_eq!(log_of(&folder, "kara"), ["started"]);
+    }
+
+    #[test]
+    fn a_word_of_the_song_that_comes_as_it_turns_private_is_not_told() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.hands_over();
+        bench.handed_over();
+        bench.app.is(false, Some("kara"));
+        bench.app.heard();
+        bench.overhears("x", 1.0);
+        assert_eq!(log_of(&folder, "kara"), ["position", "clear"]);
+        assert_eq!(bench.app.heard(), [""; 0]);
     }
 }

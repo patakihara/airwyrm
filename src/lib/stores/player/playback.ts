@@ -272,11 +272,11 @@ function _trackRefFor(track: Track): PlayerTrackRef {
 }
 
 /** call whenever the queue array, index, repeat mode, or shuffle state changes */
-export function syncPlayerQueue(): void {
+export function syncPlayerQueue(): Promise<void> {
     const q = get(queue);
     const repeatValue = get(repeat);
     const rustRepeat: 'off' | 'all' | 'one' = repeatValue === 'none' ? 'off' : repeatValue;
-    playerSyncQueue({
+    return playerSyncQueue({
         tracks: q.map(_trackRefFor),
         index: get(queueIndex),
         repeat: rustRepeat,
@@ -284,6 +284,15 @@ export function syncPlayerQueue(): void {
         shuffledIndices: get(shuffledIndices),
         shuffledIndex: get(shuffledIndex),
     }).catch(e => console.warn('[Player] syncPlayerQueue failed:', e));
+}
+
+/** Goes on with what Auralis's queue had the engine play, heard since `startedAt`, or 0 when it is to start anew. */
+export function adoptPlayback(startedAt: number): void {
+    ++_currentSessionId;
+    _activeLoadAbort?.abort();
+    _awaitingNativeStreamReady = false;
+    _playStartTime = startedAt;
+    _schedulePreload();
 }
 
 function _stopAtQueueEnd(): void {
@@ -305,8 +314,8 @@ function _stopAtQueueEnd(): void {
     broadcastState(true);
 }
 
-registerPlayerDirectiveHandler((directive: PlayerDirective) => {
-    if (ownsQueue()) return;
+registerPlayerDirectiveHandler(function handle(directive: PlayerDirective): void {
+    if (ownsQueue()) return queueOwner.later(() => handle(directive));
     if (directive.type === 'QueueExhausted') {
         const lastTrack = get(currentTrack);
         pluginEvents.emit('queueExhausted', { lastTrack });
@@ -315,7 +324,7 @@ registerPlayerDirectiveHandler((directive: PlayerDirective) => {
         // so autoplay from library fallback stays here
         const settings = get(appSettings);
         if (settings.autoplay) {
-            playRandomFromLibrary();
+            if (!queueOwner?.goesOn(playRandomFromLibrary)) playRandomFromLibrary();
         } else {
             _stopAtQueueEnd();
         }

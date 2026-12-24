@@ -3,7 +3,8 @@
   import { _ } from "svelte-i18n";
   import Icon from "$lib/components/Icon.svelte";
   import { tracks as libraryTracks } from "$lib/stores/library";
-  import { session, setLearning, signIn, signInError, signInWanted, signOut } from "$lib/auralis/api";
+  import { session, signIn, signInError, signInWanted, signOut } from "$lib/auralis/api";
+  import { setLearns } from "$lib/auralis/queue";
   import SettingRow from "./SettingRow.svelte";
   import SettingToggle from "./SettingToggle.svelte";
   import { syncError, syncing, syncLibrary } from "$lib/auralis/library";
@@ -76,7 +77,7 @@
           <SettingToggle
             checked={$session.learns}
             label={$_("auralis.toggleLearn")}
-            on:change={(e) => setLearning(e.detail)}
+            on:change={(e) => setLearns(e.detail)}
           />
         </SettingRow>
       {:else}

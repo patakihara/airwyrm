@@ -96,7 +96,10 @@ export function savePersistedState(): void {
             } : null
         };
 
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        // Auralis's queue is not this device's to keep.
+        const { volume: level, lyricsVisible: lyrics } = state;
+        const kept = ownsQueue() ? { ...defaultState, volume: level, lyricsVisible: lyrics } : state;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(kept));
     } catch (error) {
         console.error('[Persist] Failed to save state:', error);
     }

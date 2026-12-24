@@ -301,6 +301,11 @@ export function startSleepTimerEndOfTrack(): void {
     addToast('Sleep timer set: finish current track', 'info');
 }
 
+/** The track that plays is the one to stop after, also when that was set during another. */
+export function stopAfterCurrentTrack(): void {
+    endOfTrackTargetId = get(currentTrack)?.id ?? null;
+}
+
 export function stopSleepTimer(showToast = true): void {
     const wasActive = get(mode) !== null;
     if (ownsQueue() && get(mode) === 'end_of_track') queueOwner.stopAfterThis(false);

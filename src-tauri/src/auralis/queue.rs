@@ -113,6 +113,11 @@ pub enum Tap {
     Seek { to: f64 },
     /// Whether the player pauses once the current item ends.
     StopAfterThis { on: bool },
+    /// Holds `songs`, in the order they are to play in, in the place of the music queued: the first is current, paused
+    /// at `at` seconds. For the queue that Audion kept from before.
+    TakeList { songs: Vec<Song>, at: f64, shuffle: bool, repeat: Repeat },
+    /// Audion's own queue ran out: plays what Autoplay has after the last song told of it.
+    GoOn,
 }
 
 /// What happens to the player.
@@ -142,6 +147,16 @@ pub enum Event {
     },
     /// The time a `Wake` asked for has passed.
     Woken { turn: u64 },
+    /// Audion's queue does not come to play after all, and this one goes on.
+    Kept,
+    /// Audion's queue plays from here on. With `sounds`, what the engine plays goes on. With `clear`, none of the music
+    /// that was still to come is kept.
+    LetGo { sounds: bool, clear: bool },
+    /// What Audion's queue has the engine play from `path`, as `Position` says it. `song` is None for what Auralis
+    /// cannot name, and is not to hear of.
+    Overheard { song: Option<Song>, path: String, at: f64, listened: f64, playing: bool },
+    /// What was heard is not to be told any more, and none of the music queued is to stay.
+    Unlearned,
 }
 
 /// What to do, in this order.
@@ -201,6 +216,27 @@ pub struct Snapshot {
     pub notice: Option<Notice>,
 }
 
+/// What Audion's queue goes on from.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Handed {
+    #[serde(flatten)]
+    pub shown: Snapshot,
+    /// The ids of the music still to come, in the order it has when it is not shuffled.
+    pub unshuffled: Vec<String>,
+}
+
+/// What the engine has of the current item as Audion's queue takes it over.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Adopted {
+    /// Whether the engine has it, playing or paused.
+    pub sounds: bool,
+    /// Whether it ended just then.
+    pub ended: bool,
+    pub playing: bool,
+    pub position: f64,
+}
+
 /// An item of the queue. Taps name it by its `itemId`, and a `jump` by its `again` too.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Row {
@@ -245,6 +281,12 @@ impl Kept {
     /// Without the play of its current song, which is not to be told.
     pub fn untold(self) -> Kept {
         Kept { hearing: None, counted: false, ..self }
+    }
+
+    /// Whether `id` is of a book or a podcast.
+    pub fn has_spoken(&self, id: &str) -> bool {
+        let spoken = &self.session.queues.spoken;
+        spoken.is_current(id) || spoken.holds(id)
     }
 }
 
@@ -329,6 +371,8 @@ enum Whose {
 #[derive(Default)]
 pub struct Player {
     session: Option<Session>,
+    /// Whether Audion's own queue plays, or is about to: this one then starts nothing.
+    lent: bool,
     changes: u64,
     now: Option<Now>,
     begun: u64,
@@ -517,6 +561,30 @@ fn added(entries: &[Entry], how: How) -> Told {
     Told::Add { refs: refs.collect(), how, start, from: None }
 }
 
+/// The session with no music to come, now or by Repeat.
+fn emptied(session: &Session) -> (Session, Vec<Told>) {
+    let mut to = line::cleared(session, QueueType::Music);
+    let mut told = vec![Told::Clear { queue: QueueType::Music }];
+    if to.repeat != Repeat::Off {
+        to = line::repeated(&to, Repeat::Off);
+        told.push(Told::Repeat { mode: Repeat::Off });
+    }
+    (to, told)
+}
+
+/// `entries` put before what `to` has queued, the first of them current.
+fn put_first(mut to: Session, entries: &[Entry], told: &mut Vec<Told>, world: &dyn World) -> Session {
+    for (at, some) in entries.chunks(MOST_AT_ONCE).enumerate() {
+        let how = if at == 0 { How::Now } else { How::End };
+        to = match how {
+            How::Now => line::added_now(&to, some.to_vec(), world.now()),
+            _ => line::added_last(&to, some.to_vec()),
+        };
+        told.push(added(some, how));
+    }
+    to
+}
+
 impl Player {
     /// Takes in what happened, and says what to do about it.
     pub fn handle(&mut self, event: Event, world: &mut dyn World) -> Vec<Effect> {
@@ -543,12 +611,21 @@ impl Player {
                 }
             }
             Event::Woken { turn } => {
-                if turn == self.turn && self.now.as_ref().is_some_and(|now| now.stage == Stage::Waiting) {
+                let waits = self.now.as_ref().is_some_and(|now| now.stage == Stage::Waiting);
+                if turn == self.turn && waits && !self.lent {
                     self.begin(world);
                 }
             }
+            Event::Kept => self.goes_on(world),
+            Event::LetGo { sounds, clear } => self.let_go(sounds, clear, world),
+            Event::Overheard { song, path, at, listened, playing } => {
+                self.overhear(song, path, at, listened, playing, world)
+            }
+            Event::Unlearned => self.unlearn(world),
         }
-        self.load_next(world);
+        if !self.lent {
+            self.load_next(world);
+        }
         if self.changes != changes {
             self.looks = 0;
         }
@@ -599,8 +676,9 @@ impl Player {
             shuffle: session.shuffle,
             repeat: session.repeat,
             stops_after_this: self.stops_after,
-            playing: self.playing,
-            loading: self.playing && matches!(stage, Some(Stage::Opening | Stage::Waiting)),
+            // What Audion's queue plays is not this one's to show.
+            playing: self.playing && !self.lent,
+            loading: self.playing && !self.lent && matches!(stage, Some(Stage::Opening | Stage::Waiting)),
             position: self.now.as_ref().map_or(0.0, |now| now.position),
             notice: self.notice.clone(),
         })
@@ -689,6 +767,10 @@ impl Player {
                 self.stops_after = on;
                 self.tell_loop();
             }
+            Tap::TakeList { songs, at, shuffle, repeat } => {
+                self.take_list(entries_of(songs, world), at, shuffle, repeat, world)
+            }
+            Tap::GoOn => self.go_on_after_audion(world),
         }
     }
 
@@ -702,14 +784,7 @@ impl Player {
             to = line::cleared(&to, QueueType::Music);
             told.push(Told::Clear { queue: QueueType::Music });
         }
-        for (at, some) in entries.chunks(MOST_AT_ONCE).enumerate() {
-            let how = if at == 0 { How::Now } else { How::End };
-            to = match how {
-                How::Now => line::added_now(&to, some.to_vec(), world.now()),
-                _ => line::added_last(&to, some.to_vec()),
-            };
-            told.push(added(some, how));
-        }
+        to = put_first(to, &entries, &mut told, world);
         // While the queue repeats, the song that this ended would come round in the new list.
         if let Some(left) = left.filter(|left| as_list && to.queues.music.holds(left.id())) {
             let ids = vec![left.id().to_string()];
@@ -872,6 +947,192 @@ impl Player {
         self.say_position(!self.playing, world);
     }
 
+    // ── Audion's own queue ──────────────────────────────────────────────────
+
+    /// Audion's queue is about to play, or plays, or no longer does. What the engine has goes on either way.
+    pub fn lend(&mut self, on: bool) {
+        self.lent = on;
+        if on {
+            // What was to play once the server answered is up to Audion's queue now.
+            let goes_on = self.asked.take().is_some_and(|asked| asked.plays);
+            self.playing |= goes_on;
+        }
+    }
+
+    /// Whatever the engine plays is Audion's, and is to stop. What was heard last can be played on.
+    pub fn take_back(&mut self) {
+        (self.lent, self.playing, self.looping, self.loaded) = (false, false, false, None);
+        if let Some(now) = &mut self.now {
+            now.stage = Stage::Idle;
+        }
+    }
+
+    /// What Audion's queue is to go on from. None when there is no session.
+    pub fn handed(&self) -> Option<Handed> {
+        let session = self.session.as_ref()?;
+        let in_order = session.shuffle.then(|| line::shuffled(session, false, &self.unshuffled));
+        let shown = Snapshot { playing: self.playing, ..self.snapshot()? };
+        Some(Handed { shown, unshuffled: queued(in_order.as_ref().unwrap_or(session)) })
+    }
+
+    pub fn adopted(&self) -> Adopted {
+        let stage = self.now.as_ref().map(|now| now.stage);
+        Adopted {
+            sounds: stage == Some(Stage::Open),
+            ended: stage == Some(Stage::Ended),
+            playing: self.playing,
+            position: self.now.as_ref().map_or(0.0, |now| now.position),
+        }
+    }
+
+    fn goes_on(&mut self, world: &mut dyn World) {
+        // What was ready to follow is not any more.
+        (self.lent, self.loaded) = (false, None);
+        match self.now.as_ref().map(|now| now.stage) {
+            Some(Stage::Ended) if self.playing && !self.go_on(world) => self.run_out(true, world),
+            Some(Stage::Ended | Stage::Idle | Stage::Waiting) if self.playing => self.begin(world),
+            _ => {}
+        }
+    }
+
+    fn let_go(&mut self, sounds: bool, clear: bool, world: &mut dyn World) {
+        self.say_position(!(sounds && self.playing), world);
+        if let Some(session) = self.session.as_ref().filter(|_| clear) {
+            let (to, told) = emptied(session);
+            self.log(told, world);
+            self.hold(to);
+        }
+        (self.loaded, self.notice) = (None, None);
+        self.stops_after = false;
+        let has = self.now.as_ref().map(|now| now.stage);
+        if !sounds || has == Some(Stage::Opening) {
+            self.effects.push(Effect::Stop);
+        }
+        if let Some(now) = self.now.as_mut().filter(|now| !sounds || !matches!(now.stage, Stage::Open | Stage::Ended)) {
+            now.stage = Stage::Idle;
+        }
+        self.playing &= sounds;
+    }
+
+    /// Tells of a song that Audion's queue plays as of one of this queue. The one it held goes on as the same play.
+    fn overhear(
+        &mut self,
+        song: Option<Song>,
+        path: String,
+        at: f64,
+        listened: f64,
+        playing: bool,
+        world: &mut dyn World,
+    ) {
+        let is_told = |now: &Now| now.stage == Stage::Open;
+        let same = |now: &Now| song.as_ref().is_some_and(|song| song.media == now.named().media);
+        if !self.now.as_ref().is_some_and(|now| is_told(now) && same(now)) {
+            if self.now.as_ref().is_some_and(is_told) {
+                self.say_position(true, world);
+                self.over();
+                self.playing = false;
+            }
+            let goes_on = self.now.as_ref().is_some_and(same);
+            if let Some(now) = &mut self.now {
+                now.stage = Stage::Idle;
+            }
+            // Nothing is known of a song loaded but not yet played.
+            let Some(song) = song.filter(|_| playing) else { return };
+            if !goes_on {
+                let entry = entries_of(vec![song], world).swap_remove(0);
+                self.tell_of(entry, world);
+            }
+        }
+        if let Some(now) = &mut self.now {
+            now.stage = Stage::Open;
+            now.sound = Some(Sound { path: path.clone(), gain: None, streamed: false });
+        }
+        let pauses = self.playing && !playing;
+        self.playing = playing;
+        self.is_at(&path, at, listened, world);
+        if pauses {
+            self.say_position(true, world);
+        }
+    }
+
+    /// Has the server go to `entry`, which plays.
+    fn tell_of(&mut self, entry: Entry, world: &mut dyn World) {
+        let Some(session) = &self.session else {
+            // Without a session only the play is told, and no command counts it.
+            self.put(Some(entry));
+            if let Some(now) = &mut self.now {
+                now.counted = true;
+            }
+            return;
+        };
+        let to = line::added_now(session, vec![entry.clone()], world.now());
+        self.log(vec![Told::Started(entry.item.named)], world);
+        self.go(to);
+    }
+
+    fn go_on_after_audion(&mut self, world: &mut dyn World) {
+        let Some(mut to) = self.session.clone() else { return };
+        let mut told = Vec::new();
+        if to.active != QueueType::Music {
+            to = line::switched(&to, QueueType::Music);
+            told.push(Told::Switch { queue: QueueType::Music });
+        }
+        if to.queues.music.rest().next().is_some() || to.repeat != Repeat::Off {
+            let (empty, emptying) = emptied(&to);
+            to = empty;
+            told.extend(emptying);
+        }
+        let has_song = to.queues.music.current.is_some();
+        if !told.is_empty() {
+            self.log(told, world);
+            self.hold(to);
+        }
+        if !has_song {
+            self.notice = Some(Notice::RanOut { title: String::new() });
+        } else if self.go_on(world) {
+            self.playing = true;
+            self.begin(world);
+        } else {
+            self.ask(Wanted::Next, true, world);
+        }
+    }
+
+    fn take_list(&mut self, entries: Vec<Entry>, at: f64, shuffle: bool, repeat: Repeat, world: &mut dyn World) {
+        let Some(session) = self.session.as_ref().filter(|_| !entries.is_empty()) else { return };
+        let (mut to, mut told) = emptied(session);
+        // As long as it is shuffled, the server mixes what is added.
+        if to.shuffle {
+            to = line::shuffled(&to, false, &[]);
+            told.push(Told::Shuffle { on: false, order: None });
+        }
+        to = put_first(to, &entries, &mut told, world);
+        self.unshuffled = ids_of(&entries[1..]);
+        if shuffle {
+            to = line::shuffled(&to, true, &self.unshuffled);
+            told.push(Told::Shuffle { on: true, order: Some(self.unshuffled.clone()) });
+        }
+        if repeat != Repeat::Off {
+            to = line::repeated(&to, repeat);
+            told.push(Told::Repeat { mode: repeat });
+        }
+        self.log(told, world);
+        self.go(to);
+        self.playing = false;
+        if let Some(now) = &mut self.now {
+            now.position = at;
+        }
+    }
+
+    fn unlearn(&mut self, world: &mut dyn World) {
+        if let Some(now) = &mut self.now {
+            (now.hearing, now.counted, now.heard, now.untold) = (None, false, false, 0.0);
+        }
+        self.heard.clear();
+        let Some(session) = &self.session else { return };
+        let to = line::cleared(session, QueueType::Music);
+        self.edit(Told::Clear { queue: QueueType::Music }, to, world);
+    }
+
     // ── What the engine says ────────────────────────────────────────────────
 
     /// The engine has the current item.
@@ -935,6 +1196,15 @@ impl Player {
             return;
         }
         self.ended_well();
+        if self.lent {
+            // Audion's queue goes on from here.
+            self.say_position(true, world);
+            self.over();
+            if let Some(now) = &mut self.now {
+                (now.stage, now.position) = (Stage::Ended, 0.0);
+            }
+            return;
+        }
         let stops = std::mem::take(&mut self.stops_after);
         if stops {
             self.playing = false;
@@ -992,6 +1262,13 @@ impl Player {
     fn has_failed(&mut self, message: &str, world: &mut dyn World) {
         match self.whose(message) {
             Whose::Other => {}
+            Whose::Current | Whose::Output if self.lent => {
+                // Audion's queue tries it in its own way.
+                self.effects.push(Effect::Stop);
+                if let Some(now) = &mut self.now {
+                    now.stage = Stage::Idle;
+                }
+            }
             Whose::Loaded => {
                 // The engine says so only once the song before it is over. It plays as if it had not been loaded.
                 self.finished(world);
@@ -1163,6 +1440,7 @@ impl Player {
             self.effects.push(Effect::Stop);
         }
         *self = Player {
+            lent: self.lent,
             changes: self.changes + 1,
             begun: self.begun,
             turn: self.turn,
@@ -2551,5 +2829,218 @@ mod tests {
         assert_eq!(bench.player.handle(event, &mut bench.world), []);
         // Nor does a tap that changes nothing.
         assert_eq!(bench.player.handle(Event::Tap(Tap::Shuffle { on: false }), &mut bench.world), []);
+    }
+
+    // ── Audion's own queue ──────────────────────────────────────────────────
+
+    impl Bench {
+        /// Audion's queue plays `title` from its file, and was heard for `listened` seconds since the last of these.
+        fn overhears(&mut self, title: &str, at: f64, listened: f64, playing: bool) -> Vec<String> {
+            let song = Some(listed(title));
+            self.does(Event::Overheard { song, path: format!("/audion/{title}"), at, listened, playing })
+        }
+
+        fn overhears_none(&mut self) -> Vec<String> {
+            let path = "/audion/own.mp3".to_string();
+            self.does(Event::Overheard { song: None, path, at: 1.0, listened: 1.0, playing: true })
+        }
+
+        /// The queue is Audion's, and a plays on.
+        fn handed_over() -> Bench {
+            let mut bench = Bench::playing();
+            bench.player.lend(true);
+            bench.does(Event::LetGo { sounds: true, clear: true });
+            bench
+        }
+    }
+
+    fn kinds(told: &[Told]) -> Vec<String> {
+        let kind = |told| serde_json::to_value(told).unwrap()["type"].as_str().unwrap().to_string();
+        told.iter().map(kind).collect()
+    }
+
+    #[test]
+    fn a_song_handed_over_plays_on_and_nothing_is_left_queued() {
+        let mut bench = Bench::playing();
+        bench.player.lend(true);
+        let handed = bench.player.handed().unwrap();
+        assert_eq!(titles(&handed.shown.following), ["b", "c", "d", "p"]);
+        assert_eq!(handed.unshuffled, ["b", "c", "d"]);
+        let done = bench.does(Event::LetGo { sounds: true, clear: true });
+        assert!(!done.iter().any(|what| ["stop", "pause"].contains(&what.as_str()) || what.starts_with("play")));
+        assert_eq!(kinds(&bench.told), ["position", "clear"]);
+        let adopted = bench.player.adopted();
+        assert_eq!(adopted, Adopted { sounds: true, ended: false, playing: true, position: 1.0 });
+        assert_eq!(bench.next(), ["p"]);
+    }
+
+    #[test]
+    fn a_shuffled_queue_is_handed_over_in_both_its_orders() {
+        let mut bench = Bench::playing();
+        bench.taps(Tap::Shuffle { on: true });
+        let handed = bench.player.handed().unwrap();
+        assert_eq!(titles(&handed.shown.following), ["c", "d", "b", "p"]);
+        assert_eq!(handed.unshuffled, ["b", "c", "d"]);
+    }
+
+    #[test]
+    fn a_gapless_change_during_the_handover_is_followed_and_then_nothing_more_is_loaded() {
+        let mut bench = Bench::playing();
+        bench.player.lend(true);
+        assert_eq!(bench.advances("b"), [""; 0]);
+        assert_eq!(bench.now(), "b");
+        assert!(bench.player.adopted().sounds);
+        bench.hears("b", 2.0);
+        assert_eq!(bench.does(Event::Finished), [""; 0]);
+        assert_eq!(bench.player.adopted(), Adopted { sounds: false, ended: true, playing: true, position: 0.0 });
+        assert_eq!(bench.over(), ["a from -1000, 1 to 1", "b from -1000, 1 to 2"]);
+    }
+
+    #[test]
+    fn a_song_still_being_opened_or_tried_again_is_left_to_audion_s_queue_to_start() {
+        let mut bench = Bench::playing();
+        bench.taps(Tap::Next);
+        bench.player.lend(true);
+        assert_eq!(bench.does(Event::LetGo { sounds: true, clear: true }), ["stop"]);
+        assert_eq!(bench.player.adopted(), Adopted { sounds: false, ended: false, playing: true, position: 0.0 });
+
+        let mut bench = Bench::playing();
+        bench.hears("a", 30.0);
+        assert_eq!(bench.does(Event::Failed { message: "Stream broke".into() }), ["stop", "wake in 2"]);
+        bench.player.lend(true);
+        // The time to try it again passes just then.
+        assert_eq!(bench.wakes(), [""; 0]);
+        bench.does(Event::LetGo { sounds: true, clear: true });
+        assert_eq!(bench.player.adopted(), Adopted { sounds: false, ended: false, playing: true, position: 30.0 });
+    }
+
+    #[test]
+    fn a_handover_that_comes_to_nothing_leaves_the_queue_as_it_was() {
+        let mut bench = Bench::playing();
+        bench.player.lend(true);
+        assert_eq!(bench.does(Event::Kept), ["load b"]);
+        assert_eq!(bench.next(), ["b", "c", "d", "p"]);
+        // The song ended meanwhile.
+        bench.player.lend(true);
+        bench.does(Event::Finished);
+        assert_eq!(bench.does(Event::Kept), ["play b from 0"]);
+    }
+
+    #[test]
+    fn a_paused_song_is_handed_over_paused() {
+        let mut bench = Bench::playing();
+        bench.taps(Tap::Pause);
+        bench.player.lend(true);
+        assert_eq!(bench.does(Event::LetGo { sounds: true, clear: true }), [""; 0]);
+        assert_eq!(bench.player.adopted(), Adopted { sounds: true, ended: false, playing: false, position: 1.0 });
+    }
+
+    #[test]
+    fn a_queue_that_repeats_leaves_nothing_to_come_round() {
+        let mut bench = Bench::playing();
+        bench.taps(Tap::Repeat { mode: Repeat::Queue });
+        bench.player.lend(true);
+        bench.does(Event::LetGo { sounds: true, clear: true });
+        assert_eq!(kinds(&bench.told), ["position", "clear", "repeat"]);
+        assert!(bench.next().is_empty());
+    }
+
+    #[test]
+    fn the_song_handed_over_is_told_as_one_play_with_what_follows_as_their_own() {
+        let mut bench = Bench::handed_over();
+        // The engine has it from where Auralis's queue had it play, and Audion's may give it another path.
+        for at in 2..=20 {
+            assert_eq!(bench.overhears("a", at.into(), 1.0, true), [""; 0]);
+        }
+        assert_eq!(bench.over(), [""; 0]);
+        bench.overhears("x", 0.0, 0.0, true);
+        assert_eq!(kinds(&bench.told), ["position", "started"]);
+        assert!(matches!(&bench.told[1], Told::Started(named) if named.media == listed("x").media));
+        assert_eq!(bench.over(), ["a from -1000, 20 to 20"]);
+        bench.overhears("x", 4.0, 4.0, true);
+        bench.overhears("x", 5.0, 1.0, false);
+        assert!(matches!(&bench.told[..], [Told::Position { paused: true, listened: 5.0, ms: 5000, .. }]));
+        // Only the server has more of it than the song.
+        assert!(bench.next().is_empty());
+    }
+
+    #[test]
+    fn what_auralis_cannot_name_ends_the_song_before_it_and_is_not_told() {
+        let mut bench = Bench::handed_over();
+        bench.overhears_none();
+        assert_eq!(kinds(&bench.told), ["position"]);
+        assert_eq!(bench.over(), ["a from -1000, 1 to 1"]);
+        bench.overhears_none();
+        assert!(bench.told.is_empty() && bench.over().is_empty());
+        // The same song once more is another play, which no command counts.
+        bench.overhears("a", 1.0, 1.0, true);
+        bench.overhears_none();
+        assert_eq!(bench.over(), ["a from -1000, 1 to 1, again"]);
+    }
+
+    #[test]
+    fn a_song_only_loaded_is_not_told() {
+        let mut bench = Bench::handed_over();
+        bench.overhears_none();
+        bench.overhears("x", 40.0, 0.0, false);
+        assert!(bench.told.is_empty());
+    }
+
+    #[test]
+    fn a_song_heard_before_there_was_a_session_is_told_as_a_play_alone() {
+        let mut bench = Bench::default();
+        bench.player.lend(true);
+        bench.overhears("x", 1.0, 1.0, true);
+        assert!(bench.told.is_empty());
+        bench.overhears_none();
+        assert_eq!(bench.over(), ["x from -1000, 1 to 1, again"]);
+    }
+
+    #[test]
+    fn once_audion_s_queue_ran_out_the_picks_after_the_last_song_told_play() {
+        let mut bench = Bench::handed_over();
+        bench.overhears("x", 1.0, 1.0, true);
+        let id = bench.player.now.as_ref().unwrap().entry.id().to_string();
+        let mut session = queue_with(&[], &["q"]);
+        session.queues.music.current = Some(Item { named: Named { item_id: id, ..song("x").item.named }, ..song("x").item });
+        session.currents.music = None;
+        bench.answers(session);
+        bench.overhears_none();
+        bench.player.take_back();
+        assert_eq!(bench.taps(Tap::GoOn)[0], "play q from 0");
+        assert!(matches!(bench.told.last(), Some(Told::Started(named)) if named.item_id == "q"));
+    }
+
+    #[test]
+    fn picks_still_to_come_are_waited_for_and_without_a_song_told_there_are_none() {
+        let mut bench = Bench::handed_over();
+        bench.overhears("x", 1.0, 1.0, true);
+        bench.player.take_back();
+        assert_eq!(bench.taps(Tap::GoOn), ["read in 0"]);
+        let mut bench = Bench::with(session_of(None, vec![], vec![]));
+        assert_eq!(bench.taps(Tap::GoOn), [""; 0]);
+        assert!(matches!(bench.shown.unwrap().notice, Some(Notice::RanOut { .. })));
+    }
+
+    #[test]
+    fn the_queue_audion_kept_is_taken_over_paused_where_it_was() {
+        let mut bench = Bench::playing();
+        bench.taps(Tap::Pause);
+        let songs = ["x", "y", "z"].map(listed).to_vec();
+        bench.taps(Tap::TakeList { songs, at: 42.0, shuffle: true, repeat: Repeat::Queue });
+        assert_eq!(kinds(&bench.told), ["clear", "add", "shuffle", "repeat"]);
+        assert_eq!((bench.now(), bench.next()), ("x", vec!["y", "z", "x"]));
+        let shown = bench.shown.clone().unwrap();
+        assert_eq!((shown.position, shown.playing, shown.shuffle, shown.repeat), (42.0, false, true, Repeat::Queue));
+        assert_eq!(bench.taps(Tap::Play), ["play x from 42"]);
+    }
+
+    #[test]
+    fn what_is_no_longer_to_be_told_is_forgotten_but_that_the_queue_is_emptied() {
+        let mut bench = Bench::playing();
+        bench.does(Event::Unlearned);
+        assert_eq!(kinds(&bench.told), ["clear"]);
+        bench.does(Event::SignedOut);
+        assert!(bench.told.is_empty() && bench.over().is_empty());
     }
 }

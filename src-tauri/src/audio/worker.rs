@@ -20,6 +20,8 @@ pub enum AudioCommand {
     Play(String, Option<f32>),
     Preload(String, Option<f32>, u32),
     ClearPreload,
+    /// clears the preload too, unless its transition is already under way, and replies whether it is
+    Settle(Sender<bool>),
     Pause,
     Resume,
     Stop,
@@ -126,8 +128,9 @@ impl PlaybackStateSync {
 
             let emit = |evt: AudioEvent| {
                 use tauri::Emitter;
-                let _ = player_event_tx.send(evt.clone());
-                crate::auralis::engine_says(&evt);
+                if !crate::auralis::engine_says(&evt) {
+                    let _ = player_event_tx.send(evt.clone());
+                }
 
                 // keeps auto/the notification's seek bar moving without a webview
                 // see notify_position's doc comment
@@ -411,6 +414,13 @@ impl PlaybackStateSync {
                                 }
                             }
                             AudioCommand::ClearPreload => engine.clear_preload(),
+                            AudioCommand::Settle(reply) => {
+                                let changing = engine.pending_track_advanced || engine.decision.has_fired();
+                                if !changing {
+                                    engine.clear_preload();
+                                }
+                                let _ = reply.send(changing);
+                            }
                             AudioCommand::Pause => engine.pause(),
                             AudioCommand::Resume => {
                                 #[cfg(target_os = "ios")]
@@ -969,5 +979,10 @@ impl PlaybackStateSync {
 
     pub fn send(&self, cmd: AudioCommand) -> Result<(), String> {
         self.command_tx.send(cmd).map_err(|e| e.to_string())
+    }
+
+    /// what audion's own queue does to playback: dropped while auralis's queue has the engine
+    pub fn send_own(&self, cmd: AudioCommand) -> Result<(), String> {
+        crate::auralis::unless_queue_plays(|| self.send(cmd))
     }
 }

@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::files::{file_of, read_kept, write_private};
-use super::line::{Answer, Command, Told};
+use super::line::{Answer, Command, QueueType, Told};
 use super::lists::Server;
 
 /// As many as the server takes at once.
@@ -147,6 +147,20 @@ impl Log {
         self.commands.drain(..over);
         self.sent = self.sent.saturating_sub(over);
         self.save();
+    }
+
+    /// Drops what is not told for good of the queue of music, by the ids of what is in the one of books and podcasts.
+    pub fn forget_music(&mut self, is_spoken: impl Fn(&str) -> bool) {
+        let stays = |command: &Command| match &command.told {
+            Told::Started(named) => is_spoken(&named.item_id),
+            Told::Jump { item_id, .. } | Told::Position { item_id, .. } | Told::Move { item_id, .. } => is_spoken(item_id),
+            Told::Remove { item_ids } => item_ids.iter().all(|id| is_spoken(id)),
+            Told::Add { refs, .. } => refs.iter().all(|r| r.item_id.as_ref().is_some_and(|id| is_spoken(id))),
+            Told::Clear { queue } | Told::Switch { queue } => *queue == QueueType::Spoken,
+            Told::Next | Told::Back | Told::Shuffle { .. } | Told::Repeat { .. } => false,
+        };
+        let gone: Vec<String> = self.commands.iter().filter(|c| !stays(c)).map(|c| c.id.clone()).collect();
+        self.drop(&gone.iter().map(String::as_str).collect());
     }
 
     /// The commands to send now, which stay here until they are `settle`d. None when nothing waits.
@@ -457,6 +471,22 @@ mod tests {
         let mut again = Log::open(&folder.0, "kara");
         assert!(log.commands.len() > 50);
         assert_eq!(again.next_batch(), log.next_batch());
+    }
+
+    #[test]
+    fn music_that_is_not_to_be_told_leaves_books_and_podcasts_waiting() {
+        let folder = Folder::new();
+        let mut log = Log::open(&folder.0, "kara");
+        let clear = |id: &str, queue| command(id, 1, Told::Clear { queue });
+        log.add([add("add", "song"), position("song", 2, 9.0), position("book", 3, 9.0), skip(4)]);
+        log.add([clear("spoken", QueueType::Spoken), clear("music", QueueType::Music)]);
+        // Also what may have been sent, as the server may not have had it.
+        log.next_batch();
+        log.add([position("song", 5, 1.0)]);
+        log.forget_music(|id| id == "book");
+        assert_eq!(holds(&log), ["position3", "spoken"]);
+        assert_eq!(log.sent, 2);
+        assert_eq!(Log::open(&folder.0, "kara").commands.len(), 2);
     }
 
     #[test]

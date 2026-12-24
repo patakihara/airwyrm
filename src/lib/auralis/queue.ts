@@ -2,34 +2,43 @@
  * Auralis's queue in Audion's screens: what the player in `src-tauri/src/auralis/queue.rs` shows is put in Audion's
  * stores, and what is asked of Audion's functions becomes a tap for it. Audion speaks of places in its queue, the
  * player of entries by their id.
+ *
+ * What Auralis cannot name plays from Audion's own queue, which then has the engine until a list of songs that Auralis
+ * can name is played. `src-tauri/src/auralis/shell.rs` decides which of the two has it, and here `queueOwned` follows
+ * that: it changes only once the engine is let go of, and what is asked for until then waits.
  */
 import { get } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import { submitLastfmNowPlaying, submitListenbrainzListen, type Track } from '$lib/api/tauri';
 import { recordRecentPlayContext, recordTrackPlay } from '$lib/stores/activity';
+import { loadPersistedState, savePersistedState, type PersistedState } from '$lib/stores/persist';
 import {
-    activeBackend, bufferedProgress, currentTime, currentTrack, duration, isPlaying, isStreaming, isTrackLoading,
-    playbackContext, playTrack, playTracks, pluginEvents, dismissPlayer, queue, queueIndex, repeat, shuffle, shuffledIndex,
-    shuffledIndices, userQueueCount,
+    activeBackend, addToQueue, bufferedProgress, clearUpcoming, currentTime, currentTrack, cycleRepeat, dismissPlayer,
+    duration, isPlaying, isStreaming, isTrackLoading, nextTrack, pause, playbackContext, playFromQueue, playTrack, playTracks,
+    pluginEvents, previousTrack, queue, queueIndex, removeFromQueue, reorderQueue, repeat, resume, seek, shuffle,
+    shuffledIndex, shuffledIndices, togglePlay, toggleShuffle, userQueueCount,
 } from '$lib/stores/player';
 import {
     updateMediaSessionMetadata, updateMediaSessionPlaybackState, updateMediaSessionPosition, updateSmtcMetadata,
     updateSmtcPlaybackState,
 } from '$lib/stores/player/media-session';
-import { _scrobblePrev, broadcastState } from '$lib/stores/player/playback';
+import { _scrobblePrev, adoptPlayback, broadcastState, syncPlayerQueue } from '$lib/stores/player/playback';
 import { _startReckoning, _stopReckoning } from '$lib/stores/player/reckoning';
 import { appSettings } from '$lib/stores/settings';
-import { expireTimer, sleepTimerMode } from '$lib/stores/sleepTimer';
+import { expireTimer, sleepTimerMode, stopAfterCurrentTrack } from '$lib/stores/sleepTimer';
 import { addToast } from '$lib/stores/toast';
-import { byline, refKey, session, type Session } from './api';
+import { byline, refKey, session, setLearning, type Session } from './api';
+import { dropFromAside, dropFromOwn, dropOwnAside, hold, setOwnAside, toPlay, type OwnQueue } from './own';
 import { queueOwned, registerQueueOwner, type QueueOwner } from './owner';
 import { coverPath, isCover } from './paths';
 import {
-    libraryTracks, onSnapshot, readSnapshot, setAside, setLoudness, tap, type Repeat, type Row, type Snapshot, type Song, type Tap,
+    handedOver, handOver, libraryTracks, onSnapshot, readSnapshot, setAside, setLoudness, tap, type Handed, type Repeat,
+    type Row, type Snapshot, type Song, type Tap,
 } from './player';
 import { songTrack } from './provider';
 
 const REPEATS = { off: 'none', queue: 'all', one: 'one' } as const;
+const REPEAT_OF = { none: 'off', all: 'queue', one: 'one' } satisfies Record<string, Repeat>;
 const REPEAT_AFTER = { none: 'queue', all: 'one', one: 'off' } satisfies Record<string, Repeat>;
 
 let shown: Snapshot | null = null;
@@ -80,37 +89,6 @@ function songsOf(tracks: Track[]): Song[] | null {
     return songs;
 }
 
-/** Something Auralis's queue cannot hold was to join it. */
-async function cannotHold(): Promise<void> {
-    console.warn('[Auralis] Not every track can be named for the queue');
-}
-
-/** Whether Audion's queue plays for a while, and how often that has changed. */
-let lent = false;
-let turn = 0;
-/** Whether Auralis's queue was shuffled when it was last shown. */
-let shuffled = false;
-
-/** Has Audion's own queue play `tracks`, as Auralis's cannot hold them, once that is silent. */
-async function lend(tracks: Track[], start: () => unknown): Promise<void> {
-    const mine = ++turn;
-    lent = true;
-    show(null);
-    if (tracks.some((track) => track.spoken)) shuffle.set(false);
-    repeat.set('none');
-    queueOwned.set(false);
-    await setAside();
-    // A song was asked for since, or something else that Audion's queue is to play.
-    if (mine === turn) await start();
-}
-
-/** Gives Auralis the queue, or takes it away. What Audion's is at now goes on until a song is played. */
-function give(on: boolean): void {
-    turn++;
-    lent = on && get(currentTrack) !== null;
-    queueOwned.set(on && !lent);
-}
-
 /** Has the library say what it knows of the songs shown that were not met yet. */
 async function askLibrary(): Promise<void> {
     const keys = (rows ?? []).filter((row) => row.queue === 'music').map((row) => refKey(row.ref));
@@ -141,6 +119,219 @@ function filledIn(found: Track[]): void {
     }
 }
 
+// ── Audion's own queue ──────────────────────────────────────────────────────
+
+/** Whether Audion's queue plays although Auralis has one, until that is given a list. */
+let lent = false;
+/** Whether Auralis's queue was shuffled when it was last heard of. */
+let shuffled = false;
+/** What Auralis's queue is to have again when it plays next. None after a handover: it takes what Audion's has then. */
+let before: { shuffle: boolean; repeat: Repeat } | null = null;
+
+interface Waiting {
+    /** Whether it has something play. */
+    plays: boolean;
+    does: () => unknown;
+    /** Something else is to play instead. */
+    drop?: () => void;
+}
+/** While the queue goes over to Audion's, what is asked for then, and only for that long. */
+let waiting: Waiting[] | null = null;
+/** Whether the stores show Audion's queue already, while it goes over. */
+let isReady = false;
+let over: Promise<void> = Promise.resolve();
+
+/**
+ * Has the queue go over to Audion's by `way`, and then does what was asked for, `first` before all. What `way` gives is
+ * done last.
+ */
+async function goOver(way: () => Promise<void | (() => void)>, first?: Waiting): Promise<void> {
+    waiting = first ? [first] : [];
+    let last: (() => void) | undefined;
+    const went = (async () => {
+        try {
+            last = (await way()) || undefined;
+        } catch (e) {
+            console.error('[Auralis] The queue did not go over:', e);
+        }
+    })();
+    over = went;
+    await went;
+    const asked = waiting;
+    waiting = null;
+    isReady = false;
+    for (const { does } of asked) does();
+    last?.();
+}
+
+/** Audion's queue has the engine from here on, and the stores are its own. */
+function isOwn(): void {
+    shown = rows = drawn = play = null;
+    lent = get(session).owns_queue;
+    queueOwned.set(false);
+    savePersistedState();
+}
+
+/** Has Audion's own queue play `tracks`, as Auralis's cannot hold them, once that is silent. */
+function lend(tracks: Track[], start: () => unknown): Promise<void> {
+    return goOver(async () => {
+        const spoken = tracks.some((track) => track.spoken);
+        before = { shuffle: shuffled, repeat: shown?.repeat ?? 'off' };
+        // Music paused for a book stays as it is.
+        await setAside(!spoken);
+        show(null);
+        if (spoken) shuffle.set(false);
+        repeat.set('none');
+        isOwn();
+    }, { plays: true, does: start });
+}
+
+/** Auralis's queue as Audion's own, without what Autoplay picked. */
+function ownFrom(from: Handed): OwnQueue {
+    const now = from.currents.music;
+    const [heard, following] = from.active === 'music' ? [from.heard, from.following] : [[], []];
+    // One that repeats goes round by itself: what was heard comes again after the rest.
+    const coming = following.filter((row) => row.queue === 'music' && !row.autoplay && row.itemId !== now?.itemId);
+    const played = [...(from.repeat === 'queue' ? [] : heard), ...(now ? [now] : [])];
+    const place = new Map(from.unshuffled.map((id, i) => [id, i]));
+    const at = (row: Row) => place.get(row.itemId) ?? place.size;
+    const inOrder = from.shuffle ? [...coming].sort((a, b) => at(a) - at(b)) : coming;
+    const all = [...played, ...inOrder];
+    return {
+        queue: all.map(trackOf), queueIndex: Math.max(0, played.length - 1), userQueueCount: 0, shuffle: from.shuffle,
+        shuffledIndices: from.shuffle ? [...played, ...coming].map((row) => all.indexOf(row)) : [],
+        shuffledIndex: from.shuffle ? Math.max(0, played.length - 1) : 0, repeat: REPEATS[from.repeat],
+        playbackContext: get(playbackContext), currentTime: from.position,
+    };
+}
+
+/** Audion's queue goes on with what plays, without a stop in the sound. */
+async function handItOver(): Promise<void | (() => void)> {
+    const handed = await handOver();
+    const from = handed ?? (shown && { ...shown, unshuffled: [] });
+    if (!from) {
+        await setAside(true);
+        return isOwn();
+    }
+    // The song may have changed since it was last shown.
+    show(from);
+    isReady = true;
+    if (rows) know(get(queue));
+    hold(ownFrom(from));
+    const startedAt = play ? Date.now() - play.heard : 0;
+    await syncPlayerQueue();
+    let has = handed && (await handedOver());
+    if (!has) {
+        await setAside(true);
+        has = { sounds: false, ended: false, playing: from.playing, position: from.position };
+    }
+    // What was current may have been a book, which does not go over.
+    const isMusic = from.active === 'music';
+    if (!isMusic) currentTrack.set(get(queue)[0] ?? null);
+    const track = get(currentTrack);
+    if (!has.sounds) {
+        shown = null;
+        count();
+        activeBackend.set('none');
+    }
+    before = null;
+    isOwn();
+    stopAfterCurrentTrack();
+    adoptPlayback(has.sounds ? startedAt : 0);
+    isTrackLoading.set(false);
+    isPlaying.set(has.playing);
+    place(isMusic ? has.position : 0);
+    updateMediaSessionPlaybackState(state());
+    if (has.sounds || !has.playing || !track) return;
+    const { ended, position } = has;
+    // Unless something else was asked for meanwhile.
+    return () => {
+        if (get(currentTrack) !== track || get(activeBackend) !== 'none' || get(isTrackLoading) || !get(isPlaying)) return;
+        if (!ended) void playTrack(track, false, position);
+        else if (get(sleepTimerMode) === 'end_of_track') void expireTimer();
+        else nextTrack();
+    };
+}
+
+/** Has Auralis's queue again, for something that is asked of it next. */
+function takeBack(): void {
+    dismissPlayer();
+    if (before?.shuffle) shuffle.set(true);
+    const mode = before ? before.repeat : REPEAT_OF[get(repeat)];
+    lent = false;
+    queueOwned.set(true);
+    // It lost that when it was emptied.
+    if (mode !== 'off') void tap({ type: 'repeat', mode });
+}
+
+/** What plays when Auralis has nothing to go on with, from when it was asked until something plays. */
+let otherwise: (() => void) | null = null;
+const PICKS_TAKE = 10_000;
+
+function withoutPicks(): void {
+    const start = otherwise;
+    otherwise = null;
+    if (start && get(queueOwned)) void lend([], start);
+}
+
+/** Auralis gets a queue, or has none any more. What Audion's is at now goes on until a list is played. */
+function give(on: boolean, waits: boolean): void {
+    lent = on && waits;
+    if (on) before = null;
+    queueOwned.set(on && !lent);
+    mark();
+}
+
+/** Whether songs played are told. Off, music goes on from Audion's queue, and nothing of it reaches the server. */
+export async function setLearns(on: boolean): Promise<void> {
+    await over;
+    if (on || !get(queueOwned)) return setLearning(on);
+    await goOver(async () => {
+        const then = await handItOver();
+        await setLearning(false);
+        return then;
+    });
+}
+
+// ── Which of the two has it after a start of the app ────────────────────────
+
+const OWNER = 'auralis_queue_owner';
+/** The queue Audion kept from before Auralis had one, until it is known whether that can hold it. */
+let kept: PersistedState | null = null;
+
+function mark(): void {
+    if (get(session).owns_queue && !kept) localStorage.setItem(OWNER, get(queueOwned) ? 'auralis' : 'own');
+}
+
+/** Has the queue be whose it was when the app ended. */
+async function startAsLeft(): Promise<void> {
+    const { server_queue, owns_queue } = get(session);
+    const owner = localStorage.getItem(OWNER);
+    if (!server_queue) return localStorage.removeItem(OWNER);
+    if (!owns_queue) return;
+    const saved = loadPersistedState();
+    if (owner !== 'own' && (owner || saved.queue.length === 0)) return give(true, false);
+    await setAside(false);
+    if (!owner) kept = saved;
+    give(true, true);
+    if (kept) giveKept(await readSnapshot());
+}
+
+/** Gives Auralis the queue Audion kept, paused where it was, once there is a session for it. */
+function giveKept(snapshot: Snapshot | null): void {
+    if (!kept || !snapshot) return;
+    const own = kept;
+    kept = null;
+    const songs = songsOf(toPlay(own));
+    const [now, all] = [get(currentTrack), get(queue)];
+    const isTouched = get(activeBackend) !== 'none' || get(isTrackLoading)
+        || (now !== null && now.id !== own.queue[own.queueIndex]?.id) || (all.length > 0 && all.length !== own.queue.length);
+    if (!songs?.length || isTouched) return mark();
+    lent = false;
+    void tap({ type: 'takeList', songs, at: own.currentTime, shuffle: own.shuffle, repeat: REPEAT_OF[own.repeat] });
+    queueOwned.set(true);
+}
+
 // ── What the player shows ───────────────────────────────────────────────────
 
 function show(snapshot: Snapshot | null): void {
@@ -149,10 +340,11 @@ function show(snapshot: Snapshot | null): void {
     count();
     draw();
     announce();
-    if (snapshot) {
-        say(snapshot, before);
-        void askLibrary();
-    }
+    if (!snapshot) return;
+    say(snapshot, before);
+    void askLibrary();
+    if (snapshot.playing) otherwise = null;
+    else if (snapshot.notice?.kind === 'ranOut') withoutPicks();
 }
 
 /** While another device is controlled from here, the stores show that one. */
@@ -315,7 +507,7 @@ async function startAt(seconds: number, what: Tap): Promise<void> {
 /** The first place in the queue of what is still to play. */
 const ahead = () => (shown ? shown.heard.length + (currentOf(shown) ? 1 : 0) : 0);
 
-const owner: QueueOwner = {
+const auralis: QueueOwner = {
     async playTrack(track, startTime) {
         const songs = songsOf([track]);
         if (!songs) return lend([track], () => playTrack(track, false, startTime));
@@ -326,6 +518,7 @@ const owner: QueueOwner = {
         const songs = songsOf(tracks);
         if (!songs) return void lend(tracks, () => playTracks(tracks, startIndex, context, startTime));
         if (startIndex >= songs.length) return;
+        dropOwnAside();
         // A page's Shuffle button only sets the store before it plays its list.
         const on = get(shuffle);
         playHere();
@@ -340,13 +533,13 @@ const owner: QueueOwner = {
         const wasHeard = index < get(queueIndex);
         // The player knows what was heard by its song only.
         const { ref, title, sub, duration, art } = row;
-        if (wasHeard && row.queue === 'spoken') return cannotHold();
+        if (wasHeard && row.queue === 'spoken') return (await import('./play')).playItem(refKey(ref));
         playHere();
         await startAt(startTime, wasHeard
             ? { type: 'playNow', song: { ref, title, sub, duration, art } }
             : { type: 'jump', id: row.itemId, again: row.again });
     },
-    togglePlay: () => (shown?.playing ? owner.pause() : owner.resume()),
+    togglePlay: () => (shown?.playing ? auralis.pause() : auralis.resume()),
     pause: () => tap({ type: 'pause' }),
     async resume() {
         const now = shown && currentOf(shown);
@@ -375,7 +568,7 @@ const owner: QueueOwner = {
     cycleRepeat: () => void tap({ type: 'repeat', mode: REPEAT_AFTER[get(repeat)] }),
     addToQueue(tracks) {
         const songs = songsOf(tracks);
-        if (!songs) void cannotHold();
+        if (!songs) void goOver(handItOver, { plays: false, does: () => addToQueue(tracks) });
         else if (songs.length > 0) void tap({ type: 'playNext', songs });
     },
     removeFromQueue(index) {
@@ -393,17 +586,85 @@ const owner: QueueOwner = {
     },
     clearUpcoming: () => void tap({ type: 'clear' }),
     stopAfterThis: (on) => void tap({ type: 'stopAfterThis', on }),
+    later: () => {},
+    goesOn(then) {
+        if (!lent || get(currentTrack)?.spoken) return false;
+        takeBack();
+        otherwise = then;
+        void tap({ type: 'goOn' });
+        setTimeout(() => otherwise === then && withoutPicks(), PICKS_TAKE);
+        return true;
+    },
     takesBack(tracks) {
-        if (!lent || tracks.length === 0 || !songsOf(tracks)) return false;
-        dismissPlayer();
-        // It is as it was left, unless a Shuffle button was just pressed.
-        if (shuffled) shuffle.set(true);
-        turn++;
-        lent = false;
-        queueOwned.set(true);
+        if (tracks.length === 0) return false;
+        if (get(session).server_queue) {
+            if (tracks[0].spoken) setOwnAside();
+            else dropOwnAside();
+        }
+        if (!lent || !songsOf(tracks)) return false;
+        takeBack();
         return true;
     },
 };
+
+type Asked = { [name in keyof QueueOwner]?: (...given: Parameters<QueueOwner[name]>) => () => unknown };
+
+/** The place in the queue where the track is by then that is at `index` now. */
+function placeOf(index: number): () => number {
+    const track = get(queue)[index];
+    return () => get(queue).indexOf(track);
+}
+
+/** What is asked for while the queue goes over to Audion's, as Audion's function is asked for it once it has. */
+const LATER: Asked = {
+    playTrack: (track, startTime) => () => playTrack(track, false, startTime),
+    playTracks: (...given) => () => playTracks(...given),
+    playFromQueue(index, startTime) {
+        const at = placeOf(index);
+        return () => playFromQueue(at(), startTime);
+    },
+    togglePlay: () => togglePlay,
+    pause: () => pause,
+    resume: () => resume,
+    nextTrack: () => nextTrack,
+    previousTrack: () => previousTrack,
+    seek: (...given) => () => seek(...given),
+    dismissPlayer: () => dismissPlayer,
+    toggleShuffle: () => toggleShuffle,
+    cycleRepeat: () => cycleRepeat,
+    addToQueue: (tracks) => () => addToQueue(tracks),
+    removeFromQueue(index) {
+        const at = placeOf(index);
+        return () => at() >= 0 && removeFromQueue(at());
+    },
+    reorderQueue(fromIndex, toIndex) {
+        const [from, to] = [placeOf(fromIndex), placeOf(toIndex)];
+        return () => reorderQueue(from(), to());
+    },
+    clearUpcoming: () => clearUpcoming,
+    // The sleep timer sees to that itself.
+    stopAfterThis: () => () => {},
+    later: (then) => then,
+};
+const PLAYS = ['playTrack', 'playTracks', 'playFromQueue'];
+
+const owner = new Proxy(auralis, {
+    get(_, name: keyof QueueOwner) {
+        const later = LATER[name] as ((...given: unknown[]) => () => unknown) | undefined;
+        return (...given: unknown[]) => {
+            if (name !== 'later' && name !== 'goesOn' && name !== 'takesBack') otherwise = null;
+            if (!waiting || !later) return (auralis[name] as (...given: unknown[]) => unknown)(...given);
+            const plays = PLAYS.includes(name);
+            // Only the last that is to play does.
+            if (plays) {
+                waiting.filter((asked) => asked.plays).forEach((asked) => asked.drop?.());
+                waiting = waiting.filter((asked) => !asked.plays);
+            }
+            const does = later(...given);
+            return new Promise<void>((done) => waiting!.push({ plays, does: () => done(does() as void), drop: done }));
+        };
+    },
+});
 
 /** Follows the player from now on, for as long as Auralis has the queue. Whether it has is known once this is done. */
 export async function initAuralisQueue(): Promise<void> {
@@ -411,16 +672,22 @@ export async function initAuralisQueue(): Promise<void> {
     let told = 0;
     void onSnapshot((snapshot) => {
         told++;
-        if (get(queueOwned)) show(snapshot);
+        if (get(queueOwned)) {
+            if (!isReady) show(snapshot);
+            return;
+        }
+        if (snapshot) shuffled = snapshot.shuffle;
+        giveKept(snapshot);
     });
     queueOwned.subscribe(async (on) => {
         // Signed out, as its last word may come after this.
         if (!on && shown) show(null);
         shown = rows = drawn = play = null;
         dismissed = false;
+        mark();
         if (!on) return;
         // A timer from before a start of the app.
-        if (get(sleepTimerMode) === 'end_of_track') owner.stopAfterThis(true);
+        if (get(sleepTimerMode) === 'end_of_track') auralis.stopAfterThis(true);
         const before = told;
         try {
             const snapshot = await readSnapshot();
@@ -447,10 +714,21 @@ export async function initAuralisQueue(): Promise<void> {
     } catch (e) {
         console.error('[Auralis] not available:', e);
     }
-    let owns = false;
-    session.subscribe(({ owns_queue }) => {
-        if (owns_queue === owns) return;
-        owns = owns_queue;
-        give(owns);
+    let was = get(session);
+    await startAsLeft();
+    session.subscribe((now) => {
+        const { signed_in, owns_queue, learns, username, server_queue } = was;
+        was = now;
+        const isOther = !now.signed_in || (username !== null && now.username !== null && username !== now.username);
+        // Music goes on when it may be told of again, until a list is played.
+        if (now.owns_queue !== owns_queue) give(now.owns_queue, get(currentTrack) !== null || (signed_in && !learns));
+        // Nobody gets another's songs. What only this device has stays.
+        if (!server_queue || !signed_in || !isOther) return;
+        // A book's files too, which no song of the queue is.
+        const isNamed = (track: Track) => /^(abs|jellyfin|ytmusic):/.test(track.external_id ?? '');
+        dropFromAside(isNamed);
+        if (get(queueOwned)) return;
+        dropFromOwn(isNamed, dismissPlayer);
+        void syncPlayerQueue();
     });
 }

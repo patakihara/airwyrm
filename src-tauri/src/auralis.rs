@@ -11,8 +11,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -74,6 +73,11 @@ impl Saved {
         self.token.is_some() && !self.songs_private
     }
 
+    /// Whether there is a queue on the server for the person, if music may play from it.
+    fn has_queue(&self) -> bool {
+        self.server_queue && self.token.is_some()
+    }
+
     /// Whether Auralis has the queue of music.
     fn owns_queue(&self) -> bool {
         self.server_queue && self.learns()
@@ -98,8 +102,8 @@ pub(crate) struct Auralis {
     plays: mpsc::UnboundedSender<plays::Told>,
     /// To the player of Auralis's queue.
     queue: crossbeam::channel::Sender<Message>,
-    /// Whether that plays now, and Audion's own player may not.
-    queue_plays: AtomicBool,
+    /// Whether that plays now, and Audion's own player may not. Held while Audion's tells the engine something.
+    queue_plays: RwLock<bool>,
     loudness: Mutex<outside::Loudness>,
 }
 
@@ -117,6 +121,8 @@ pub struct Status {
     learns: bool,
     /// Whether Auralis has the queue of music.
     owns_queue: bool,
+    /// Whether it may, as `server_queue` has it.
+    server_queue: bool,
     /// What to put before an `/api/media/...` path to load it.
     media_base: String,
 }
@@ -144,6 +150,7 @@ impl Auralis {
             signed_in: saved.token.is_some(),
             learns: !saved.songs_private,
             owns_queue: saved.owns_queue(),
+            server_queue: saved.server_queue,
             server: saved.server,
             username: saved.username,
         }
@@ -314,7 +321,7 @@ pub fn start(app: &AppHandle) {
     let started = AURALIS.set(Auralis {
         queue: way.0.clone(),
         // Audion's player is not to start anything before this one has looked.
-        queue_plays: AtomicBool::new(saved.owns_queue()),
+        queue_plays: RwLock::new(saved.owns_queue()),
         loudness: Mutex::default(),
         app: app.clone(),
         file,
@@ -452,7 +459,11 @@ pub async fn auralis_sign_out() -> Result<(), String> {
 pub fn auralis_learn(on: bool) -> Result<(), String> {
     let me = auralis()?;
     me.update(|s| s.songs_private = !on);
-    me.forget_song(if on { plays::Told::Retry } else { plays::Told::ForgetPlaying });
+    me.forget_song(match on {
+        true => plays::Told::Retry,
+        false if me.saved().server_queue => plays::Told::Forget,
+        false => plays::Told::ForgetPlaying,
+    });
     me.tell_status();
     Ok(())
 }
@@ -542,8 +553,8 @@ struct Tracker {
     saved_files: HashMap<String, String>,
     /// How long the songs planned are, as the engine does not know it of a stream.
     lengths: HashMap<String, f64>,
-    /// The file that the player of Auralis's queue has the engine play, when it was last seen, and whether it moved.
-    queued: Option<(String, Instant, bool)>,
+    /// What the player of Auralis's queue was told that plays: by which player, its path, when, and whether it moved.
+    queued: Option<(Player, String, Instant, bool)>,
 }
 
 struct Now {
@@ -617,18 +628,35 @@ impl Now {
 
 impl Tracker {
     /// For how many seconds `seen` was heard since it was last seen.
-    fn heard(&mut self, seen: &Seen) -> f64 {
-        let before = self.queued.replace((seen.path.into(), Instant::now(), seen.playing));
-        let before = before.filter(|(path, _, playing)| *playing && path == seen.path);
-        before.map_or(0.0, |(_, at, _)| at.elapsed().as_secs_f64())
+    fn heard(&mut self, player: Player, seen: &Seen) -> f64 {
+        let before = self.queued.replace((player, seen.path.into(), Instant::now(), seen.playing));
+        let before = before.filter(|(by, path, _, playing)| *playing && *by == player && path == seen.path);
+        before.map_or(0.0, |(.., at, _)| at.elapsed().as_secs_f64())
+    }
+
+    /// Has the player of Auralis's queue tell of what Audion's own plays, which it does of songs only.
+    fn overhear(&mut self, player: Player, seen: Option<&Seen>, me: &Auralis) {
+        let what = match seen {
+            Some(seen) => {
+                let listened = self.heard(player, seen);
+                Some(shell::Overheard { path: seen.path.into(), at: seen.position, listened, playing: seen.playing })
+            }
+            None if self.queued.take_if(|(by, ..)| *by == player).is_some() => None,
+            None => return,
+        };
+        me.tell_queue(Message::Overheard(what));
     }
 
     fn see(&mut self, player: Player, seen: Option<Seen>, me: &Auralis) {
+        let owns_queue = me.saved.lock().unwrap().owns_queue();
+        if owns_queue && !queue_plays() {
+            self.overhear(player, seen.as_ref(), me);
+        }
         let playing_here = seen.and_then(|seen| {
             let url = self.saved_files.get(seen.path).map_or(seen.path, String::as_str);
             let (item, at) = me.belongs_to(url)?;
-            // As if nothing played, so that nothing is told or kept.
-            if is_song(&item) && !me.learns() {
+            // As if nothing played, when nothing is told or kept, or the player of Auralis's queue does that.
+            if is_song(&item) && (owns_queue || !me.learns()) {
                 return None;
             }
             Some((item, at + seen.position, seen.playing, seen.speed, seen.duration))
@@ -736,31 +764,37 @@ pub fn engine_plays(seen: Option<Seen>) {
     let Some(me) = AURALIS.get() else { return };
     let mut tracker = me.tracker.lock().unwrap();
     let seen = match seen {
-        // That player tells of its songs itself, also of one the engine has not let go of yet.
+        // That player tells of its songs itself.
         Some(seen) if queue_plays() => {
-            let listened = tracker.heard(&seen);
+            let listened = tracker.heard(Player::Native, &seen);
             me.tell_queue(Message::Engine(Event::Position { path: seen.path.into(), at: seen.position, listened }));
             None
         }
-        Some(seen) if tracker.queued.as_ref().is_some_and(|(path, ..)| path == seen.path) => None,
-        seen => {
-            tracker.queued = None;
-            seen
-        }
+        seen => seen,
     };
     tracker.see(Player::Native, seen, me);
 }
 
-/// What the native engine says as it goes.
-pub fn engine_says(event: &crate::audio::AudioEvent) {
-    if let Some((me, event)) = AURALIS.get().filter(|_| queue_plays()).zip(outside::heard(event)) {
+/// What the native engine says as it goes. Whether it is Auralis's queue that is to hear it, and so Audion's is not.
+pub fn engine_says(event: &crate::audio::AudioEvent) -> bool {
+    let Some(me) = AURALIS.get().filter(|_| queue_plays()) else { return false };
+    if let Some(event) = outside::heard(event) {
         me.tell_queue(Message::Engine(event));
     }
+    true
 }
 
 /// Whether the engine plays from Auralis's queue, so that nothing else may tell it what to play.
 pub fn queue_plays() -> bool {
-    AURALIS.get().is_some_and(|me| me.queue_plays.load(Ordering::Acquire))
+    AURALIS.get().is_some_and(|me| *me.queue_plays.read().unwrap())
+}
+
+/// Has Audion's own player tell the engine something, unless Auralis's queue has that. It cannot come to have it
+/// meanwhile, so that what Audion's says is always before what stops it.
+pub fn unless_queue_plays(tell: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let Some(me) = AURALIS.get() else { return tell() };
+    let plays = me.queue_plays.read().unwrap();
+    if *plays { Ok(()) } else { tell() }
 }
 
 /// Pauses Auralis's queue. False when that does not play.

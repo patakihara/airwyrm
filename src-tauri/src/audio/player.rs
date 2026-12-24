@@ -306,7 +306,7 @@ impl PlayerStateSync {
                             && (!track.is_streaming || event_bridge::get_app_handle().is_none())
                         {
                             if let Err(e) = playback
-                                .send(AudioCommand::Play(track.path.clone(), None))
+                                .send_own(AudioCommand::Play(track.path.clone(), None))
                             {
                                 tracing::error!("[PLAYER] cold advance: failed to send AudioCommand::Play: {e}");
                             } else {

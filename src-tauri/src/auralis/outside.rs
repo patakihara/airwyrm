@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
@@ -10,15 +10,18 @@ use tauri::{Emitter, Manager, State};
 use tokio::sync::oneshot;
 
 use super::library::{TRACK, stream_url};
-use super::line::{Entry, QueueType};
+use super::line::{Entry, Media, QueueType};
 use super::plays::{Play, Told};
-use super::queue::{Effect, Event, Snapshot, Sound, Tap, World};
+use super::queue::{Adopted, Effect, Event, Handed, Snapshot, Song, Sound, Tap, World};
 use super::shell::{self, Message, Outside, Who};
 use super::{Auralis, auralis};
 use crate::audio::worker::AudioCommand;
 use crate::audio::{AudioEvent, PlaybackStateSync};
 use crate::db::{Database, models::Track, queries};
 use crate::sync::SyncState;
+
+/// The engine answers at once, unless it is gone.
+const ENGINE_ANSWERS: Duration = Duration::from_secs(2);
 
 /// How loudness is evened out, by the settings on the page. Whether it is at all, the engine knows.
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -120,6 +123,29 @@ fn find(db: &Connection, key: &str, is_there: impl Fn(&str) -> bool) -> rusqlite
     Ok(found)
 }
 
+/// The song that the database has as `what`: its key, or a file of it, whether saved or kept by the audio cache.
+fn song_of(db: &Connection, what: &str) -> rusqlite::Result<Option<Song>> {
+    let mut row = db.prepare_cached(
+        "SELECT t.external_id, t.title, t.artist, t.duration FROM tracks t
+         LEFT JOIN audio_cache_entries c ON c.track_id = t.id
+         WHERE (t.external_id = ?1 OR t.path = ?1 OR t.local_src = ?1 OR c.file_path = ?1)
+             AND t.external_id IS NOT NULL
+         ORDER BY t.id LIMIT 1",
+    )?;
+    let song = row.query_row(params![what], |row| {
+        let (title, sub, duration): (Option<String>, _, _) = (row.get(1)?, row.get(2)?, row.get(3)?);
+        let media = named(&row.get::<_, String>(0)?);
+        Ok(media.map(|media| Song { media, title: title.unwrap_or_default(), sub, duration, art: None }))
+    });
+    Ok(song.optional()?.flatten())
+}
+
+/// The song `key` as Auralis names it. A book, an episode, or another server's song is none.
+fn named(key: &str) -> Option<Media> {
+    let (source, id) = key.split_once(':').filter(|(_, id)| !id.contains('#'))?;
+    super::is_song(key).then(|| Media { source: source.into(), id: id.into() })
+}
+
 /// The id of a song that is in no library, as `songId` on the page has it. The audio cache keeps songs by their id.
 fn song_id(key: &str) -> i64 {
     let hash = key.encode_utf16().fold(5381u32, |hash, unit| hash.wrapping_mul(33).wrapping_add(unit.into()));
@@ -218,7 +244,7 @@ impl World for Here {
 impl Outside for Here {
     fn who(&self) -> Who {
         let saved = self.me.saved();
-        Who { owns: saved.owns_queue(), person: saved.person }
+        Who { queue: saved.has_queue(), owns: saved.owns_queue(), person: saved.person }
     }
 
     fn person_is(&self, person: String) {
@@ -226,7 +252,7 @@ impl Outside for Here {
     }
 
     fn plays_here(&self, here: bool) {
-        self.me.queue_plays.store(here, Ordering::Release);
+        *self.me.queue_plays.write().unwrap() = here;
     }
 
     fn engine(&mut self, effect: Effect) {
@@ -239,6 +265,26 @@ impl Outside for Here {
                 tracing::error!("[AURALIS] the engine is gone: {e}");
             }
         }
+    }
+
+    fn settle(&mut self) -> bool {
+        let (say, settled) = crossbeam::channel::bounded(1);
+        let engine = self.me.app.try_state::<PlaybackStateSync>();
+        let sent = engine.is_some_and(|engine| engine.send(AudioCommand::Settle(say)).is_ok());
+        sent && settled.recv_timeout(ENGINE_ANSWERS).unwrap_or(false)
+    }
+
+    fn song_at(&mut self, path: &str) -> Option<Song> {
+        let url = self.me.tracker.lock().unwrap().saved_files.get(path).cloned();
+        let key = self.me.belongs_to(url.as_deref().unwrap_or(path)).map(|(item, _)| item);
+        let song = self.db.as_ref().and_then(|db| {
+            let song = song_of(db, key.as_deref().unwrap_or(path));
+            song.inspect_err(|e| tracing::warn!("[AURALIS] {e}")).ok().flatten()
+        });
+        song.or_else(|| {
+            let media = named(&key?)?;
+            Some(Song { media, title: String::new(), sub: None, duration: None, art: None })
+        })
     }
 
     fn show(&self, shown: Option<Box<Snapshot>>) {
@@ -267,12 +313,29 @@ pub async fn auralis_queue_now() -> Result<Option<Snapshot>, String> {
     now.await.map_err(|_| "The queue is not ready".into())
 }
 
-/// Has Auralis's queue fall silent, for Audion's own to play until the next tap.
+/// Has Auralis's queue fall silent, for Audion's own to play something else until the next tap. With `clear`, no music
+/// that was still to come is kept.
 #[tauri::command]
-pub async fn auralis_queue_aside() -> Result<(), String> {
+pub async fn auralis_queue_aside(clear: bool) -> Result<(), String> {
     let (done, silent) = oneshot::channel();
-    auralis()?.tell_queue(Message::SetAside(done));
+    auralis()?.tell_queue(Message::SetAside { clear, done });
     silent.await.map_err(|_| "The queue is not ready".into())
+}
+
+/// Begins to hand what plays over to Audion's queue, and gives what that goes on from. None when it has it already.
+#[tauri::command]
+pub async fn auralis_queue_hand_over() -> Result<Option<Box<Handed>>, String> {
+    let (reply, handed) = oneshot::channel();
+    auralis()?.tell_queue(Message::HandOver(reply));
+    handed.await.map_err(|_| "The queue is not ready".into())
+}
+
+/// Gives the engine to Audion's queue, which is ready to go on, and says what it has. None when that came too late.
+#[tauri::command]
+pub async fn auralis_queue_handed_over() -> Result<Option<Adopted>, String> {
+    let (reply, adopted) = oneshot::channel();
+    auralis()?.tell_queue(Message::HandedOver(reply));
+    adopted.await.map_err(|_| "The queue is not ready".into())
 }
 
 #[tauri::command]
@@ -355,6 +418,24 @@ mod tests {
         .unwrap();
         let found = find(&conn, "ytmusic:abc", |_| true).unwrap();
         assert_eq!((found.file.as_deref(), found.in_cache), (Some("/cache/abc.audio"), true));
+    }
+
+    #[test]
+    fn a_file_is_known_by_its_song_whether_saved_or_kept_and_the_phone_s_own_is_not() {
+        let conn = database();
+        conn.execute_batch(
+            "INSERT INTO tracks (id, path, title, content_hash, external_id) VALUES
+               (5, '/music/own.mp3', 'own', '5', NULL), (6, 'subsonic://1', 'other', '6', 'tr-1'),
+               (7, '/music/book.mp3', 'book', '7', 'abs:book');",
+        )
+        .unwrap();
+        let of = |what: &str| song_of(&conn, what).unwrap().map(|song| song.media.key());
+        assert_eq!(of("jellyfin:b").as_deref(), Some("jellyfin:b"));
+        assert_eq!(of("/music/b.flac").as_deref(), Some("jellyfin:b"));
+        assert_eq!(of("/cache/3.audio").as_deref(), Some("jellyfin:c"));
+        for unknown in ["/music/own.mp3", "subsonic://1", "/music/book.mp3", "/nowhere"] {
+            assert_eq!(of(unknown), None);
+        }
     }
 
     #[test]
