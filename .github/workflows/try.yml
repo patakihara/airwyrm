@@ -1,68 +1,31 @@
-name: Try on an emulator
+name: Open the release on an emulator
 on:
   push:
     branches: [android-try]
 permissions:
   contents: read
-  actions: read
-concurrency:
-  group: try
-  cancel-in-progress: true
 jobs:
-  try:
-    runs-on: ubuntu-latest
-    timeout-minutes: 80
-    env:
-      GRADLE_OPTS: -Xmx4096m
-      ANDROID_DIR: src-tauri/gen/android
+  open:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-        with: { fetch-depth: 0 }
-      - uses: actions/checkout@v7
-        with:
-          repository: patakihara/curly-spoon
-          ref: youtube-channels
-          path: auralis
-      - uses: android-actions/setup-android@v4.0.1
-        with: { packages: platform-tools emulator }
-      - uses: actions/download-artifact@v7
-        with: { name: try, path: old, run-id: 51489044132, github-token: '${{ github.token }}' }
-      - run: mv old/app.apk try/
-      - run: |
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          mapfile -t v < <(gh release list -R "$GITHUB_REPOSITORY" -L 2 --json tagName -q '.[].tagName')
+          gh release download "${v[1]}" -R "$GITHUB_REPOSITORY" -p '*.apk' -O try/old.apk
+          gh release download "${v[0]}" -R "$GITHUB_REPOSITORY" -p '*.apk' -O try/new.apk
+          B=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          { "$B/aapt" dump badging try/new.apk | grep -E "^package|application-label:"; "$B/apksigner" verify --print-certs try/new.apk | grep -m1 SHA-256; unzip -p try/new.apk 'classes*.dex' | grep -aoc 'setPlayback' || true; } | tee try/out.txt
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          corepack enable
-      - name: Server
-        working-directory: auralis
-        env: { AURALIS_E2E_ADDRESS: 10.0.2.2, AURALIS_E2E_MUSIC: answers, AURALIS_E2E_SHOWS: '1' }
-        run: |
-          pnpm install --frozen-lockfile
-          f=server/src/adapters/audiobookshelf/recordings/multi-file.mp3
-          python3 -c "b=open('$f','rb').read();open('$f','wb').write(b*40)"
-          python3 - <<'P'
-          p='server/src/routes/play.ts';s=open(p).read()
-          a="    const answer = await open.report(playId, owner, report).catch(refusalFor);\n";assert a in s
-          open(p,'w').write(s.replace(a,a+"    process.stderr.write(`REPORT ${new Date().toISOString().slice(11,21)} ${JSON.stringify(report)} -> ${JSON.stringify(answer)}\\n`);\n"))
-          P
-          cd server; nohup node_modules/.bin/tsx e2e/serve.ts > "$GITHUB_WORKSPACE/try/server.log" 2>&1 &
-          for _ in $(seq 1 60); do grep -qx ready "$GITHUB_WORKSPACE/try/server.log" && break; sleep 1; done
-          curl -fsS http://127.0.0.1:8787/api/health
-          node_modules/.bin/tsx "$GITHUB_WORKSPACE/try/pool.mts" || true
-          python3 - <<'P'
-          import sqlite3,glob
-          for f in glob.glob('/tmp/auralis-recorded-*/data/*.sqlite'):
-              d=sqlite3.connect(f,timeout=20); show='e6751961-22eb-4064-8987-b75bfe655929'
-              print(f, d.execute("select * from index_ids where upstream_id=?",(show,)).fetchall())
-              d.execute("delete from index_ids where upstream_id=? and scheme='feed_url'",(show,))
-              d.execute("insert into index_ids(source,upstream_id,scheme,value) values('abs',?,'feed_url','http://auralis:8788/feeds/youtube/UCBa659QWEk1AI4Tg--mrJ2A.xml')",(show,)); d.commit()
-          P
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
-          target: default
+          target: google_apis
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: node try/try.mjs
+          script: node try/open.mjs
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: try, path: try }
+        with: { name: try, path: 'try' }
