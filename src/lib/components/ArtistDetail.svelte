@@ -108,7 +108,10 @@
         songsError = "";
         try {
             const got = await songsBy(artistName);
-            if (mine === shown) songs = got;
+            if (mine !== shown) return;
+            songs = got;
+            // With no songs at all, its releases are what there is to see
+            if (got.songs.length === 0 && tracks.length === 0 && activeTab === "tracks") activeTab = "albums";
         } catch (e) {
             if (mine === shown) songsError = e instanceof Error ? e.message : String(e);
         } finally {

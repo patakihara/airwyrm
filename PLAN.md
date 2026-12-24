@@ -61,6 +61,9 @@ Each step from 7 on waits for a yes.
 - **Discover asks Auralis** (`found.ts`), and shows its answer among Audion's own results. MusicBrainz is asked for artists, whose
   albums can be requested and whose songs play through Auralis (`provider.ts`). Without anything to play or request
   them by, it is not asked.
+- **An artist has one page,** `ArtistDetail.svelte`, wherever it is opened from: what the library has first, then songs that
+  stream (`artist.ts`) and MusicBrainz's releases to request. MusicBrainz takes one request a second and is often busy, so
+  every request to it goes through `mb_send` in `musicbrainz.rs`, which waits its turn and asks again.
 - **`requests.ts` holds what was asked for.** It is read again every 4 seconds while a page shows it and something moves,
   so Discover and Library's Requests always say the same. The number on Requests counts those that wait for a choice.
 - **Spotify playlists** can be imported only on Auralis's website.
