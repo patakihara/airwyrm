@@ -12,13 +12,15 @@
 
   export let songs: FoundSong[];
   export let limit = Infinity;
+  /** Shows this one alone, a row among other kinds; the rest still play after it. */
+  export let only: FoundSong | null = null;
   /** Three to a column, the columns side by side, for a shelf. */
   export let columns = false;
 
   let busy: Record<string, boolean> = {};
 
   $: queue = songs.map(songTrack);
-  $: rows = songs.slice(0, limit).map((s) => {
+  $: rows = (only ? [only] : songs.slice(0, limit)).map((s) => {
     const asked = s.availability.kind === 'requested';
     const live = requestFor($requests, $made[refKey(s.ref)], asked, 'song', s.title, s.artists[0] ?? null);
     return {
@@ -45,14 +47,15 @@
 </script>
 
 <div class={columns ? 'columns' : 'rows'}>
-  {#each rows as s, i (refKey(s.ref))}
+  {#each rows as s, n (refKey(s.ref))}
+    {@const i = only ? songs.indexOf(only) : n}
     {@const key = refKey(s.ref)}
     {@const now = $currentTrack?.external_id === key}
     <ItemRow
       art={s.art}
       kind="track"
       title={s.title}
-      meta={[s.artists.join(', '), s.album].filter(Boolean).join(' • ')}
+      meta={[only && $_('auralis.song'), s.artists.join(', '), s.album].filter(Boolean).join(' • ')}
       status={s.status ? statusWords(s.status, s.progress, s.reason) : now && $isTrackLoading ? $_('auralis.starting') : ''}
       failed={s.status === 'failed'}
       {now}

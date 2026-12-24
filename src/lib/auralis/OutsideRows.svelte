@@ -2,15 +2,17 @@
   /** Albums, books or podcasts the library lacks, each with its request. */
   import { createEventDispatcher } from 'svelte';
   import { _ } from 'svelte-i18n';
-  import { goToItem, goToRequests } from '$lib/stores/view';
+  import { goToItem, goToRequests, goToShow } from '$lib/stores/view';
   import { refKey, session, type SearchAnswer } from './api';
-  import { askFor, made, outside, rowOf, setFollow, type Outside } from './found';
-  import { requests, statusWords } from './requests';
+  import { askFor, made, outside, rowOf, rowWords, setFollow, type Outside } from './found';
+  import { asked } from './requests';
   import ItemRow from './ItemRow.svelte';
 
   export let which: Outside;
   export let found: SearchAnswer | null;
   export let limit = Infinity;
+  /** Among rows of other kinds, so each says its own. */
+  export let mixed = false;
 
   type Row = ReturnType<typeof outside>[number];
   const dispatch = createEventDispatcher<{ album: Row }>();
@@ -27,12 +29,15 @@
     }
   }
 
-  $: rows = outside(which, found, $requests, $made).slice(0, limit);
+  $: rows = outside(which, found, $asked, $made).slice(0, limit);
   $: verb = $_(which === 'podcasts' ? 'auralis.subscribe' : 'auralis.request');
+
+  $: kindWord = mixed ? $_(`auralis.${{ albums: 'album', books: 'audiobook', podcasts: 'podcast' }[which]}`) : '';
 
   function open(row: Row) {
     if (row.item) goToItem(refKey(row.item));
     else if (which === 'albums') dispatch('album', row);
+    else if (row.show) goToShow(row.show);
   }
 </script>
 
@@ -43,10 +48,10 @@
       art={row.art}
       kind={KIND[which]}
       title={row.title}
-      meta={row.meta}
-      status={row.status && !row.show?.item ? statusWords(row.status, row.progress, row.reason) : ''}
+      meta={[row.show?.youtube ? '' : kindWord, row.meta].filter(Boolean).join(' • ')}
+      status={row.show?.item ? '' : rowWords(row)}
       failed={row.status === 'failed'}
-      opens={!!row.item || which === 'albums'}
+      opens={!!row.item || which !== 'books'}
       on:open={() => open(row)}
     >
       {#if row.show?.item}

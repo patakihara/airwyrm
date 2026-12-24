@@ -5,10 +5,10 @@
 import { get, writable } from 'svelte/store';
 import { addToast } from '$lib/stores/toast';
 import {
-    follow, PARTS, search, session,
-    type FoundAlbum, type FoundBook, type FoundShow, type Part, type Request, type RequestMedium, type RequestRef, type SearchAnswer,
+    follow, PARTS, refKey, search, session,
+    type FoundAlbum, type FoundBook, type FoundShow, type Part, type Request, type RequestMedium, type RequestRef, type RequestStatus, type SearchAnswer,
 } from './api';
-import { ask, requests, requestFor } from './requests';
+import { ask, asked as underWay, requestFor, showWords, statusWords } from './requests';
 import { loadSpoken } from './spoken';
 
 export const found = writable<SearchAnswer | null>(null);
@@ -17,11 +17,11 @@ export const foundError = writable('');
 export const finding = writable<Part[]>([]);
 
 const NOTHING: Omit<SearchAnswer, 'query'> = {
-    results: [], books: [], albums: [], podcasts: [], songs: [], artists: [], playlists: [], streaming: 'ok',
+    best: null, results: [], books: [], albums: [], podcasts: [], songs: [], artists: [], playlists: [], streaming: 'ok',
 };
 /** What each part answers with. */
 const GIVES: Record<Part, (keyof SearchAnswer)[]> = {
-    library: ['results', 'playlists'], songs: ['songs', 'streaming'], albums: ['albums'], artists: ['artists'],
+    best: ['best'], library: ['results', 'playlists'], songs: ['songs', 'streaming'], albums: ['albums'], artists: ['artists'],
     books: ['books'], podcasts: ['podcasts', 'youtubeResting'],
 };
 /** The last searches that were answered whole, so the same words show at once. */
@@ -89,11 +89,14 @@ session.subscribe((s) => {
 });
 
 // A request that leaves the list is done or cancelled, so what was found has changed.
-let before = 0;
-requests.subscribe((list) => {
-    const count = list?.length ?? 0;
-    if (list && count < before) void again();
-    before = count;
+let before: Request[] = [];
+underWay.subscribe((list) => {
+    if (!list) return void (before = []);
+    const left = before.filter((r) => !list.some((now) => now.id === r.id));
+    before = list;
+    if (!left.length) return;
+    void again();
+    if (left.some((r) => r.medium === 'podcast')) void loadSpoken('podcasts');
 });
 
 /** The requests made from here, by what each asked for. */
@@ -117,7 +120,11 @@ export async function setFollow(show: FoundShow): Promise<void> {
     const following = !show.following;
     try {
         await follow(show.item, following);
-        found.update((f) => f && { ...f, podcasts: f.podcasts.map((s) => (s.item === show.item ? { ...s, following } : s)) });
+        const now = <T extends FoundShow>(s: T): T => (s.item && refKey(s.item) === refKey(show.item!) ? { ...s, following } : s);
+        found.update((f) => f && {
+            ...f, podcasts: f.podcasts.map(now),
+            best: f.best && f.best.map((b) => (b.kind === 'podcast' ? { ...b, podcast: now(b.podcast) } : b)),
+        });
     } catch (e) {
         addToast(e instanceof Error ? e.message : String(e), 'error');
     }
@@ -131,6 +138,10 @@ const TYPES: Record<string, string> = {
 export type Outside = 'albums' | 'books' | 'podcasts';
 export const MEDIUM: Record<Outside, RequestMedium> = { albums: 'album', books: 'book', podcasts: 'podcast' };
 
+/** What a row says of its request. */
+export const rowWords = (row: { status: RequestStatus | null; progress: number | null; reason: string | null; waiting?: string; show: FoundShow | null }) =>
+    !row.status ? '' : row.show ? showWords(row.status, row.reason, row.waiting) : statusWords(row.status, row.progress, row.reason);
+
 /** One shape for the three kinds of thing the library lacks and can be asked for. */
 export function outside(which: Outside, f: SearchAnswer | null, list: Request[] | null, mine: Record<string, string>) {
     const rows = !f ? [] : which === 'albums'
@@ -141,6 +152,6 @@ export function outside(which: Outside, f: SearchAnswer | null, list: Request[] 
                 meta: line(s.youtube && 'YouTube', s.host, s.episodes === null ? null : `${s.episodes} ${s.episodes === 1 ? 'episode' : 'episodes'}`) }));
     return rows.map((row) => {
         const live = requestFor(list, mine[rowOf(row.ref)], !!row.status, MEDIUM[which], row.ref.target.title, row.ref.target.creator);
-        return { ...row, status: live?.status ?? row.status, progress: live?.progress ?? row.progress, reason: live?.reason ?? null };
+        return { ...row, status: live?.status ?? row.status, progress: live?.progress ?? row.progress, reason: live?.reason ?? null, waiting: live?.waiting };
     });
 }

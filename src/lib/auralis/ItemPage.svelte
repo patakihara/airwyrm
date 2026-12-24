@@ -1,5 +1,6 @@
 <script lang="ts">
-  /** A book, a podcast or an episode, laid out as Audion's album page is. */
+  /** A book, a podcast or an episode, laid out as Audion's album page is. A podcast the library lacks too, to look at first. */
+  import { onMount } from 'svelte';
   import { _ } from 'svelte-i18n';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import Icon from '$lib/components/Icon.svelte';
@@ -9,7 +10,9 @@
   import { isPlaying, togglePlay } from '$lib/stores/player';
   import { contextMenu } from '$lib/stores/ui';
   import { goBack, goToItem } from '$lib/stores/view';
-  import { artUrl, item, refKey, session, startSignIn, type Episode, type Item } from './api';
+  import { artUrl, item, refKey, session, showPage, startSignIn, type Episode, type FoundShow, type Item, type ShowPage } from './api';
+  import { askFor, made, outside as rowsOf, rowWords } from './found';
+  import { asked, watchRequests } from './requests';
   import { clock, day, length, words } from './format';
   import { chapterAt, itemTime, opening, playItem, playingKey, seekItem, skip } from './play';
   import { itemMenu, playCard } from './spoken';
@@ -17,6 +20,46 @@
   import EpisodeTools from './EpisodeTools.svelte';
 
   export let key: string;
+  /** The podcast as a search gave it, when the library lacks it. */
+  export let outside: FoundShow | null = null;
+
+  // ── A podcast the library lacks ──
+  let page: ShowPage | null = null;
+  let asking = false;
+  $: found = page?.show ?? outside;
+  $: row = found && rowsOf('podcasts', { podcasts: [found] } as any, $asked, $made)[0];
+  const asItem = ({ title, host, art, youtube }: FoundShow): Item => ({
+    ref: { source: 'outside', id: key }, kind: 'show', title, sub: host, art, youtube, progress: null, duration: null, chapters: [], episodes: [],
+  }) as unknown as Item;
+
+  async function look() {
+    error = '';
+    it ??= asItem(outside!);
+    try {
+      page = await showPage(outside!.ref);
+      it = { ...asItem(page.show), art: page.show.art ?? outside!.art };
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+  }
+  // On its way before and not now: it arrived, so the page says where it is.
+  let going = false;
+  $: arriving(!!outside && !!$asked?.some((r) => r.id === $made[key]));
+  function arriving(now: boolean) {
+    if (going && !now) void look();
+    going = now;
+  }
+  async function subscribe() {
+    if (!row || asking) return;
+    asking = true;
+    try {
+      await askFor(row.ref);
+      if (!going) await look();
+    } finally {
+      asking = false;
+    }
+  }
+  onMount(() => (outside ? watchRequests() : undefined));
 
   let it: Item | null = null;
   let error = '';
@@ -36,17 +79,17 @@
     }
   }
 
-  $: if ($session.signed_in) void load(key);
+  $: if ($session.signed_in) void (outside ? look() : load(key));
 
   $: show = it?.kind === 'show';
   $: here = $playingKey === key || (show && it!.episodes.some((e) => refKey(e.ref) === $playingKey));
   $: running = here && $isPlaying;
   $: chapter = here && it ? chapterAt(it.chapters, $itemTime) : -1;
   $: left = it?.duration && it.progress ? it.duration * (1 - it.progress) : 0;
-  $: about = words(it?.episode?.description);
+  $: about = outside ? (page?.description ?? '') : words(it?.episode?.description);
   $: kindName = it ? $_({ book: 'auralis.audiobook', show: 'auralis.podcast', episode: 'auralis.episode', album: 'album.type' }[it.kind]) : '';
   $: facts = !it ? [] : [it.youtube ? 'YouTube' : '', ...(
-    show
+    outside ? [found?.episodes ? $_('auralis.episodeCount', { values: { count: found.episodes } }) : ''] : show
       ? [$_('auralis.episodeCount', { values: { count: it.episodes.length } })]
       : [day(it.episode?.publishedAt ?? null), length(it.duration),
          here && it.duration ? `${clock($itemTime)} / ${clock(it.duration)}` : left && it.progress! < 1 ? $_('auralis.left', { values: { time: length(left) } }) : '']
@@ -91,7 +134,7 @@
 {#if !$session.signed_in}
   <EmptyState icon="headphones" title={$_('auralis.signInTitle')} description={$_('auralis.signInHint')}
     actionLabel={$_('auralis.signIn')} onAction={startSignIn} />
-{:else if error}
+{:else if error && !outside}
   <EmptyState icon="cloud-off" title={$_('auralis.notLoaded')} description={error}
     actionLabel={$_('auralis.tryAgain')} onAction={() => load(key)} />
 {:else}
@@ -99,7 +142,7 @@
     <div class="top" class:visible={scrolled}>
       <button class="top-btn" on:click={goBack} aria-label={$_('common.back', { default: 'Back' })}><Icon name="arrow-left" size={22} /></button>
       <span class="top-title" class:revealed={scrolled}>{it?.title ?? ''}</span>
-      {#if scrolled && it}
+      {#if scrolled && it && !outside}
         <button class="top-play" on:click={toggle} aria-label={playWord}><Icon name={running ? 'pause' : 'play'} size={18} /></button>
       {/if}
     </div>
@@ -123,7 +166,16 @@
             {/each}
           </div>
           <div class="actions">
-            {#if $isMobile}
+            {#if outside}
+              {#if row?.item}
+                <button class="btn-primary play" on:click={() => goToItem(refKey(row!.item!))}>{$_('auralis.goToPodcast')}</button>
+              {:else if row?.status && row.status !== 'failed'}
+                <span class="state" role="status">{rowWords(row)}</span>
+              {:else}
+                <button class="btn-primary play" disabled={asking} on:click={subscribe}>{$_(row?.status ? 'auralis.tryAgain' : 'auralis.subscribe')}</button>
+                {#if row?.status}<span class="state failed" role="status">{rowWords(row)}</span>{/if}
+              {/if}
+            {:else if $isMobile}
               <div class="left">
                 {#if here}
                   <button class="round" aria-label={$_('auralis.back15')} on:click={() => skip(-15)}><Icon name="back-15" size={22} /></button>
@@ -154,7 +206,22 @@
           {/if}
         </div>
       {/if}
-      {#if show}
+      {#if outside}
+        {#if page?.episodes.length}
+          <h2>{$_('auralis.latestEpisodes')}</h2>
+          <ol>
+            {#each page.episodes as e, i (i)}
+              <li class="plain">
+                <span class="name"><span>{e.title}</span><small>{[day(e.publishedAt), length(e.duration)].filter(Boolean).join(' • ')}</small></span>
+              </li>
+            {/each}
+          </ol>
+        {:else if error}
+          <div class="about"><p role="alert">{error}</p><button class="link small" on:click={look}>{$_('auralis.tryAgain')}</button></div>
+        {:else if !page}
+          <div class="about"><p role="status">{$_('discover.searching')}</p></div>
+        {/if}
+      {:else if show}
         <EpisodeTools show={key} episodes={it.episodes} bind:shown />
         <ol>
           {#each shown as e (refKey(e.ref))}
@@ -304,6 +371,10 @@
   .row { display: flex; flex: 1; align-items: center; gap: var(--spacing-md); min-width: 0; min-height: 56px; padding: var(--spacing-xs) var(--spacing-sm); border: none; background: none; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; }
   .no { display: flex; justify-content: center; flex-shrink: 0; width: 24px; color: var(--text-subdued); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
   .busy { opacity: 0.4; }
+  .plain { min-height: 56px; padding: var(--spacing-xs) var(--spacing-sm); }
+  .plain:hover { background: none; }
+  .state { min-height: 44px; display: flex; align-items: center; color: var(--accent-primary); font-weight: var(--font-weight-semibold); }
+  .state.failed { color: var(--error-color); }
   .name { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; font-size: 0.9375rem; font-weight: var(--font-weight-medium); }
   .name small { color: var(--text-secondary); font-size: var(--font-size-sm); font-weight: normal; }
   .time { color: var(--text-subdued); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
@@ -313,6 +384,7 @@
   .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   :global(html.layout-mobile) .top { height: calc(56px + var(--safe-area-top, 0px)); padding-top: var(--safe-area-top, 0px); }
   :global(html.layout-mobile) header { flex-direction: column; gap: var(--spacing-md); padding: calc(56px + var(--safe-area-top, 0px) + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm); }
+  :global(html.layout-mobile) .plain { padding-inline: calc(var(--spacing-md) - var(--spacing-xs)); }
   :global(html.layout-mobile) .art { align-self: center; width: 180px; height: 180px; }
   :global(html.layout-mobile) .info { width: 100%; }
   :global(html.layout-mobile) .kind { display: none; }

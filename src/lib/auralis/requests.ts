@@ -38,6 +38,12 @@ const STATUS: Record<RequestStatus, string> = {
     failed: 'Failed',
 };
 
+/** How following a podcast stands. */
+export const showWords = (status: RequestStatus, reason?: string | null, waiting?: string): string =>
+    status === 'failed' ? (reason === 'noRelease' ? 'It has nothing to play yet' : reason === 'searchFailed' ? 'It couldn’t be read' : (REASONS[reason ?? ''] ?? STATUS.failed))
+        : status === 'inLibrary' ? STATUS.inLibrary
+            : waiting === 'youtube' ? 'Waiting for YouTube' : 'Subscribing…';
+
 export function statusWords(status: RequestStatus, progress: number | null | undefined, reason?: string | null): string {
     if (status === 'downloading' && progress != null) return `Downloading, ${Math.round(progress * 100)}%`;
     if (status === 'failed' && reason) return REASONS[reason] ?? STATUS.failed;
@@ -46,6 +52,10 @@ export function statusWords(status: RequestStatus, progress: number | null | und
 
 /** Everything asked for and not done, those waiting for a choice first. Null until first read. */
 export const requests = writable<Request[] | null>(null);
+/** The podcasts on their way into the library. */
+export const subscribing = writable<Request[]>([]);
+/** Both: whatever a row may have been asked for. */
+export const asked = derived([requests, subscribing], ([list, shows]) => list && [...list, ...shows]);
 export const requestsError = writable('');
 export const waiting = derived(requests, (list) => (list ?? []).filter((r) => r.status === 'needsChoice').length);
 
@@ -57,6 +67,7 @@ export async function loadRequests(): Promise<void> {
     try {
         const list = await listRequests();
         if (mine !== read) return;
+        subscribing.set(list.subscribing ?? []);
         requests.set([...list.needsChoice, ...list.inFlight]);
         requestsError.set('');
     } catch (e) {
@@ -67,6 +78,7 @@ export async function loadRequests(): Promise<void> {
 session.subscribe((s) => {
     if (!s.signed_in) {
         read++;
+        subscribing.set([]);
         requests.set(null);
     }
 });
@@ -76,7 +88,7 @@ export function watchRequests(): () => void {
     void loadRequests();
     const timer = setInterval(() => {
         if (document.hidden || !get(session).signed_in) return;
-        if (get(requestsError) || get(requests)?.some(moves)) void loadRequests();
+        if (get(requestsError) || get(asked)?.some(moves)) void loadRequests();
     }, LOOK_AGAIN);
     return () => clearInterval(timer);
 }

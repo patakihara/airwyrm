@@ -67,9 +67,12 @@ The imported history leaves them out.
 7. **Home learns from the songs played:** Auralis is told of each, with how much was heard. The coordinating Claude session
    decided this on 24 December 2026, on this thread's advice; Sofia has not been asked. Built.
 8. **Android Auto:** Books and Podcasts tabs.
-9. **Smarter Browse** (the rest of M4): previews, which songs go together, and a score for the picks.
+9. **Auralis keeps its own podcast history,** filled from the Spotify export too, so that episodes of a show not in Audiobookshelf
+   count: they come finished when the show is added, and recommendations know them. Sofia said yes on 24 December 2026. It comes after
+   the server's queue and the matching of the imported songs.
+10. **Smarter Browse** (the rest of M4): previews, which songs go together, and a score for the picks.
 
-Each step from 8 on waits for a yes.
+Steps 8 and 10 wait for a yes.
 
 ## How Auralis fits into Audion
 
@@ -86,16 +89,18 @@ Each step from 8 on waits for a yes.
   shelves start from the songs played here and elsewhere, or from the albums owned.
 - **Books and podcasts are not in that database,** as they are no songs to shuffle. `spoken.ts` reads them from Auralis for
   Library, for Home's shelves, and for Continue Listening, which begins with what the server says is under way.
-- **Discover asks Auralis** (`found.ts`), and shows its answer among Audion's own results. MusicBrainz is asked for artists, whose
+- **Discover asks Auralis** (`found.ts`). Under All it shows one ranking of every kind, best first, just as Auralis orders it
+  (`BestRows.svelte`), once it is whole, so no row moves under a finger. The other tabs hold one kind each. MusicBrainz is asked for artists, whose
   albums can be requested and whose songs play through Auralis (`provider.ts`). Without anything to play or request
   them by, it is not asked.
 - **An artist has one page,** `ArtistDetail.svelte`, wherever it is opened from: what the library has first, then songs that
   stream (`artist.ts`) and MusicBrainz's releases to request. MusicBrainz takes one request a second and is often busy, so
   every request to it goes through `mb_send` in `musicbrainz.rs`, which waits its turn and asks again.
 - **`requests.ts` holds what was asked for.** It is read again every 4 seconds while a page shows it and something moves,
-  so Discover and Library's Requests always say the same. The number on Requests counts those that wait for a choice.
+  so Discover and Library's Requests always say the same. Podcasts on their way (`subscribing`) show on their rows alone. The number on Requests counts those that wait for a choice.
 - **A YouTube channel is a podcast here.** Discover finds and follows it, Auralis makes its feed, and only the word YouTube
   beside its name tells it apart. When YouTube turns the server away, Discover and the player say so.
+- **A podcast or channel opens before it is followed:** `ItemPage.svelte` shows what the server says of it, with its latest episodes.
 - **Auralis's playlists are Audion's playlists** (`auralis/lists.rs`), copied with the music, so every page and Android Auto
   play them. The server is the truth: an edit is made there first, and here once it succeeded. While signed in a new
   playlist is made in Auralis. One made on the phone stays there, untouched, and signing out removes only Auralis's.

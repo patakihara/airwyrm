@@ -20,5 +20,5 @@ export const releasesOf = async (name: string): Promise<FoundAlbum[]> =>
 export function toAskFor(artist: string, releases: FoundAlbum[], have: string[]): SearchAnswer {
     const owned = new Set(have.map(folded));
     const albums = releases.filter((r) => !owned.has(folded(r.title)));
-    return { query: artist, results: [], books: [], albums, podcasts: [], songs: [], artists: [], playlists: [], streaming: 'ok' };
+    return { query: artist, best: null, results: [], books: [], albums, podcasts: [], songs: [], artists: [], playlists: [], streaming: 'ok' };
 }
