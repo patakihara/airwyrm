@@ -215,7 +215,7 @@ describe('what the player shows, in Audion’s stores', () => {
     it('is read when Auralis gets the queue, unless something newer was told', async () => {
         queueOwned.set(false);
         await told(playing('s9', 9));
-        expect(get(player.currentTrack)?.title).toBe('s3');
+        expect(get(player.currentTrack)).toBeNull();
         rust.now = playing('s7', 7);
         queueOwned.set(true);
         rust.tell({ payload: playing('s8', 8) });
@@ -431,6 +431,12 @@ describe('whose queue it is', () => {
         player.playTracks([song('s1')], 0);
         expect(get(queueOwned)).toBe(true);
         await owns(false);
+    });
+
+    it('shows nothing of it once it is Auralis’s no more', async () => {
+        queueOwned.set(false);
+        await told(null);
+        expect([get(player.currentTrack), get(player.isPlaying), get(player.queue)]).toEqual([null, false, []]);
     });
 
     it('hears how loudness is evened out', () => {

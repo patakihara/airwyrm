@@ -414,6 +414,8 @@ export async function initAuralisQueue(): Promise<void> {
         if (get(queueOwned)) show(snapshot);
     });
     queueOwned.subscribe(async (on) => {
+        // Signed out, as its last word may come after this.
+        if (!on && shown) show(null);
         shown = rows = drawn = play = null;
         dismissed = false;
         if (!on) return;
