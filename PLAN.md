@@ -132,8 +132,6 @@ Each step from 8 on waits for a yes.
 - **Speed keeps the pitch** (`audio/stretch.rs`), from 0.8× to 3×. Books and podcasts share one that is remembered; music's own
   starts at 1× each time. The stretch sits behind the point where the engine counts what has played, so only what
   reckons a position from the clock has to know the speed.
-- **Known fault:** a jump into the last few seconds of a streamed song ends it. The engine's WebM reader stops there
-  after such a jump, though playing through to the end works.
 
 To try a change on a Linux computer without Rust, run "Fork desktop test build", then its program next to
 `npm run dev`, against `pnpm --filter @auralis/server e2e:serve` in the Auralis repo.
