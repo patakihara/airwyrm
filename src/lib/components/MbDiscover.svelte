@@ -913,14 +913,15 @@
         }
     }
 
-    // The album this page was opened on, when it was: the search kept from before stays as it is.
+    // The album this page was opened on, when it was.
     const opened = $currentView.type === "discover" ? $currentView.album : undefined;
 
     let contentEl: HTMLElement;
 
     onDestroy(() => {
         if (searchTimer) clearTimeout(searchTimer);
-        if (opened) return;
+        // A page opened on an album leaves the search kept from before as it is.
+        if (navStack[0]?.type !== "search") return;
         kept = {
             searchInput, lastQuery, activeTab, selectedProviderId, trackResults, albumResults, artistResults, navStack,
             searchState, top: contentEl?.scrollTop ?? 0,
