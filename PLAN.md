@@ -38,10 +38,12 @@ A new screen or store is only for what Audion has no place for. A merge that is 
    2. **Shelves on Home that recommend** (from M4): Up next, quick picks, and things not in the library, each card
       with its reason. They start from ready-made "people also liked" lists, ranked simply. Customize lists them too. Built.
 6. **Skips by time and playback speed,** which Sofia asked for on 24 December 2026. Built.
-7. **Android Auto:** Books and Podcasts tabs.
-8. **Smarter Browse** (the rest of M4): listening history, previews, and learning from skips and finishes.
+7. **Home learns from the songs played:** Auralis is told of each, with how much was heard. The coordinating Claude session
+   decided this on 24 December 2026, on this thread's advice; Sofia has not been asked. Built.
+8. **Android Auto:** Books and Podcasts tabs.
+9. **Smarter Browse** (the rest of M4): previews, which songs go together, and a score for the picks.
 
-Each step from 7 on waits for a yes.
+Each step from 8 on waits for a yes.
 
 ## How Auralis fits into Audion
 
@@ -54,8 +56,8 @@ Each step from 7 on waits for a yes.
   is copied after sign-in, at start, on a return after ten minutes and when a request arrives. A song that left the
   server leaves here, and signing out removes them all. A song's path is `auralis://<ref>`, made an address only when it plays.
 - **What Home recommends is Auralis's:** `picks.ts` reads the shelves `GET /api/feed/shelves` composes. A song plays; a
-  book or a podcast is asked for from its card. Songs played in Airwyrm are not reported to Auralis yet, so its music
-  shelves start from what was played elsewhere, or from the albums owned.
+  book or a podcast is asked for from its card. Its music
+  shelves start from the songs played here and elsewhere, or from the albums owned.
 - **Books and podcasts are not in that database,** as they are no songs to shuffle. `spoken.ts` reads them from Auralis for
   Library, for Home's shelves, and for Continue Listening, which begins with what the server says is under way.
 - **Discover asks Auralis** (`found.ts`), and shows its answer among Audion's own results. MusicBrainz is asked for artists, whose
@@ -77,6 +79,14 @@ Each step from 7 on waits for a yes.
 - **The position comes from the engine, not from the page,** as Android may stop the page while the screen is off. It is
   sent every 15 seconds, and at once on a pause, a jump or a change of item.
 - **A book or episode always starts from the server's position,** even after a restart of the app.
+- **A song's play is told once it is over** (`auralis/plays.rs`): when it began, how long it was heard with pauses left
+  out, and whether it was left before nine tenths of it. It waits in `auralis-plays.json` until the server has it, so songs
+  heard offline, or cut off by the app's end, are told later. Under half a minute counts nothing for Home, and a song left
+  early half. Auralis works out where Home starts once an hour.
+- **Learn from What I Play,** in Settings under Library, turns this off. The server is then told nothing of the songs
+  played, not even where they are, so Jellyfin does not count them and a streamed song is not added by itself. Books and
+  podcasts still save their position.
+- **A file of the phone's own is not told,** as nothing says for certain which of the server's songs it is.
 - **The server's address** comes from the repository secret `AURALIS_SERVER` at build time. The repo never names it.
 - **Changes to Audion's engine:** it seeks by seconds; it keeps its place when it reopens the output after a
   pause of a minute; a file it saved on disk no longer shows a stopped clock; and it tries Opus when the codec is
