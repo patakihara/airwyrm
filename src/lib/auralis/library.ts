@@ -5,7 +5,10 @@
 import { get, writable } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getTrackById, type Track } from '$lib/api/tauri';
+import { currentTrack, isPlaying, queue, queueIndex, removeFromQueue, userQueueCount } from '$lib/stores/player';
 import { session } from './api';
+import { AURALIS } from './paths';
 import { loadRequests, moves, requests } from './requests';
 import { loadNext, loadSpoken } from './spoken';
 
@@ -24,7 +27,30 @@ async function reload(): Promise<void> {
     await Promise.all([loadLibrary(), loadPlaylists(), loadLikedTracks(), loadActivityData()]);
 }
 
+/** Takes the songs the server no longer has out of the queue. One that plays is let finish. */
+async function dropGone(): Promise<void> {
+    const gone = new Set<string>();
+    for (const t of get(queue)) {
+        const key = t.external_id;
+        if (t.source_type !== AURALIS || !key?.startsWith('jellyfin:') || gone.has(key)) continue;
+        if ((await getTrackById(t.id))?.external_id !== key) gone.add(key);
+    }
+    if (gone.size === 0) return;
+    const isGone = (t: Track | null | undefined) => !!t?.external_id && gone.has(t.external_id);
+    for (let i = get(queue).length - 1; i >= 0; i--) {
+        const at = get(queueIndex);
+        if (!isGone(get(queue)[i]) || (i === at && get(isPlaying))) continue;
+        if (i > at && i <= at + get(userQueueCount)) userQueueCount.update((n) => n - 1);
+        removeFromQueue(i);
+    }
+    if (get(isPlaying) || !isGone(get(currentTrack))) return;
+    const left = get(queue);
+    if (get(queueIndex) >= left.length) queueIndex.set(0);
+    currentTrack.set(left[get(queueIndex)] ?? null);
+}
+
 let last = 0;
+let first = true;
 export async function syncLibrary(): Promise<void> {
     if (get(syncing) || !get(session).signed_in) return;
     syncing.set(true);
@@ -33,6 +59,8 @@ export async function syncLibrary(): Promise<void> {
         const { changed } = await invoke<{ changed: boolean }>('auralis_sync_library');
         syncError.set('');
         if (changed) await reload();
+        if (changed || first) await dropGone();
+        first = false;
     } catch (e) {
         syncError.set(String(e));
         console.warn('[Auralis] library not synced:', e);
