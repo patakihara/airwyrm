@@ -24,11 +24,15 @@ export const trackPath = (item: string) => `${TRACK}${item}`;
 /** What keeps an address the server gave for a picture, such as a streamed song's. */
 export const artPath = (art: string | null) => (art ? `${COVER}${art}` : null);
 
+/** Where on the server the picture is. */
+export function coverPath(cover: string): string {
+    const of = cover.slice(COVER.length);
+    return of.startsWith('/') ? of : `/api/media/${of}/art`;
+}
+
 export function coverUrl(cover: string): string | null {
     const { signed_in, media_base } = get(session);
-    const of = cover.slice(COVER.length);
-    if (!signed_in) return null;
-    return `${media_base}${of.startsWith('/') ? of : `/api/media/${of}/art`}`;
+    return signed_in ? `${media_base}${coverPath(cover)}` : null;
 }
 
 export const isCover = (url: string | null | undefined): url is string => !!url?.startsWith(COVER);

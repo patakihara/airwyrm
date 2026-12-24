@@ -13,6 +13,7 @@ import {
 import { addToast } from '$lib/stores/toast';
 import { artUrl, byline, plan, refKey, type Chapter, type Plan } from './api';
 import { AURALIS, streamUrl } from './paths';
+import { initAuralisQueue } from './queue';
 
 /** Ids above Subsonic's range, so a track never looks like one of the phone's own. */
 function trackId(url: string): number {
@@ -191,6 +192,7 @@ function playNextItem(): boolean {
 export function initAuralisPlayback(): void {
     registerItemHooks({ step: stepByTime, ended: playNextItem, restart });
     reportWebviewPlayback();
+    initAuralisQueue();
 }
 
 /** The few files only the webview can play: `auralis.rs` learns from here what plays, as the engine tells it. */
