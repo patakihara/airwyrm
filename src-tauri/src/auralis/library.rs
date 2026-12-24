@@ -23,7 +23,7 @@ const SOURCE: &str = "auralis";
 const TRACK: &str = "auralis://";
 const COVER: &str = "auralis-cover://";
 /// Changes when what a sync writes does, so that the next one runs even if the server's answer has not changed.
-const SHAPE: &str = "1";
+const SHAPE: &str = "2";
 
 static SYNCING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -203,8 +203,19 @@ fn album_row(tx: &Transaction, title: &str, artist: Option<&str>, taken: &HashSe
         .prepare_cached("SELECT id FROM albums WHERE name = ?1 AND (artist = ?2 COLLATE NOCASE OR artist IS ?2)")?
         .query_map(params![title, artist], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    // One a rescan of the phone's own files left with no artist is the same album still.
+    let unsigned = tx
+        .prepare_cached("SELECT id FROM albums WHERE name = ?1 AND artist IS NULL")?
+        .query_map([title], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?
+        .into_iter()
+        .find(|id| !taken.contains(id));
     // Two of the server's albums may share a title and an artist: each keeps its own.
     if let Some(id) = same.into_iter().find(|id| !taken.contains(id)) {
+        return Ok(id);
+    }
+    if let Some(id) = unsigned {
+        tx.execute("UPDATE albums SET artist = ?1 WHERE id = ?2", params![artist, id])?;
         return Ok(id);
     }
     tx.execute("INSERT INTO albums (name, artist) VALUES (?1, ?2)", params![title, artist])?;

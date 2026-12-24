@@ -38,6 +38,8 @@ import { addToast } from '$lib/stores/toast';
 import { confirm, confirmDelete, prompt } from '$lib/stores/dialogs';
 import { canDownload, downloadTrack, needsDownloadLocation } from '$lib/services/downloadService';
 import { pluginStore } from '$lib/stores/plugin-store';
+import { HEARTS } from '$lib/hearts';
+import { keepStreamed, streamsOnly } from '$lib/auralis/keep';
 import { likedTrackIds, isLiked, toggleLike, unlikeAll } from '$lib/stores/liked';
 import { multiSelect } from '$lib/stores/multiselect';
 import { globalProviders } from '$lib/plugins/providers';
@@ -625,9 +627,17 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 },
             };
 
+    // a song that only streams is kept from here, as from a search
+    const likeItems: ContextMenuItem[] = [
+        ...(HEARTS ? [likeItem] : []),
+        ...(!bulkTracks && streamsOnly(track)
+            ? [{ label: t('auralis.addToLibrary'), icon: 'plus', action: () => keepStreamed(track) }]
+            : []),
+    ];
+
     // playlist-only (FullscreenPlayer mobile long-press) ===============================
     if (variant === 'playlist-only') {
-        return [likeItem, addToPlaylistItem];
+        return [...likeItems, addToPlaylistItem];
     }
 
     // home (DesktopHome cards)===========================================================
@@ -643,7 +653,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                     addToast(t('contextMenu.addedToQueue'), 'success');
                 },
             },
-            likeItem,
+            ...likeItems,
             SEP,
             buildGoToArtistItem(t, track.artist, track.artists),
             {
@@ -669,7 +679,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                     addToast(t('contextMenu.addedToQueue'), 'success');
                 },
             },
-            likeItem,
+            ...likeItems,
             SEP,
             addToPlaylistItem,
             SEP,
@@ -730,7 +740,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 addToast(t('contextMenu.addedToQueue'), 'success');
             },
         },
-        likeItem,
+        ...likeItems,
         SEP,
         {
             label: t('contextMenu.download'),

@@ -103,6 +103,7 @@
     "relatedArtists": "Related Artists",
     "lookingUpRelated": "Looking up related artists…",
     "noRelatedFound": "No related artists found.",
+    "addToLibrary": "Add to library",
     "notInLibrary": "Not in your library",
     "signInHint": "Songs stream through your server",
     "lookingForSongs": "Looking for songs…",
@@ -154,6 +155,7 @@
       "podcasts": "Podcasts",
       "quickPicks": "Quick Picks",
       "because": "Because You Listened",
+      "newAlbums": "Albums for You",
       "moreBooks": "Audiobooks for You",
       "morePodcasts": "Podcasts for You",
       "lucky": "Something Different"
@@ -1483,6 +1485,18 @@
     "onTheWay": "{count, plural, =0 {Nothing on its way} one {# on its way} other {# on their way}}",
     "upNext": "Up Next",
     "request": "Request",
+    "notInLibrary": "For you, not in your library",
+    "picks": {
+      "failed": "Part of Home did not load",
+      "empty": "Nothing to recommend yet. It comes with what you play."
+    },
+    "period": {
+      "label": "Period",
+      "halfYear": "6 months",
+      "all": "All time",
+      "none": "Nothing played in this time",
+      "fewer": "Show fewer"
+    },
     "becauseHeard": "Because you listened to {title}",
     "becauseOwned": "Because you have {title}",
     "subscribe": "Subscribe",

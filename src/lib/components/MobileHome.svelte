@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { HEARTS } from "$lib/hearts";
     import { onMount } from "svelte";
     import {
         tracks,
@@ -79,6 +80,11 @@
     import { books, following, itemMenu, playCard, podcasts, underWay } from "$lib/auralis/spoken";
     import { actionIcon, actionWords, isSection, loadPicks, picks, shelfTitle, whyWords, type Shelf } from "$lib/auralis/picks";
     import Cover from "$lib/auralis/Cover.svelte";
+    import HomeNotice from "$lib/auralis/HomeNotice.svelte";
+    import NewMark from "$lib/auralis/NewMark.svelte";
+    import SongRows from "$lib/auralis/SongRows.svelte";
+    import { loadTop } from "$lib/auralis/top";
+    import TopPlayed from "$lib/auralis/TopPlayed.svelte";
     import Icon from "$lib/components/Icon.svelte";
     import { _, locale } from "svelte-i18n";
 
@@ -89,6 +95,13 @@
     let charts: ChartData[] = [];
     let loadingCharts = true;
     let expandedCharts: Record<string, boolean> = {};
+
+    // Home stays open for days: what it recommends is asked for again when it is looked at.
+    const again = () => {
+        if (document.hidden) return;
+        void loadPicks();
+        void loadTop();
+    };
 
     onMount(async () => {
         void loadPicks();
@@ -385,7 +398,10 @@
 <!-- What the library lacks: a song plays, a book or a podcast is asked for -->
 {#snippet pickShelf(shelf: Shelf)}
     <section class="carousel-section">
-        <h2 class="section-title">{shelfTitle(shelf, $_)}</h2>
+        <h2 class="section-title"><NewMark />{shelfTitle(shelf, $_)}</h2>
+        {#if shelf.songs}
+            <SongRows songs={shelf.songs} columns />
+        {:else}
         <div class="carousel-container">
             {#each shelf.picks as pick (pick.key)}
                 {@const here = $currentTrack?.external_id === pick.key}
@@ -399,6 +415,7 @@
                 >
                     <div class="card-art">
                         <Cover art={pick.art} kind={pick.kind} />
+                        <NewMark corner />
                         <button
                             type="button"
                             class="card-play-btn"
@@ -419,8 +436,11 @@
                 </div>
             {/each}
         </div>
+        {/if}
     </section>
 {/snippet}
+
+<svelte:document on:visibilitychange={again} />
 
 <div class="mobile-home" use:syncTvArtistTabindex={$isTV}>
     <!-- Top Greeting + Actions, Customize, Settings -->
@@ -492,6 +512,7 @@
     {:else}
         <!-- Compact Single-Row Shortcut Strip (Liked Songs, Recap, Subsonic, ListenBrainz) -->
         <div class="quick-access-chips" aria-label="Quick shortcuts">
+            {#if HEARTS}
             <button type="button" class="quick-chip" on:click={goToLikedSongs}>
                 <span class="chip-icon accent">
                     <Icon name="heart-filled" size={16} />
@@ -501,6 +522,7 @@
                     <span class="chip-count">{$likedTrackIds.size}</span>
                 {/if}
             </button>
+            {/if}
 
             <button type="button" class="quick-chip" on:click={() => isStatsWrappedOpen.set(true)}>
                 <span class="chip-icon">
@@ -554,6 +576,7 @@
         </div>
 
         <!-- Customizable Home Sections (shared order/visibility with Desktop) -->
+        <HomeNotice />
         {#each $homeLayout as section (section.id)}
             {#if section.visible}
                 {#if section.id === "stats"}
@@ -803,7 +826,7 @@
                 {:else if section.id === "upNext"}
                     {@render cardShelf($_("auralis.upNext"), $following)}
                 {:else if isSection(section.id)}
-                    {#each $picks.filter((shelf) => shelf.section === section.id) as shelf}
+                    {#each $picks.filter((shelf) => shelf.section === section.id) as shelf (shelf.key)}
                         {@render pickShelf(shelf)}
                     {/each}
                 {:else if section.id === "audiobooks"}
@@ -866,7 +889,9 @@
                         </section>
                     {/if}
                 {:else if section.id === "topTracks"}
-                    {#if $topTracks.length > 0}
+                    {#if $session.signed_in}
+                        <TopPlayed what="songs" />
+                    {:else if $topTracks.length > 0}
                         <section class="list-section">
                             <h2 class="section-title">{$_("home.yourTopSongs")}</h2>
                             <div class="top-songs-list">
@@ -917,7 +942,9 @@
                         </section>
                     {/if}
                 {:else if section.id === "topAlbums"}
-                    {#if $topAlbums.length > 0}
+                    {#if $session.signed_in}
+                        <TopPlayed what="albums" />
+                    {:else if $topAlbums.length > 0}
                         <section class="list-section">
                             <h2 class="section-title">{$_("home.mostPlayedAlbums")}</h2>
                             <div class="top-songs-list">

@@ -231,14 +231,28 @@ export interface Why { title: string; heard: boolean }
 
 /** A shelf of what the library lacks. Only `lucky` holds more than one kind. */
 export interface PickShelf {
-    id: 'quick-picks' | 'because' | 'books' | 'podcasts' | 'lucky';
+    id: 'quick-picks' | 'because' | 'albums' | 'books' | 'podcasts' | 'lucky';
     because: Why | null;
     songs: (FoundSong & { because: Why })[];
+    albums: (FoundAlbum & { because: Why })[];
     books: (FoundBook & { because: Why })[];
     shows: (FoundShow & { because: Why })[];
 }
 
-export const recommended = async () => (await read<{ shelves: PickShelf[] }>('/api/feed/shelves')).shelves;
+/** The shelves, and the order of Home's rows. */
+export const recommended = () => read<{ shelves: PickShelf[]; rows: string[] }>('/api/feed/shelves');
+
+export type TopPeriod = 'halfYear' | 'all';
+/** A song played much; `ref` is null when it was found nowhere. */
+export interface TopSong {
+    ref: MediaRef | null; title: string; artists: string[]; album: string | null; duration: number | null; art: string | null; plays: number;
+}
+/** An album played much; `ref` is null when the library lacks it. */
+export interface TopAlbum { ref: MediaRef | null; title: string; artist: string; art: string | null; plays: number }
+export const topPlayed = (period: TopPeriod) => read<{ songs: TopSong[]; albums: TopAlbum[] }>(`/api/feed/top?period=${period}`);
+
+/** The library's artists who have a picture. */
+export const artistPictures = async () => (await read<{ artists: { name: string; art: string }[] }>('/api/library/artists')).artists;
 
 /** `quiet` leaves no recent search on the server; `songs` asks for songs alone. */
 export const search = (q: string, { quiet = false, songs = false } = {}) =>

@@ -1258,7 +1258,7 @@
                                         </button>
                                     {/if}
                                 </div>
-                                <SongRows found={ownFound} limit={TOP} />
+                                <SongRows songs={ownFound?.songs ?? []} limit={TOP} />
                             </section>
                         {/if}
                         {#if trackResults.length > 0}
@@ -1398,7 +1398,7 @@
 
                         <!-- SONGS ONLY TAB -->
                     {:else if activeTab === "tracks"}
-                        <SongRows found={ownFound} />
+                        <SongRows songs={ownFound?.songs ?? []} />
                         {#if trackResults.length > 0}
                             <TrackList
                                 tracks={nativeSearchTracks}

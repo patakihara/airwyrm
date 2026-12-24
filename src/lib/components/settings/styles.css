@@ -2919,7 +2919,7 @@ html.layout-mobile .settings-view textarea {
   font-size: 1rem;
 }
 
-html.layout-mobile .section-title {
+html.layout-mobile .settings-view .section-title {
   margin-bottom: var(--spacing-md);
   padding-bottom: var(--spacing-xs);
   font-size: var(--font-size-xs);

@@ -748,11 +748,6 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         }
 
         // Action intents
-        val loveIntent = PendingIntent.getService(
-            this, 0,
-            Intent(this, MediaNotificationService::class.java).apply { action = ACTION_LOVE },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
         val previousIntent = PendingIntent.getService(
             this, 1,
             Intent(this, MediaNotificationService::class.java).apply { action = ACTION_PREVIOUS },
@@ -795,11 +790,6 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 previousIntent
             )
             .addAction(
-                if (isLoved) R.drawable.ic_heart_filled else R.drawable.ic_heart,
-                "Love",
-                loveIntent
-            )
-            .addAction(
                 if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
                 if (isPlaying) "Pause" else "Play",
                 playPauseIntent
@@ -812,7 +802,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
             .setStyle(
                 MediaStyle()
                     .setMediaSession(mediaSession?.sessionToken)
-                    .setShowActionsInCompactView(0, 2, 3) // previous, play/pause, next
+                    .setShowActionsInCompactView(0, 1, 2) // previous, play/pause, next
                     .setShowCancelButton(true)
                     .setCancelButtonIntent(stopIntent)
             )

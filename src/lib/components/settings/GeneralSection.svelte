@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { HEARTS } from "$lib/hearts";
   import { _, locale } from "svelte-i18n";
   import { appSettings, type StartupPage } from "$lib/stores/settings";
   import { getAutostartEnabled, setAutostartEnabled } from "$lib/api/tauri";
@@ -23,7 +24,7 @@
     { value: 'albums', labelKey: 'settings.startupAlbums', default: 'Albums' },
     { value: 'artists', labelKey: 'settings.startupArtists', default: 'Artists' },
     { value: 'playlists', labelKey: 'settings.startupPlaylists', default: 'Playlists' },
-    { value: 'liked-songs', labelKey: 'settings.startupLikedSongs', default: 'Liked Songs' },
+    ...(HEARTS ? [{ value: 'liked-songs' as const, labelKey: 'settings.startupLikedSongs', default: 'Liked Songs' }] : []),
     { value: 'discover', labelKey: 'settings.startupDiscover', default: 'Discover' },
     { value: 'plugins', labelKey: 'settings.startupPlugins', default: 'Plugins' },
     { value: 'listenbrainz', labelKey: 'settings.startupListenBrainz', default: 'ListenBrainz' },

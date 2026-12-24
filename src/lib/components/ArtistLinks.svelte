@@ -243,8 +243,9 @@
     min-height: 28px;
     padding: 5px 4px;
     margin: -5px -4px;
-    display: inline-flex;
-    align-items: center;
+    /* Its sides reach past the text, so it may be that much wider before it is cut. */
+    max-width: calc(100% + 8px);
+    display: inline-block;
   }
 
   :global(html.layout-mobile) .artist-links-ellipsis.tappable {

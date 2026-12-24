@@ -1,4 +1,5 @@
 <script lang="ts" module>
+    import { HEARTS } from "$lib/hearts";
     /** What a visit found and where it was left, so coming back shows it at once. */
     interface Visit { songs: any; discography: any; activeTab: any; showAllReleases: boolean; top: number }
     const visits = new Map<string, Visit>();
@@ -47,6 +48,7 @@
     import { contextMenu } from "$lib/stores/ui";
     import { buildArtistContextMenu } from "$lib/menus/contextMenus";
     import { resolveArtistPicture } from "$lib/plugins/artist-picture";
+    import { loadPictures, pictureOf } from "$lib/auralis/pictures";
     import { _, locale } from "svelte-i18n";
     import { isMobile } from "$lib/stores/mobile";
     import { longpress } from "$lib/actions/longpress";
@@ -255,7 +257,9 @@
     let downloadProgress = "";
 
     // Artist picture handling
-    let artistPictureUrl: string | null = null;
+    let foundPicture: string | null = null;
+    void loadPictures();
+    $: artistPictureUrl = $pictureOf(artistName) ?? foundPicture;
     let failedImage = false;
 
     // Get artist picture URL from Tidal search
@@ -271,7 +275,7 @@
             const mine = shown;
             const result = await resolveArtistPicture(name);
             if (result && mine === shown) {
-                artistPictureUrl = result;
+                foundPicture = result;
                 failedImage = false;
             }
         } catch (error) {
@@ -307,7 +311,7 @@
         top = 0;
         albums = [];
         tracks = [];
-        artistPictureUrl = null;
+        foundPicture = null;
         failedImage = false;
         mbInfo = null;
         mbLoading = false;
@@ -531,6 +535,7 @@
             </div>
             <div class="sticky-right">
                 {#if tracks.length > 0}
+                    {#if HEARTS}
                     <button
                         class="top-bar-btn sticky-reveal"
                         class:revealed={isScrolledPastHero}
@@ -541,6 +546,7 @@
                     >
                         <Icon name={isArtistLiked ? "heart-filled" : "heart"} size={18} />
                     </button>
+                    {/if}
                 {/if}
                 <button
                     class="sticky-play-btn sticky-reveal"
@@ -628,6 +634,7 @@
                                 <Icon name="shuffle" size={20} />
                             </button>
                             {#if tracks.length > 0}
+                                {#if HEARTS}
                                 <button
                                     type="button"
                                     class="mobile-icon-action"
@@ -638,6 +645,7 @@
                                 >
                                     <Icon name={isArtistLiked ? "heart-filled" : "heart"} size={20} />
                                 </button>
+                                {/if}
                             {/if}
                             {#if hasDownloadable}
                                 <button
@@ -808,7 +816,7 @@
                             onAction={loadSongs}
                         />
                     {:else if outsideSongs?.songs.length}
-                        <SongRows found={outsideSongs} />
+                        <SongRows songs={outsideSongs?.songs ?? []} />
                     {:else if songs && tracks.length === 0}
                         <EmptyState
                             icon="music"

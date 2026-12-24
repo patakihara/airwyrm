@@ -4,6 +4,7 @@ import { likeTrack, unlikeTrack, getLikedTrackIds } from '$lib/api/tauri';
 import { currentTrack } from '$lib/stores/player';
 import { refreshAll } from '$lib/stores/library';
 import { invoke } from '@tauri-apps/api/core';
+import { HEARTS } from '$lib/hearts';
 
 // Set of liked track IDs for O(1) lookups
 export const likedTrackIds = writable<Set<number>>(new Set());
@@ -29,6 +30,7 @@ export async function toggleCurrentTrackLike(): Promise<void> {
 
 // Load all liked track IDs from backend (call on app init)
 export async function loadLikedTracks(): Promise<void> {
+    if (!HEARTS) return;
     try {
         const ids = await getLikedTrackIds();
         likedTrackIds.set(new Set(ids));
@@ -49,6 +51,7 @@ export async function toggleLikeTrack(track: { id: number }): Promise<void> {
 
 // Toggle like/unlike a track
 export async function toggleLike(trackId: number): Promise<void> {
+    if (!HEARTS) return;
     const playing = get(currentTrack);
     let targetId = trackId;
 

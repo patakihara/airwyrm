@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { HEARTS } from "$lib/hearts";
     import { skipsByTime } from '$lib/auralis/play';
     import SpeedButton from "./SpeedButton.svelte";
     import { _ } from "svelte-i18n";
@@ -528,6 +529,7 @@
                 {/key}
 
                 <!-- Like button (desktop) -->
+                {#if HEARTS}
                 <button
                     class="like-btn"
                     class:liked={isCurrentLiked}
@@ -542,6 +544,7 @@
                 >
                     <Icon name={isCurrentLiked ? "heart-filled" : "heart"} size={16} />
                 </button>
+                {/if}
             {:else}
                 <div class="no-track">
                     <span>{$_('player.noTrack')}</span>

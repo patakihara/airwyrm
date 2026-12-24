@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { HEARTS } from "$lib/hearts";
     import { onMount, createEventDispatcher } from "svelte";
     import {
         playlists,
@@ -798,6 +799,7 @@
                         <span>{$_('sidebar.discover')}</span>
                     </button>
                 </li>
+                {#if HEARTS}
                 <li>
                     <button
                         class="nav-item"
@@ -810,6 +812,7 @@
                         <span class="nav-count">{$likedCount}</span>
                     </button>
                 </li>
+                {/if}
                 {#if $appSettings.listenBrainzEnabled && $appSettings.listenBrainzTokenSet}
                     <li>
                         <button

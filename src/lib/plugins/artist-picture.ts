@@ -1,10 +1,15 @@
 import { globalProviders } from './providers';
 import { pluginStore } from '$lib/stores/plugin-store';
+import { get } from 'svelte/store';
+import { pictureOf } from '$lib/auralis/pictures';
+import { AURALIS } from '$lib/auralis/paths';
 
 const inFlight = new Map<string, Promise<string | null>>();
 const memoryCache = new Map<string, string | null>();
 
-const STORAGE_KEY = 'audion_artist_picture_cache_v1';
+const STORAGE_KEY = 'audion_artist_picture_cache_v2';
+/** v1 kept misses from before the library's own pictures were asked for. */
+const OLD_STORAGE_KEY = 'audion_artist_picture_cache_v1';
 const HIT_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const MISS_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_CACHE_ENTRIES = 1500;
@@ -22,6 +27,7 @@ function loadPersistedCache(): Record<string, CachedArtistEntry> {
   persistedCache = {};
   if (typeof localStorage === 'undefined') return persistedCache;
   try {
+    localStorage.removeItem(OLD_STORAGE_KEY);
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
@@ -86,6 +92,7 @@ function normalizeKey(name: string): string {
 
 /**
  * Resolve an artist picture URL from:
+ * 0. The library on Auralis, whose addresses hold only until the app closes, so they are not cached here
  * 1. Persistent cache (`localStorage`) + in-memory cache
  * 2. Registered CoverSources supporting `type: 'artist'`
  * 3. Registered MetadataProviders returning `artists[].avatar_url` for `type: 'artist'`
@@ -94,6 +101,9 @@ function normalizeKey(name: string): string {
 export async function resolveArtistPicture(artistName: string): Promise<string | null> {
   const trimmed = artistName?.trim();
   if (!trimmed) return null;
+
+  const own = get(pictureOf)(trimmed);
+  if (own) return own;
 
   const key = normalizeKey(trimmed);
   const cached = getCachedUrl(key);
@@ -121,7 +131,8 @@ export async function resolveArtistPicture(artistName: string): Promise<string |
       const providers = globalProviders.getAllMetadataProviders();
       let queriedProvider = false;
       for (const provider of providers) {
-        if (provider.id === 'musicbrainz') continue;
+        // Neither gives a picture; Auralis would search all it knows to say so.
+        if (provider.id === 'musicbrainz' || provider.id === AURALIS) continue;
         queriedProvider = true;
         try {
           const res = await provider.search(trimmed, 'artist', 1);

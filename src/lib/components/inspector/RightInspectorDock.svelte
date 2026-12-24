@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { HEARTS } from "$lib/hearts";
   import { _ } from "svelte-i18n";
   import { onMount, onDestroy } from "svelte";
   import { fade, fly, scale } from "svelte/transition";
@@ -534,6 +535,7 @@
 
           <!-- Quick Actions -->
           <div class="quick-actions-row" role="toolbar" aria-label="Track quick actions">
+            {#if HEARTS}
             <button
               type="button"
               class="quick-action-btn"
@@ -544,6 +546,7 @@
               <Icon name={isCurrentLiked ? "heart-filled" : "heart"} size={14} />
               <span>{isCurrentLiked ? "Liked" : "Like"}</span>
             </button>
+            {/if}
             <button
               type="button"
               class="quick-action-btn"

@@ -19,6 +19,7 @@
   import { pinnedItems, isPinned } from "$lib/stores/pinned";
   import { buildArtistContextMenu } from "$lib/menus/contextMenus";
   import { resolveArtistPicture } from "$lib/plugins/artist-picture";
+  import { loadPictures, pictureOf } from "$lib/auralis/pictures";
 
   let currentScrollTop = getScroll("artists");
 
@@ -121,6 +122,7 @@
     return resolveArtistPicture(artistName);
   }
 
+  void loadPictures();
   $: if (!getPictureUrl) resolveArtistPictures(artists);
 
   function handleImageError(e: Event) {
@@ -236,7 +238,7 @@
   cardHeightDesktop={240}
   let:item={artist}
 >
-  {@const pictureUrl = getPictureUrl ? getPictureUrl(artist) : (resolvedPictures.get(artist.name) ?? null)}
+  {@const pictureUrl = $pictureOf(artist.name) ?? (getPictureUrl ? getPictureUrl(artist) : (resolvedPictures.get(artist.name) ?? null))}
   {@const isNowPlaying = playingArtistName === artist.name && playing}
   {@const isPaused = pausedArtistName === artist.name}
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { HEARTS } from "$lib/hearts";
     import { onMount } from "svelte";
     import type { Album, Track } from "$lib/api/tauri";
     import {
@@ -394,6 +395,7 @@
                 </div>
             </div>
             <div class="sticky-right">
+                {#if HEARTS}
                 <button
                     class="top-bar-btn sticky-reveal"
                     class:revealed={isScrolledPastHero}
@@ -404,6 +406,7 @@
                 >
                     <Icon name={isAlbumLiked ? "heart-filled" : "heart"} size={18} />
                 </button>
+                {/if}
                 <button
                     class="sticky-play-btn sticky-reveal"
                     class:revealed={isScrolledPastHero}
@@ -492,6 +495,7 @@
                             >
                                 <Icon name="shuffle" size={20} />
                             </button>
+                            {#if HEARTS}
                             <button
                                 type="button"
                                 class="mobile-icon-action"
@@ -502,6 +506,7 @@
                             >
                                 <Icon name={isAlbumLiked ? "heart-filled" : "heart"} size={20} />
                             </button>
+                            {/if}
                             {#if hasDownloadable}
                                 <button
                                     type="button"
