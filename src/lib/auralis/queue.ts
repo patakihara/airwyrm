@@ -134,6 +134,8 @@ interface Waiting {
     does: () => unknown;
     /** Something else is to play instead. */
     drop?: () => void;
+    /** It is what became of the song meanwhile, which comes before what is asked for. */
+    isNews?: boolean;
 }
 /** While the queue goes over to Audion's, what is asked for then, and only for that long. */
 let waiting: Waiting[] | null = null;
@@ -160,7 +162,7 @@ async function goOver(way: () => Promise<void | (() => void)>, first?: Waiting):
     const asked = waiting;
     waiting = null;
     isReady = false;
-    for (const { does } of asked) does();
+    for (const { does } of [...asked.filter((it) => it.isNews), ...asked.filter((it) => !it.isNews)]) does();
     last?.();
 }
 
@@ -661,7 +663,7 @@ const owner = new Proxy(auralis, {
                 waiting = waiting.filter((asked) => !asked.plays);
             }
             const does = later(...given);
-            return new Promise<void>((done) => waiting!.push({ plays, does: () => done(does() as void), drop: done }));
+            return new Promise<void>((done) => waiting!.push({ plays, does: () => done(does() as void), drop: done, isNews: name === 'later' }));
         };
     },
 });

@@ -26,6 +26,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.webkit.WebView
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.media.MediaBrowserServiceCompat
 import androidx.media.MediaBrowserServiceCompat.BrowserRoot
 import androidx.media.MediaBrowserServiceCompat.Result
@@ -83,6 +84,30 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         // note: the very first notification tap after a cold play could pick the wrong direction
         @Volatile
         var lastKnownIsPlaying = false
+
+        // Android ends the app when the service is stopped between startForegroundService and startForeground
+        private var starting = 0
+        private var stopsOnceStarted = false
+
+        @Synchronized
+        fun start(context: Context, intent: Intent) {
+            stopsOnceStarted = false
+            ContextCompat.startForegroundService(context, intent)
+            starting++
+        }
+
+        @Synchronized
+        fun stop(context: Context) {
+            if (starting > 0) stopsOnceStarted = true
+            else context.stopService(Intent(context, MediaNotificationService::class.java))
+        }
+
+        /** Whether it is to stop after all. */
+        @Synchronized
+        private fun started(): Boolean {
+            starting--
+            return starting == 0 && stopsOnceStarted
+        }
     }
 
     private var mediaSession: MediaSessionCompat? = null
@@ -510,6 +535,10 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 Log.d(TAG, "onStartCommand: title=$title artUrl=${artUrl?.let { it.take(80) + if (it.length > 80) "..." else "" }} (len=${artUrl?.length ?: 0}, prefix=${artUrl?.take(16)})")
 
                 updateNotification(title, artist, album, isPlaying, isLoved, artUrl, currentTime, duration, isShuffled, repeatMode)
+                if (intent != null && started()) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
             }
         }
 

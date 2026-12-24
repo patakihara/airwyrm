@@ -612,6 +612,16 @@ describe('a song only the phone has joins', () => {
         expect(rust.did.filter((did) => did === 'auralis_queue_hand_over')).toHaveLength(1);
     });
 
+    it('a change of song by the engine meanwhile is of the queue as it was before those taps', async () => {
+        const go = heldBack();
+        hands();
+        player.addToQueue([file]);
+        let then: (string | null)[] = [];
+        queueOwner.later(() => (then = titles()));
+        await go();
+        expect([then, titles()]).toEqual([['s1', 's2', 's3', 's4', 's5'], ['s1', 's2', 's3', 'mine', 's4', 's5']]);
+    });
+
     it('what the player shows while the page gets ready is not drawn over it', async () => {
         const go = heldBack();
         hands();

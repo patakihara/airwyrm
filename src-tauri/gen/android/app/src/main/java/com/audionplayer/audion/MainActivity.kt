@@ -466,7 +466,7 @@ class MainActivity : TauriActivity() {
           putExtra(MediaNotificationService.EXTRA_IS_SHUFFLED, isShuffled)
           putExtra(MediaNotificationService.EXTRA_REPEAT_MODE, repeatMode)
         }
-        ContextCompat.startForegroundService(context, intent)
+        MediaNotificationService.start(context, intent)
       } catch (e: Exception) {
         // Android 12+ throws ForegroundServiceStartNotAllowedException if app is in background
         e.printStackTrace()
@@ -491,8 +491,7 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun stopNotification() {
-        val intent = Intent(context, MediaNotificationService::class.java)
-        context.stopService(intent)
+        MediaNotificationService.stop(context)
     }
   }
 }

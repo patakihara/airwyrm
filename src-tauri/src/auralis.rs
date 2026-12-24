@@ -784,6 +784,11 @@ pub fn engine_says(event: &crate::audio::AudioEvent) -> bool {
     true
 }
 
+/// Whether music may play from Auralis's queue, now or later.
+pub fn has_queue() -> bool {
+    AURALIS.get().is_some_and(|me| me.saved.lock().unwrap().server_queue)
+}
+
 /// Whether the engine plays from Auralis's queue, so that nothing else may tell it what to play.
 pub fn queue_plays() -> bool {
     AURALIS.get().is_some_and(|me| *me.queue_plays.read().unwrap())
