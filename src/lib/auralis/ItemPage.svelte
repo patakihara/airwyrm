@@ -42,7 +42,7 @@
   $: chapter = here && it ? chapterAt(it.chapters, $itemTime) : -1;
   $: left = it?.duration && it.progress ? it.duration * (1 - it.progress) : 0;
   $: about = words(it?.episode?.description);
-  $: kindName = it ? $_({ book: 'auralis.audiobook', show: 'auralis.podcast', episode: 'auralis.episode', album: 'album.type' }[it.kind]) : '';
+  $: kindName = it?.youtube ? 'YouTube' : it ? $_({ book: 'auralis.audiobook', show: 'auralis.podcast', episode: 'auralis.episode', album: 'album.type' }[it.kind]) : '';
   $: facts = !it
     ? []
     : show

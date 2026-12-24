@@ -1207,7 +1207,7 @@
                                         art={r.art}
                                         kind={r.kind}
                                         title={r.title}
-                                        meta={[$_(`auralis.${r.kind === "book" ? "audiobook" : r.kind === "show" ? "podcast" : "episode"}`), r.creators.join(", "), r.parent?.title].filter(Boolean).join(" • ")}
+                                        meta={[r.youtube ? "YouTube" : $_(`auralis.${r.kind === "book" ? "audiobook" : r.kind === "show" ? "podcast" : "episode"}`), r.creators.join(", "), r.parent?.title].filter(Boolean).join(" • ")}
                                         now={$playingKey === refKey(r.ref)}
                                         menu={() => itemMenu({ ref: r.ref, kind: r.kind as "book", show: r.kind === "episode" ? r.parent?.ref : null }, $_)}
                                         on:open={() => openSpoken(r)}
@@ -1231,6 +1231,9 @@
                 {/if}
                 {#if ownFound?.streaming === "unavailable" && ["all", "tracks"].includes(activeTab)}
                     <p class="hint">{$_("auralis.streamingUnavailable")}</p>
+                {/if}
+                {#if ownFound?.youtubeResting && ["all", "podcasts"].includes(activeTab)}
+                    <p class="hint">{$_("auralis.youtubeResting")}</p>
                 {/if}
                 {#if nothingFound}
                     <div class="no-results">

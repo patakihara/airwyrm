@@ -22,6 +22,8 @@ export interface Card {
     sub: string | null;
     art: string | null;
     progress: number | null;
+    /** A YouTube channel followed as a podcast, or one of its videos. */
+    youtube?: boolean;
 }
 
 export interface Episode {
@@ -42,7 +44,7 @@ export interface Item extends Card {
 }
 
 export interface Plan {
-    meta: { title: string; sub: string | null; art: string | null; variant: 'music' | 'spoken' };
+    meta: { title: string; sub: string | null; art: string | null; variant: 'music' | 'spoken'; youtube?: boolean };
     tracks: { url: string; mime: string; duration: number; offset: number; title?: string; sub?: string }[];
     chapters: Chapter[];
     startAt: number;
@@ -108,14 +110,18 @@ async function read<T>(path: string): Promise<T> {
 
 export const refKey = (ref: MediaRef) => `${ref.source}:${ref.id}`;
 
+/** Who something is by, said to be from YouTube where it is. */
+export const byline = (sub: string | null, youtube?: boolean) => (youtube ? ['YouTube', sub].filter(Boolean).join(' • ') : sub);
+const said = (cards: Card[]) => cards.map((card) => ({ ...card, sub: byline(card.sub, card.youtube) }));
+
 export const library = async (medium: Medium) =>
-    (await read<{ items: Card[] }>(`/api/library/${medium}?sort=title`)).items;
+    said((await read<{ items: Card[] }>(`/api/library/${medium}?sort=title`)).items);
 
 export const item = (key: string) => read<Item>(`/api/items/${encodeURIComponent(key)}`);
 
 /** What to go on with: books and episodes under way, and the next ones. */
 export const upNext = async () =>
-    (await read<{ shelves: { id: string; items: Card[] }[] }>('/api/feed')).shelves.flatMap((s) => s.items);
+    (await read<{ shelves: { id: string; items: Card[] }[] }>('/api/feed')).shelves.flatMap((s) => said(s.items));
 
 /** Why the server would not play a song from outside the library. */
 const REFUSED: Record<string, string> = {
@@ -127,6 +133,8 @@ const REFUSED: Record<string, string> = {
     not_found: 'This is no longer there',
     upstream_failed: 'The server could not get this just now',
     unsupported_format: 'This is in a format that can’t play here',
+    youtube_resting: 'YouTube isn’t letting the server in just now. Try again in a while',
+    youtube_gone: 'This video is no longer on YouTube',
     streaming_unavailable: 'Streaming is unavailable. Your own music still plays',
 };
 
@@ -173,12 +181,13 @@ export interface Found {
     creators: string[];
     parent: { ref: MediaRef; title: string } | null;
     art: string | null;
+    youtube?: boolean;
 }
 
 interface Outside { ref: RequestRef; title: string; art: string | null; status: RequestStatus | null; item: MediaRef | null }
 export interface FoundBook extends Outside { author: string | null; year: number | null; progress: number | null }
 export interface FoundAlbum extends Outside { artist: string | null; year: number | null; type: string | null; progress: number | null }
-export interface FoundShow extends Outside { host: string | null; episodes: number | null; following: boolean }
+export interface FoundShow extends Outside { host: string | null; episodes: number | null; following: boolean; youtube?: boolean }
 export interface FoundSong {
     ref: MediaRef;
     title: string;
@@ -198,6 +207,8 @@ export interface SearchAnswer {
     songs: FoundSong[];
     playlists: { name: string }[];
     streaming: 'ok' | 'unavailable';
+    /** YouTube turned the server away lately, so no channel is found or followed for now. */
+    youtubeResting?: boolean;
 }
 
 async function send<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {

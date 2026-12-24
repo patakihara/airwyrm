@@ -11,7 +11,7 @@ import {
     playTracks, queue, registerItemHooks, seek, shuffle, toggleShuffle,
 } from '$lib/stores/player';
 import { addToast } from '$lib/stores/toast';
-import { artUrl, plan, refKey, type Chapter, type Plan } from './api';
+import { artUrl, byline, plan, refKey, type Chapter, type Plan } from './api';
 import { AURALIS, streamUrl } from './paths';
 
 /** Ids above Subsonic's range, so a track never looks like one of the phone's own. */
@@ -29,7 +29,7 @@ function tracksOf(key: string, p: Plan): Track[] {
             id: trackId(new URL(t.url).pathname.split('/').slice(2).join('/')),
             path: t.url,
             title: music ? (t.title ?? p.meta.title) : part,
-            artist: t.sub ?? p.meta.sub,
+            artist: byline(t.sub ?? p.meta.sub, p.meta.youtube),
             album: p.meta.title,
             track_number: i + 1,
             duration: t.duration,
