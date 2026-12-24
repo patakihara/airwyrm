@@ -644,6 +644,8 @@ pub fn moved_back(s: &Session, entry: Entry) -> Session {
 /// The book gone back, by a seek, to `ms` in its chapter `to`, which has a new id. `gone_back_over` are the chapters
 /// after it up to the one it leaves, in order: they play again. None for a place in the chapter that is current
 /// already, which only takes the new id. A seek is no play, so history stays as it is.
+// Books do not play from this queue yet.
+#[allow(dead_code)]
 pub fn chapter_back(s: &Session, to: Entry, gone_back_over: Vec<Entry>, ms: u64, at: i64) -> Session {
     let mut next = s.clone();
     let queue = next.queues.of_mut(to.queue);

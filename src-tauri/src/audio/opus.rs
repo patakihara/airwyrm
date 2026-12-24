@@ -6,6 +6,7 @@
 //! opus_rs::OpusDecoder instead of symphonia::core::codecs::audio::AudioDecoder
 //!
 use std::fs::File;
+use std::io::{Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -157,7 +158,8 @@ fn probe_opus(
 }
 
 pub struct OpusSource {
-    pub format: Box<dyn FormatReader>,
+    /// none once it could not be opened anew for repeat-one
+    pub format: Option<Box<dyn FormatReader>>,
     pub decoder: AnyOpusDecoder,
     /// retained so seek() and the ResetRequired path in refill() can rebuild the decoder with identical parameters
     channel_mapping: Option<ChannelMappingTable>,
@@ -286,7 +288,7 @@ impl OpusSource {
         let output_gain = head.output_gain_linear();
 
         Ok(Self {
-            format,
+            format: Some(format),
             decoder,
             channel_mapping: head.channel_mapping,
             track_id,
@@ -319,7 +321,8 @@ impl OpusSource {
             tracing::warn!("[AUDIO] opus seek: invalid position {:?}", pos);
             return;
         };
-        match self.format.seek(
+        let Some(format) = self.format.as_mut() else { return };
+        match format.seek(
             SeekMode::Accurate,
             SeekTo::Time {
                 time,
@@ -354,9 +357,21 @@ impl OpusSource {
         }
     }
 
+    /// opens the container again
+    /// symphonia's WebM reader finds nothing anymore, its start included, once it has come to its end
+    fn read_anew(&mut self) {
+        let Some(format) = self.format.take() else { return };
+        let mut mss = format.into_inner();
+        match mss.seek(SeekFrom::Start(0)) {
+            Ok(_) => self.format = probe_opus("repeat-one", mss, &Hint::new()).ok(),
+            Err(e) => tracing::warn!("[AUDIO] opus repeat error: {}", e),
+        }
+    }
+
     fn refill(&mut self) -> bool {
         loop {
-            let packet = match self.format.next_packet() {
+            let Some(format) = self.format.as_mut() else { return false };
+            let packet = match format.next_packet() {
                 Ok(Some(p)) => p,
                 Ok(None) => return false,
                 Err(SymphoniaError::IoError(_)) => return false,
@@ -471,7 +486,8 @@ impl Iterator for OpusSource {
                 return Some(s * vol);
             }
             if !self.refill() {
-                if self.repeat_one {
+                if self.repeat_one && self.format.is_some() {
+                    self.read_anew();
                     self.seek(Duration::ZERO);
                     let _ = self
                         .event_tx
