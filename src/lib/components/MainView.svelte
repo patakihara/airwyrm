@@ -1225,7 +1225,7 @@
                     </div>
                 {:else if $currentView.type === "discover"}
                     <div class="view-container no-padding">
-                        {#key $currentView.album?.mbid}
+                        {#key $currentView.album?.id}
                             <MbDiscover />
                         {/key}
                     </div>

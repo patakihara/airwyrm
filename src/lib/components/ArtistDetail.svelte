@@ -14,10 +14,8 @@
         formatDuration,
         getArtistMusicBrainzInfo,
         getSimilarArtistsMb,
-        getArtistDiscographyMb,
         type MbArtistInfo,
         type MbSimilarArtist,
-        type MbDiscographyItem,
     } from "$lib/api/tauri";
     import { playTracks, currentTrack, isPlaying, togglePlay, shuffle } from "$lib/stores/player";
     import {
@@ -54,8 +52,8 @@
     import { longpress } from "$lib/actions/longpress";
     import Icon from "$lib/components/Icon.svelte";
     import EmptyState from "./EmptyState.svelte";
-    import { artUrl, session, startSignIn, type SearchAnswer } from "$lib/auralis/api";
-    import { folded, songsBy, toAskFor } from "$lib/auralis/artist";
+    import { artUrl, session, startSignIn, type FoundAlbum, type SearchAnswer } from "$lib/auralis/api";
+    import { folded, releasesOf, songsBy, toAskFor } from "$lib/auralis/artist";
     import { songTrack } from "$lib/auralis/provider";
     import { watchRequests } from "$lib/auralis/requests";
     import OutsideRows from "$lib/auralis/OutsideRows.svelte";
@@ -86,7 +84,7 @@
     let songs: SearchAnswer | null = null;
     let songsLoading = false;
     let songsError = "";
-    let discography: MbDiscographyItem[] | null = null;
+    let discography: FoundAlbum[] | null = null;
     let discoLoading = false;
     let discoError = "";
     let showAllReleases = false;
@@ -123,12 +121,12 @@
     }
 
     async function loadDiscography() {
-        if (discography || discoLoading) return;
+        if (discography || discoLoading || !$session.signed_in) return;
         const mine = shown;
         discoLoading = true;
         discoError = "";
         try {
-            const got = await getArtistDiscographyMb(artistName, mbid);
+            const got = await releasesOf(artistName);
             if (mine === shown) discography = got;
         } catch (e) {
             if (mine === shown) discoError = e instanceof Error ? e.message : String(e);
@@ -138,7 +136,8 @@
     }
 
     function openRelease(row: { title: string; art: string | null; ref: { target: { ids: Record<string, string> } } }) {
-        goToOutsideAlbum({ mbid: row.ref.target.ids.mbid, title: row.title, artist: artistName, cover_url: row.art ?? undefined });
+        const { youtubeAlbumId, mbid } = row.ref.target.ids;
+        goToOutsideAlbum({ id: youtubeAlbumId ?? mbid, title: row.title, artist: artistName, cover_url: artUrl(row.art) ?? undefined });
     }
 
     async function loadMbInfo() {

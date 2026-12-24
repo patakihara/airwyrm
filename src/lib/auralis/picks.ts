@@ -94,7 +94,7 @@ function songPicks({ songs }: PickShelf): Pick[] {
 
 const KINDS = { albums: 'album', books: 'book', podcasts: 'show' } as const;
 const openAlbum = ({ title, art, ref: { target } }: { title: string; art: string | null; ref: RequestRef }) =>
-    goToOutsideAlbum({ mbid: target.ids.mbid, title, artist: target.creator ?? '', cover_url: artUrl(art) ?? undefined });
+    goToOutsideAlbum({ id: target.ids.youtubeAlbumId ?? target.ids.mbid, title, artist: target.creator ?? '', cover_url: artUrl(art) ?? undefined });
 
 export const picks = derived([feed.value, requests, made], ([all, list, mine]): Shelf[] =>
     (all ?? []).filter((shelf) => ROWS[shelf.id]).map((shelf) => {

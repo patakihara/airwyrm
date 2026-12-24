@@ -29,7 +29,8 @@ export type ViewType =
 
 /** An album the library need not hold, as Discover opens it. */
 export interface OutsideAlbum {
-    mbid: string;
+    /** Its page on YouTube Music, or its MusicBrainz release group. */
+    id: string;
     title: string;
     artist: string;
     cover_url?: string;
@@ -171,7 +172,7 @@ currentView.subscribe(view => {
         current.id === view.id &&
         current.name === view.name &&
         current.subsonicId === view.subsonicId &&
-        current.album?.mbid === view.album?.mbid &&
+        current.album?.id === view.album?.id &&
         current.itemKey === view.itemKey) {
         return;
     }

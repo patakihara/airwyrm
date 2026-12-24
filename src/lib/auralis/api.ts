@@ -203,6 +203,12 @@ export interface FoundSong {
     availability: { kind: string; status?: RequestStatus; progress?: number };
 }
 
+export interface FoundArtist { name: string; art: string | null }
+
+/** Where a search looks. Each is asked for on its own, so none waits for another. */
+export const PARTS = ['library', 'songs', 'albums', 'artists', 'books', 'podcasts'] as const;
+export type Part = (typeof PARTS)[number];
+
 export interface SearchAnswer {
     query: string;
     results: Found[];
@@ -210,6 +216,7 @@ export interface SearchAnswer {
     albums: FoundAlbum[];
     podcasts: FoundShow[];
     songs: FoundSong[];
+    artists: FoundArtist[];
     playlists: { name: string }[];
     streaming: 'ok' | 'unavailable';
     /** YouTube turned the server away lately, so no channel is found or followed for now. */
@@ -221,6 +228,9 @@ async function send<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: u
     if (answer.status >= 200 && answer.status < 300) return answer.body;
     if (answer.body?.error === 'too_many_requests') {
         throw new Error('Too many requests are under way. Cancel one, or wait for one to finish');
+    }
+    if (answer.body?.error === 'album_unknown') {
+        throw new Error('This album can’t be requested: MusicBrainz, which downloads are found by, doesn’t have it');
     }
     throw new Error(answer.status === 404 || answer.status === 409
         ? 'It has changed on the server meanwhile'
@@ -254,9 +264,18 @@ export const topPlayed = (period: TopPeriod) => read<{ songs: TopSong[]; albums:
 /** The library's artists who have a picture. */
 export const artistPictures = async () => (await read<{ artists: { name: string; art: string }[] }>('/api/library/artists')).artists;
 
-/** `quiet` leaves no recent search on the server; `songs` asks for songs alone. */
-export const search = (q: string, { quiet = false, songs = false } = {}) =>
-    read<SearchAnswer>(`/api/search?q=${encodeURIComponent(q)}${songs ? '&kinds=track' : ''}${quiet ? '&remember=no' : ''}`);
+/** `quiet` leaves no recent search on the server; `songs` asks for songs alone, and `from` for some parts alone. */
+export const search = (q: string, { quiet = false, songs = false, from = [] as Part[] } = {}) =>
+    read<SearchAnswer>(`/api/search?q=${encodeURIComponent(q)}${songs ? '&kinds=track' : ''}${quiet ? '&remember=no' : ''}${from.map((part) => `&from=${part}`).join('')}`);
+
+/** An album from outside the library with its songs; `album` is null when the library holds it. */
+export const outsideAlbum = (id: string, title = '', artist = '') => {
+    const said = Object.entries({ title, artist }).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+    return read<{ album: FoundAlbum | null; songs: FoundSong[] }>(`/api/search/albums/${encodeURIComponent(id)}${said && `?${said}`}`);
+};
+/** An artist's albums, EPs and singles that the library lacks. */
+export const artistAlbums = async (name: string) =>
+    (await read<{ albums: FoundAlbum[] }>(`/api/search/artists/albums?name=${encodeURIComponent(name)}`)).albums;
 
 export const listRequests = () => read<{ inFlight: Request[]; needsChoice: Request[] }>('/api/requests');
 export const makeRequest = (ref: RequestRef) => send<Request>('POST', '/api/requests', { ref });

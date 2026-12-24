@@ -5,48 +5,87 @@
 import { get, writable } from 'svelte/store';
 import { addToast } from '$lib/stores/toast';
 import {
-    follow, search, session,
-    type FoundAlbum, type FoundBook, type FoundShow, type Request, type RequestMedium, type RequestRef, type SearchAnswer,
+    follow, PARTS, search, session,
+    type FoundAlbum, type FoundBook, type FoundShow, type Part, type Request, type RequestMedium, type RequestRef, type SearchAnswer,
 } from './api';
 import { ask, requests, requestFor } from './requests';
 import { loadSpoken } from './spoken';
 
 export const found = writable<SearchAnswer | null>(null);
 export const foundError = writable('');
+/** The parts of the search that have not answered yet. */
+export const finding = writable<Part[]>([]);
+
+const NOTHING: Omit<SearchAnswer, 'query'> = {
+    results: [], books: [], albums: [], podcasts: [], songs: [], artists: [], playlists: [], streaming: 'ok',
+};
+/** What each part answers with. */
+const GIVES: Record<Part, (keyof SearchAnswer)[]> = {
+    library: ['results', 'playlists'], songs: ['songs', 'streaming'], albums: ['albums'], artists: ['artists'],
+    books: ['books'], podcasts: ['podcasts', 'youtubeResting'],
+};
+/** The last searches that were answered whole, so the same words show at once. */
+const KEPT_MS = 5 * 60_000;
+const kept = new Map<string, { at: number; answer: SearchAnswer }>();
 
 let asked = '';
-let answer: Promise<SearchAnswer> | null = null;
+/** Counts the searches, so that an answer to an older one is dropped. */
+let latest = 0;
 
-/** Searches, or gives the answer there is to the same words. A search still being typed leaves no recent one. */
-export function find(text: string, { typing = false, again = false } = {}): Promise<SearchAnswer> {
-    if (answer && asked === text && !again) return answer;
+/** Searches every part at once, each shown as it comes. A search still being typed leaves no recent one. */
+export async function find(text: string, { typing = false, again = false } = {}): Promise<void> {
+    if (asked === text && !again && get(found) && !get(foundError)) return;
     asked = text;
+    const mine = ++latest;
     foundError.set('');
-    // The answer is for the words as typed, which the server trims and folds.
-    const mine = (answer = search(text, { quiet: typing || again }).then((got) => ({ ...got, query: text })));
-    if (!again) found.set(null);
-    mine.then(
-        (got) => answer === mine && found.set(got),
-        (e) => {
-            if (answer !== mine) return;
-            answer = null;
-            if (!again) foundError.set(e instanceof Error ? e.message : String(e));
-        },
-    );
-    return mine;
+    const before = kept.get(text);
+    if (before && !again && Date.now() - before.at < KEPT_MS) {
+        finding.set([]);
+        found.set(before.answer);
+        return;
+    }
+    // Asked again, what is shown stays until its part answers.
+    if (!again) {
+        found.set({ ...NOTHING, query: text });
+        finding.set([...PARTS]);
+    }
+    let whole = true;
+    await Promise.all(PARTS.map(async (part) => {
+        try {
+            const got = await search(text, { quiet: typing || again, from: [part] });
+            if (mine !== latest) return;
+            const own = Object.fromEntries(GIVES[part].map((key) => [key, got[key]]));
+            found.update((f) => f && { ...f, ...own });
+        } catch (e) {
+            whole = false;
+            if (mine === latest && !again) foundError.set(e instanceof Error ? e.message : String(e));
+        }
+        if (mine === latest) finding.update((parts) => parts.filter((one) => one !== part));
+    }));
+    const answer = get(found);
+    if (mine !== latest || !whole || !answer) return;
+    kept.delete(text);
+    kept.set(text, { at: Date.now(), answer });
+    if (kept.size > 30) kept.delete(kept.keys().next().value!);
 }
 
 export function forget(): void {
     asked = '';
-    answer = null;
+    latest++;
     found.set(null);
     foundError.set('');
+    finding.set([]);
 }
 
-const again = () => (get(found) ? find(asked, { again: true }).then(() => {}, () => {}) : Promise.resolve());
+const again = async () => {
+    kept.clear();
+    if (get(found)) await find(asked, { again: true });
+};
 
 session.subscribe((s) => {
-    if (!s.signed_in) forget();
+    if (s.signed_in) return;
+    kept.clear();
+    forget();
 });
 
 // A request that leaves the list is done or cancelled, so what was found has changed.
@@ -69,7 +108,8 @@ export async function request(row: string, act: () => Promise<Request | null>): 
     if (got.status === 'inLibrary') await Promise.all([again(), loadSpoken('podcasts')]);
 }
 
-export const rowOf = (ref: RequestRef) => JSON.stringify(ref.target.ids);
+/** An album's row stays the same when the server learns more of its ids. */
+export const rowOf = ({ target: { ids } }: RequestRef) => ids.youtubeAlbumId ?? JSON.stringify(ids);
 export const askFor = (ref: RequestRef) => request(rowOf(ref), () => ask(ref));
 
 export async function setFollow(show: FoundShow): Promise<void> {

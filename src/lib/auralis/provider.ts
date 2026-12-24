@@ -4,10 +4,9 @@
  */
 import type { Track } from '$lib/api/tauri';
 import {
-    globalProviders, type MetadataProvider, type MetadataSearchResult, type StreamProvider,
+    globalProviders, type MetadataAlbumItem, type MetadataProvider, type MetadataSearchResult, type MetadataTrackItem, type StreamProvider,
 } from '$lib/plugins/providers';
-import { artUrl, refKey, search, session, type FoundSong } from './api';
-import { find } from './found';
+import { artUrl, outsideAlbum, refKey, search, session, type FoundSong } from './api';
 import { artPath, AURALIS, streamUrl, trackPath } from './paths';
 
 const NAME = 'Auralis';
@@ -39,29 +38,43 @@ export function songTrack(song: FoundSong): Track {
     } as Track;
 }
 
+const trackItem = (s: FoundSong): MetadataTrackItem => ({
+    id: refKey(s.ref), external_id: refKey(s.ref), title: s.title, artist: s.artists.join(', '), duration: s.duration,
+    album: s.album ?? undefined, cover_url: artPath(s.art) ?? undefined, source_type: AURALIS, provider_id: AURALIS,
+});
+
+/** An album from outside the library as Discover shows one, and what asks for it, unless the library holds it. */
+export async function albumPage(id: string, title?: string, artist?: string) {
+    const { album, songs } = await outsideAlbum(id, title, artist);
+    const page: MetadataAlbumItem = {
+        id, title: album?.title ?? title ?? '', artist: album?.artist ?? artist ?? '', year: album?.year ?? undefined,
+        release_type: album?.type ?? undefined, cover_url: artUrl(album?.art ?? null) ?? undefined,
+        source_type: AURALIS, provider_id: AURALIS,
+        tracks: songs.map((song, i) => ({ ...trackItem(song), track_number: i + 1 })),
+    };
+    return { page, ref: album?.ref ?? null };
+}
+
 const metadata: MetadataProvider = {
     id: AURALIS,
     name: NAME,
     async search(query, type = 'all'): Promise<MetadataSearchResult> {
-        const got = await find(query, { typing: true });
         const all = type === 'all';
+        const got = await search(query, { quiet: true, from: all ? ['songs', 'albums'] : [type === 'album' ? 'albums' : 'songs'] });
         return {
             tracks: all || type === 'track'
-                ? got.songs.map((s) => ({
-                    id: refKey(s.ref), external_id: refKey(s.ref), title: s.title, artist: s.artists.join(', '),
-                    album: s.album ?? undefined, cover_url: artPath(s.art) ?? undefined, source_type: AURALIS, provider_id: AURALIS,
-                }))
+                ? got.songs.map(trackItem)
                 : [],
-            // An album's page is MusicBrainz's, whose id for it is what the server requests it by.
             albums: all || type === 'album'
                 ? got.albums.map((a) => ({
-                    id: a.ref.target.ids.mbid ?? a.title, title: a.title, artist: a.artist ?? '', year: a.year ?? undefined,
-                    release_type: a.type ?? undefined, cover_url: artUrl(a.art) ?? undefined, source_type: AURALIS, provider_id: 'musicbrainz',
+                    id: a.ref.target.ids.youtubeAlbumId ?? a.ref.target.ids.mbid ?? a.title, title: a.title, artist: a.artist ?? '', year: a.year ?? undefined,
+                    release_type: a.type ?? undefined, cover_url: artUrl(a.art) ?? undefined, source_type: AURALIS, provider_id: AURALIS,
                 }))
                 : [],
             artists: [],
         };
     },
+    getAlbum: async (id) => (await albumPage(id)).page,
 };
 
 const plain = (s: string) => s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/\(.*?\)|\[.*?\]/g, ' ')

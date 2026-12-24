@@ -54,14 +54,15 @@
         type ResolvedHistoryEntry,
     } from "$lib/stores/search";
     import { goBack, goToItem, goToPlaylistDetail, goToRequests } from "$lib/stores/view";
-    import { refKey, session, startSignIn, type Found, type RequestRef } from "$lib/auralis/api";
-    import { askFor, find, forget, found, foundError, made, outside, rowOf } from "$lib/auralis/found";
+    import { artUrl, refKey, session, startSignIn, type Found, type Part, type RequestRef } from "$lib/auralis/api";
+    import { askFor, find, forget, found, foundError, finding, made, outside, rowOf } from "$lib/auralis/found";
     import { songsBy } from "$lib/auralis/artist";
-    import { songTrack } from "$lib/auralis/provider";
+    import { albumPage, songTrack } from "$lib/auralis/provider";
     import { playingKey } from "$lib/auralis/play";
     import { requestFor, requests, statusWords, watchRequests } from "$lib/auralis/requests";
     import { itemMenu, playCard } from "$lib/auralis/spoken";
     import ItemRow from "$lib/auralis/ItemRow.svelte";
+    import Finding from "$lib/auralis/Finding.svelte";
     import OutsideRows from "$lib/auralis/OutsideRows.svelte";
     import SongRows from "$lib/auralis/SongRows.svelte";
 
@@ -246,7 +247,7 @@
         // The library answers at once; what is outside it, when typing pauses.
         searchQuery.set(searchInput.trim());
         if (!searchInput.trim()) resetSearch();
-        else searchTimer = setTimeout(() => executeSearch(true), 450);
+        else searchTimer = setTimeout(() => executeSearch(true), 300);
     }
 
     function resetSearch() {
@@ -291,20 +292,24 @@
     };
     const TOP = 5;
 
-    $: if (withAuralis && $found && albumResults.some((a) => a.source_type === "musicbrainz")) {
-        albumResults = albumResults.filter((a) => a.source_type !== "musicbrainz");
-    }
-
     $: withAuralis = $session.signed_in && (selectedProviderId === "all" || selectedProviderId === "auralis");
+    /** The providers whose rows Auralis does not have already. */
+    $: plugins = selectedProviderId !== "all" ? [] : activeMetadataProviders.map((p) => p.id).filter((id) => id !== "auralis" && id !== "musicbrainz");
     $: ownFound = withAuralis ? $found : null;
+    $: waiting = new Set(withAuralis ? $finding : []);
+    $: ownArtists = (ownFound?.artists ?? []).map((a): MetadataArtistItem => ({ id: a.name, name: a.name, avatar_url: artUrl(a.art) ?? undefined }));
+    $: shownArtists = [...ownArtists, ...artistResults].filter((a, i, all) => all.findIndex((b) => b.name === a.name) === i);
+    const PART: Partial<Record<Tab, Part>> = { tracks: "songs", albums: "albums", artists: "artists", books: "books", podcasts: "podcasts" };
     $: ownSpoken = (ownFound?.results ?? []).filter((r) => SPOKEN[activeTab].includes(r.kind));
     $: ownMusic = LIBRARY_SECTIONS.some((key) => !HIDDEN[activeTab].includes(key) && $searchResults[key].length > 0);
-    $: findingMore = searchState === "loading" || (withAuralis && !$found && !$foundError && !!lastQuery);
+    // On the page of everything each section says for itself that it is still looking.
+    $: findingMore = (withAuralis ? plugins.length > 0 : true) && searchState === "loading"
+        || (activeTab !== "all" && waiting.has(PART[activeTab]!));
     $: nothingFound =
-        searchState === "done" && !findingMore && !$foundError && !ownMusic && ownSpoken.length === 0 &&
+        searchState === "done" && !findingMore && waiting.size === 0 && !$foundError && !ownMusic && ownSpoken.length === 0 &&
         (!["all", "tracks"].includes(activeTab) || (!ownFound?.songs.length && trackResults.length === 0)) &&
         (!["all", "albums"].includes(activeTab) || (!ownFound?.albums.length && albumResults.length === 0)) &&
-        (!["all", "artists"].includes(activeTab) || artistResults.length === 0) &&
+        (!["all", "artists"].includes(activeTab) || shownArtists.length === 0) &&
         (!["all", "books"].includes(activeTab) || !ownFound?.books.length) &&
         (!["all", "podcasts"].includes(activeTab) || !ownFound?.podcasts.length);
 
@@ -315,9 +320,8 @@
 
     function openRequestable(row: { title: string; art: string | null; ref: RequestRef }) {
         addQueryToHistory(lastQuery);
-        const mbid = row.ref.target.ids.mbid;
-        const meta = albumResults.find((a) => a.id === mbid);
-        navigateToAlbum(mbid, row.title, row.ref.target.creator || undefined, "musicbrainz", meta?.cover_url);
+        const { youtubeAlbumId, mbid } = row.ref.target.ids;
+        navigateToAlbum(youtubeAlbumId ?? mbid, row.title, row.ref.target.creator || undefined, "auralis", artUrl(row.art) ?? undefined);
     }
 
     function pickHistory(entry: ResolvedHistoryEntry) {
@@ -327,12 +331,8 @@
     }
 
     // The album whose page is open, as something to request: just as the search gave it, or by its MusicBrainz id.
-    $: albumRef = ((): RequestRef | null => {
-        const album = currentAlbumDetail;
-        if (!$session.signed_in || !album || !/^[0-9a-f-]{36}$/i.test(album.id)) return null;
-        return $found?.albums.find((a) => a.ref.target.ids.mbid === album.id)?.ref
-            ?? { medium: "album", target: { title: album.title, creator: album.artist || null, ids: { mbid: album.id } } };
-    })();
+    /** What asks for the album shown; none when the library holds it. */
+    let albumRef: RequestRef | null = null;
     $: albumOwned = !!currentAlbumDetail && $libraryAlbums.some(
         (a) => a.name.toLowerCase() === currentAlbumDetail!.title.toLowerCase()
             && (a.artist ?? "").toLowerCase() === currentAlbumDetail!.artist.toLowerCase(),
@@ -372,7 +372,7 @@
         searchState = "loading";
         errorMsg = "";
         searchQuery.set(q);
-        if (withAuralis) void find(q, { typing: typing === true }).catch(() => {});
+        if (withAuralis) void find(q, { typing: typing === true });
         // MusicBrainz knows every album there is: without anything to play or request them by, they are no use here.
         if (!$session.signed_in && activeStreamProviders.length === 0) {
             trackResults = [];
@@ -392,20 +392,22 @@
                         ? "artist"
                         : "all";
 
-            const res = await globalProviders.searchProviderMetadata(
-                selectedProviderId,
-                q,
-                searchType,
-                1,
+            // Auralis finds what MusicBrainz would, sooner, and shows it by itself: only a plugin's rows are missing.
+            const answers = await Promise.all(
+                (withAuralis ? plugins : [selectedProviderId]).map((id) =>
+                    globalProviders.searchProviderMetadata(id, q, withAuralis ? "all" : searchType, 1),
+                ),
             );
+            const res = {
+                tracks: answers.flatMap((one) => one.tracks || []),
+                albums: answers.flatMap((one) => one.albums || []),
+                artists: answers.flatMap((one) => one.artists || []),
+            };
 
             if (q !== lastQuery) return;
-            // Auralis's own have rows with their requests, and its albums are MusicBrainz's already.
-            trackResults = (res.tracks || []).filter((t) => t.source_type !== "auralis");
-            albumResults = (res.albums || []).filter(
-                (a) => a.source_type !== "auralis" && !(withAuralis && $found && a.source_type === "musicbrainz"),
-            );
-            artistResults = res.artists || [];
+            trackResults = res.tracks;
+            albumResults = res.albums;
+            artistResults = res.artists;
             searchState = "done";
         } catch (e) {
             if (q !== lastQuery) return;
@@ -418,8 +420,8 @@
     function switchTab(tab: Tab) {
         if (tab === activeTab) return;
         activeTab = tab;
-        // Books and podcasts are in the answer there is.
-        if (searchInput.trim().length >= 2 && tab !== "books" && tab !== "podcasts") {
+        // Auralis's answer is for every tab.
+        if (searchInput.trim().length >= 2 && !withAuralis) {
             executeSearch();
         }
     }
@@ -484,14 +486,36 @@
         if (name) goToArtistDetail(name, meta?.provider_id === "musicbrainz" ? meta.id : undefined);
     }
 
+    const OUTSIDE_ID = /^(?:MPREb_[\w-]+|[0-9a-f-]{36})$/i;
+
     async function loadAlbum(entry: NavAlbum) {
+        const opened = entry;
+        const gone = () => currentNav !== opened;
         currentAlbumDetail = null;
+        albumRef = null;
         albumLoading = true;
         try {
+            if ($session.signed_in && OUTSIDE_ID.test(entry.albumId)) {
+                try {
+                    const { page, ref } = await albumPage(entry.albumId, entry.title, entry.artist);
+                    if (gone()) return;
+                    albumRef = ref;
+                    currentAlbumDetail = { ...page, cover_url: page.cover_url || entry.cover_url };
+                    return;
+                } catch (e) {
+                    // An album only MusicBrainz knows has no songs to play, but it can be asked for.
+                    if (gone()) return;
+                    if (!entry.albumId.startsWith("MPREb_")) {
+                        albumRef = { medium: "album", target: { title: entry.title ?? "", creator: entry.artist || null, ids: { mbid: entry.albumId } } };
+                        entry = { ...entry, providerId: "musicbrainz" };
+                    }
+                }
+            }
             const data = await globalProviders.getAlbum(
                 entry.albumId,
                 entry.providerId,
             );
+            if (gone()) return;
             if (data) {
                 currentAlbumDetail = {
                     ...data,
@@ -519,7 +543,7 @@
                 tracks: [],
             };
         } finally {
-            albumLoading = false;
+            if (!gone()) albumLoading = false;
         }
     }
 
@@ -619,8 +643,7 @@
     $: nativeSearchAlbums = albumResults.map((a) => toNativeAlbum(a));
     $: nativeSearchTopAlbums = nativeSearchAlbums.slice(0, 6);
     // One card per name: the grid keys its cards by it.
-    $: nativeSearchArtists = artistResults
-        .filter((a, i) => artistResults.findIndex((b) => b.name === a.name) === i)
+    $: nativeSearchArtists = shownArtists
         .map((a) => toNativeArtist(a));
     $: nativeSearchTopArtists = nativeSearchArtists.slice(0, 6);
     $: nativeAlbumTracks = (currentAlbumDetail?.tracks || []).map((t) =>
@@ -932,7 +955,7 @@
         const stopWatching = watchRequests();
         if (opened) {
             navStack = [];
-            navigateToAlbum(opened.mbid, opened.title, opened.artist, "musicbrainz", opened.cover_url);
+            navigateToAlbum(opened.id, opened.title, opened.artist, "auralis", opened.cover_url);
         } else if ($currentView.type === "discover" && $currentView.query) {
             searchInput = $currentView.query;
             activeTab = "all";
@@ -1081,8 +1104,8 @@
                 >
                     <Icon name="users" size={16} />
                     {$_("discover.tabArtists")}
-                    {#if artistResults.length > 0}
-                        <span class="tab-badge">{artistResults.length}</span>
+                    {#if shownArtists.length > 0}
+                        <span class="tab-badge">{shownArtists.length}</span>
                     {/if}
                 </button>
                 {#if withAuralis}
@@ -1247,6 +1270,9 @@
                     <!-- OVERVIEW (ALL) TAB -->
                     {#if activeTab === "all"}
                         <!-- SONGS SECTION -->
+                        {#if waiting.has("songs")}
+                            <Finding title={$_("discover.tabSongs")} />
+                        {/if}
                         {#if ownFound?.songs.length}
                             <section class="section-block">
                                 <div class="section-header">
@@ -1290,6 +1316,9 @@
                         {/if}
 
                         <!-- ALBUMS SECTION -->
+                        {#if waiting.has("albums")}
+                            <Finding title={$_("discover.tabReleases")} />
+                        {/if}
                         {#if ownFound?.albums.length}
                             <section class="section-block">
                                 <div class="section-header">
@@ -1334,6 +1363,9 @@
                             </section>
                         {/if}
 
+                        {#if waiting.has("books")}
+                            <Finding title={$_("auralis.audiobooks")} />
+                        {/if}
                         {#if ownFound?.books.length}
                             <section class="section-block">
                                 <div class="section-header">
@@ -1347,6 +1379,9 @@
                                 </div>
                                 <OutsideRows which="books" found={ownFound} limit={TOP} />
                             </section>
+                        {/if}
+                        {#if waiting.has("podcasts")}
+                            <Finding title={$_("auralis.podcasts")} />
                         {/if}
                         {#if ownFound?.podcasts.length}
                             <section class="section-block">
@@ -1364,7 +1399,10 @@
                         {/if}
 
                         <!-- ARTISTS SECTION -->
-                        {#if artistResults.length > 0}
+                        {#if waiting.has("artists")}
+                            <Finding title={$_("discover.tabArtists")} />
+                        {/if}
+                        {#if shownArtists.length > 0}
                             <section class="section-block">
                                 <div class="section-header">
                                     <h2>{$_("discover.tabArtists")}</h2>
@@ -1374,7 +1412,7 @@
                                     >
                                         {$_("discover.showAllCount", {
                                             values: {
-                                                count: artistResults.length,
+                                                count: shownArtists.length,
                                             },
                                         })}
                                         <Icon name="arrow-right" size={14} />
@@ -1428,7 +1466,7 @@
 
                         <!-- ARTISTS ONLY TAB -->
                     {:else if activeTab === "artists"}
-                        {#if artistResults.length > 0}
+                        {#if shownArtists.length > 0}
                             <ArtistGrid
                                 artists={nativeSearchArtists}
                                 externalScroll={true}
