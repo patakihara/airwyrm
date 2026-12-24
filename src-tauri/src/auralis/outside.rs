@@ -2,19 +2,23 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
+use serde_json::{Value, json};
 use tauri::{Emitter, Manager, State};
 use tokio::sync::oneshot;
 
-use super::library::{TRACK, stream_url};
+use super::library::{COVER, TRACK, stream_url};
 use super::line::{Entry, Media, QueueType};
 use super::plays::{Play, Told};
-use super::queue::{Adopted, Effect, Event, Handed, Snapshot, Song, Sound, Tap, World};
+use super::queue::{Adopted, CRASHED, Effect, Event, Handed, Snapshot, Song, Sound, Tap, World};
+use super::remote::Sign;
 use super::shell::{self, Message, Outside, Who};
-use super::{Auralis, auralis};
+use super::{Auralis, auralis, media_base};
+use crate::android_auto::{resolve_leaf, resolve_playback_context};
 use crate::audio::worker::AudioCommand;
 use crate::audio::{AudioEvent, PlaybackStateSync};
 use crate::db::{Database, models::Track, queries};
@@ -73,6 +77,18 @@ pub(super) struct Here {
     db: Option<Connection>,
     /// By the path that plays.
     cached: HashMap<String, Cached>,
+    /// What the library knows of the song shown last outside the page.
+    looks: Option<(Media, Looks)>,
+}
+
+/// What a song has for an album and a cover.
+#[derive(Clone, Default)]
+struct Looks {
+    album: Option<String>,
+    /// A file on this device.
+    file: Option<String>,
+    /// An address, or a cover that `cover_path` knows.
+    cover: Option<String>,
 }
 
 /// A song's file on this device, if there is one.
@@ -140,6 +156,43 @@ fn song_of(db: &Connection, what: &str) -> rusqlite::Result<Option<Song>> {
     Ok(song.optional()?.flatten())
 }
 
+/// How the library has the song `key` look. One saved on this device comes first.
+fn looks_of(db: &Connection, key: &str, is_there: impl Fn(&str) -> bool) -> rusqlite::Result<Option<Looks>> {
+    let mut row = db.prepare_cached(
+        "SELECT t.album, t.track_cover_path, a.art_path, t.cover_url
+         FROM tracks t LEFT JOIN albums a ON a.id = t.album_id
+         WHERE t.external_id = ?1 ORDER BY t.local_src IS NULL, t.id LIMIT 1",
+    )?;
+    let there = |path: Option<String>| path.filter(|path| is_there(path));
+    row.query_row(params![key], |row| {
+        Ok(Looks { album: row.get(0)?, file: there(row.get(1)?).or(there(row.get(2)?)), cover: row.get(3)? })
+    })
+    .optional()
+}
+
+/// Where on the server a cover of the library's is, as `coverPath` on the page has it.
+fn cover_path(cover: &str) -> Option<String> {
+    let of = cover.strip_prefix(COVER)?;
+    Some(if of.starts_with('/') { of.into() } else { format!("/api/media/{of}/art") })
+}
+
+/// The album of the library's song `track` as songs of Auralis, and which of them that is. None when there is one that
+/// Auralis cannot name.
+fn album_with(db: &Connection, track: i64) -> rusqlite::Result<Option<(Vec<Song>, usize)>> {
+    let Some(track) = resolve_leaf(db, &format!("track:{track}"))? else { return Ok(None) };
+    let (tracks, from) = resolve_playback_context(db, &track)?;
+    let songs = tracks.into_iter().map(|track| {
+        Some(Song {
+            media: named(track.external_id.as_deref()?)?,
+            title: track.title.unwrap_or_default(),
+            sub: track.artist,
+            duration: track.duration.map(f64::from),
+            art: track.cover_url.as_deref().and_then(cover_path),
+        })
+    });
+    Ok(songs.collect::<Option<Vec<_>>>().map(|songs| (songs, from)))
+}
+
 /// The song `key` as Auralis names it. A book, an episode, or another server's song is none.
 fn named(key: &str) -> Option<Media> {
     let (source, id) = key.split_once(':').filter(|(_, id)| !id.contains('#'))?;
@@ -195,7 +248,24 @@ impl Here {
         if let Err(e) = &db {
             tracing::error!("[AURALIS] the queue finds no files on this device: {e}");
         }
-        Here { me, db: db.ok(), cached: HashMap::new() }
+        Here { me, db: db.ok(), cached: HashMap::new(), looks: None }
+    }
+
+    /// `sign` with what the library knows of its song, and a cover that can be loaded without the page.
+    fn dressed(&mut self, sign: Sign) -> Sign {
+        if self.looks.as_ref().is_none_or(|(media, _)| *media != sign.media) {
+            let looks = self.db.as_ref().map(|db| looks_of(db, &sign.media.key(), |path| Path::new(path).exists()));
+            let looks = looks.and_then(|looks| looks.inspect_err(|e| tracing::warn!("[AURALIS] {e}")).ok()).flatten();
+            self.looks = Some((sign.media.clone(), looks.unwrap_or_default()));
+        }
+        let Looks { album, file, cover } = self.looks.as_ref().map(|(_, looks)| looks.clone()).unwrap_or_default();
+        let on_server = |path: String| format!("{}{path}", media_base(&self.me.saved()));
+        let art = file.map(|file| format!("file://{file}")).or_else(|| match (sign.art, cover) {
+            (Some(path), _) if path.starts_with('/') => Some(on_server(path)),
+            (_, Some(cover)) => cover_path(&cover).map(on_server).or(Some(cover)),
+            (art, None) => art,
+        });
+        Sign { album, art, ..sign }
     }
 
     /// Has the audio cache keep a stream that is about to be opened, and notes that a file of it is in use.
@@ -260,9 +330,13 @@ impl Outside for Here {
             self.use_cache(sound);
         }
         let Some(engine) = self.me.app.try_state::<PlaybackStateSync>() else { return };
+        let plays = matches!(effect, Effect::Play { .. } | Effect::Resume);
         for command in commands(effect) {
             if let Err(e) = engine.send(command) {
                 tracing::error!("[AURALIS] the engine is gone: {e}");
+                if plays {
+                    return super::engine_crashed(format!("{CRASHED}. Start the app again"));
+                }
             }
         }
     }
@@ -291,9 +365,40 @@ impl Outside for Here {
         let _ = self.me.app.emit("auralis-queue", shown);
     }
 
+    fn sign(&mut self, sign: Option<Sign>) {
+        let sign = sign.map(|sign| self.dressed(sign));
+        if !self.me.desk.elsewhere.load(Relaxed) {
+            tell(sign.map_or_else(|| json!({ "type": "hide" }), |sign| json!({ "type": "show", "sign": sign })));
+        }
+    }
+
+    fn takes_presses(&self, takes: bool) {
+        self.me.desk.is_page_s.store(!takes, Relaxed);
+    }
+
+    fn album_with(&mut self, track: i64) -> Option<(Vec<Song>, usize)> {
+        album_with(self.db.as_ref()?, track).inspect_err(|e| tracing::warn!("[AURALIS] {e}")).ok()?
+    }
+
+    fn play_as_own(&self, track: i64) {
+        tell(json!({ "type": "playTrack", "id": format!("track:{track}") }));
+    }
+
+    fn took_back(&self) {
+        let _ = self.me.app.emit("auralis-queue-taken", ());
+    }
+
     fn heard(&self, play: Play, over: bool) {
         let _ = self.me.plays.send(if over { Told::Over(play) } else { Told::Playing(play) });
     }
+}
+
+/// Has Android show something, or play a song the old way. Elsewhere the page does all that.
+fn tell(what: Value) {
+    #[cfg(target_os = "android")]
+    super::android::tell(&what.to_string());
+    #[cfg(not(target_os = "android"))]
+    let _ = what;
 }
 
 // ── What the page asks ──────────────────────────────────────────────────────
@@ -436,6 +541,47 @@ mod tests {
         for unknown in ["/music/own.mp3", "subsonic://1", "/music/book.mp3", "/nowhere"] {
             assert_eq!(of(unknown), None);
         }
+    }
+
+    #[test]
+    fn the_album_and_the_cover_shown_outside_the_page_are_the_library_s() {
+        let conn = database();
+        conn.execute_batch(
+            "INSERT INTO albums (id, name, artist, art_path) VALUES (1, 'One', 'Her', '/covers/1.jpg');
+             UPDATE tracks SET album = 'One', album_id = 1, cover_url = 'auralis-cover://jellyfin:one' WHERE id IN (1, 3);
+             UPDATE tracks SET track_cover_path = '/covers/c.jpg' WHERE id = 3;",
+        )
+        .unwrap();
+        let of = |key: &str| looks_of(&conn, key, |_| true).unwrap().map(|looks| (looks.album, looks.file));
+        let looks = |file: &str| Some((Some("One".to_string()), Some(file.to_string())));
+        assert_eq!(of("jellyfin:a"), looks("/covers/1.jpg"));
+        assert_eq!(of("jellyfin:c"), looks("/covers/c.jpg"));
+        assert_eq!(of("ytmusic:abc"), None);
+        let gone = looks_of(&conn, "jellyfin:a", |_| false).unwrap().unwrap();
+        assert_eq!(gone.file, None);
+        assert_eq!(cover_path(&gone.cover.unwrap()).as_deref(), Some("/api/media/jellyfin:one/art"));
+        assert_eq!(cover_path("auralis-cover:///api/x/art").as_deref(), Some("/api/x/art"));
+        assert_eq!(cover_path("https://elsewhere/art"), None);
+    }
+
+    #[test]
+    fn a_song_tapped_in_a_car_comes_with_its_album_when_auralis_can_name_all_of_it() {
+        let conn = database();
+        conn.execute_batch(
+            "INSERT INTO albums (id, name) VALUES (1, 'One'), (2, 'Two');
+             UPDATE tracks SET album_id = 1, track_number = id WHERE id IN (1, 3);
+             INSERT INTO tracks (id, path, title, content_hash, external_id, album_id) VALUES
+               (5, '/music/own.mp3', 'own', '5', NULL, 2), (6, 'auralis://jellyfin:d', 'd', '6', 'jellyfin:d', 2);",
+        )
+        .unwrap();
+        let of = |track: i64| {
+            let (songs, from) = album_with(&conn, track).unwrap()?;
+            Some((songs.iter().map(|song| song.title.clone()).collect::<Vec<_>>().join(" "), from))
+        };
+        assert_eq!(of(3), Some(("a c".into(), 1)));
+        // A song of no album comes alone.
+        assert_eq!(of(2), Some(("b".into(), 0)));
+        assert_eq!((of(5), of(6), of(99)), (None, None, None));
     }
 
     #[test]

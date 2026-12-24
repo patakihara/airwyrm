@@ -232,6 +232,11 @@ impl Log {
         Then::GoOn
     }
 
+    /// The server may be there again, and is not left alone for long at first.
+    pub fn try_anew(&mut self) {
+        self.tries = 0;
+    }
+
     /// How long to leave the server alone.
     pub fn wait(&mut self) -> Then {
         let wait = FIRST_WAIT * 2u32.pow(self.tries.min(8));

@@ -9,7 +9,7 @@
  */
 import { get } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
-import { submitLastfmNowPlaying, submitListenbrainzListen, type Track } from '$lib/api/tauri';
+import { isAndroid, submitLastfmNowPlaying, submitListenbrainzListen, type Track } from '$lib/api/tauri';
 import { recordRecentPlayContext, recordTrackPlay } from '$lib/stores/activity';
 import { loadPersistedState, savePersistedState, type PersistedState } from '$lib/stores/persist';
 import {
@@ -24,6 +24,7 @@ import {
 } from '$lib/stores/player/media-session';
 import { _scrobblePrev, adoptPlayback, broadcastState, syncPlayerQueue } from '$lib/stores/player/playback';
 import { _startReckoning, _stopReckoning } from '$lib/stores/player/reckoning';
+import { isOnline } from '$lib/stores/network';
 import { appSettings } from '$lib/stores/settings';
 import { expireTimer, sleepTimerMode, stopAfterCurrentTrack } from '$lib/stores/sleepTimer';
 import { addToast } from '$lib/stores/toast';
@@ -32,8 +33,8 @@ import { dropFromAside, dropFromOwn, dropOwnAside, hold, setOwnAside, toPlay, ty
 import { queueOwned, registerQueueOwner, type QueueOwner } from './owner';
 import { coverPath, isCover } from './paths';
 import {
-    handedOver, handOver, libraryTracks, onSnapshot, readSnapshot, setAside, setLoudness, tap, type Handed, type Repeat,
-    type Row, type Snapshot, type Song, type Tap,
+    handedOver, handOver, libraryTracks, onSnapshot, onTaken, readSnapshot, sayOnline, setAside, setElsewhere, setLoudness,
+    tap, type Handed, type Repeat, type Row, type Snapshot, type Song, type Tap,
 } from './player';
 import { songTrack } from './provider';
 
@@ -563,7 +564,7 @@ const auralis: QueueOwner = {
     },
     dismissPlayer() {
         dismissed = true;
-        void tap({ type: 'pause' });
+        void tap({ type: 'stop' });
         hide();
     },
     toggleShuffle: () => void tap({ type: 'shuffle', on: !get(shuffle) }),
@@ -699,10 +700,23 @@ export async function initAuralisQueue(): Promise<void> {
             console.error('[Auralis] The queue could not be read:', e);
         }
     });
+    void onTaken(() => {
+        if (!lent) return;
+        dropOwnAside();
+        takeBack();
+    });
+    let wasOnline = true;
+    if (!isAndroid()) isOnline.subscribe((on) => {
+        if (on && !wasOnline) void sayOnline().catch((e) => console.warn('[Auralis] The network’s return was not passed on:', e));
+        wasOnline = on;
+    });
     let away = false;
     activeBackend.subscribe((backend) => {
         const isBack = away && backend !== 'remote';
-        away = backend === 'remote';
+        if (away !== (backend === 'remote')) {
+            away = !away;
+            void setElsewhere(away).catch((e) => console.warn('[Auralis] The other device did not get the buttons:', e));
+        }
         if (!isBack || !get(queueOwned)) return;
         drawn = null;
         draw();

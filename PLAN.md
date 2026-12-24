@@ -135,6 +135,15 @@ Each step from 8 on waits for a yes.
   next song, or finishes a change to it that has begun, then Audion's queue is filled, then it has the engine. What is
   tapped meanwhile is done after. Songs in Audion's queue that Auralis can name are still told, from what the engine plays,
   and the others never are. When that queue runs out, Autoplay goes on with Auralis's picks.
+- **While Auralis's queue has the engine, it has everything outside the page too,** also when Android stopped the page.
+  `auralis/remote.rs` names the buttons of the notification, the lock screen, a headset and a car, a call or another app
+  that takes the sound, and unplugged headphones, and says what is shown there. `MediaNotificationService.kt` asks
+  `AuralisPlayer.kt` first for each of them, and goes the old way if the queue does not take it. The page writes no
+  notification then. A song tapped in a car plays with its album from Auralis's queue, unless that cannot name all of it.
+  When the network returns, what waits for the server is sent at once. Books play the old way still: `is_page_s` says so,
+  and Next and Back by seconds are in `remote.rs` for when they move over. While the page controls another device, that has
+  the buttons.
+- **On the desktop the page has the media controls,** whichever queue plays.
 - **Audion keeps only its own queue over a restart,** as the app keeps Auralis's. Its music is set aside while a book plays
   (`own.ts`), and `bringOwnBack` puts it back, which nothing asks for yet. Signing out leaves in it only what is the phone's.
   The queue it had when Auralis's was first switched on goes to Auralis, if that can name all of it.

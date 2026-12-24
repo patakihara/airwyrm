@@ -607,6 +607,7 @@ pub fn audio_seek(seconds: f64, state: State<'_, PlaybackStateSync>) -> Result<(
 
 #[tauri::command]
 pub fn audio_set_volume(volume: f32, state: State<'_, PlaybackStateSync>) -> Result<(), String> {
+    crate::auralis::volume_is(volume);
     state.send(AudioCommand::SetVolume(volume))
 }
 

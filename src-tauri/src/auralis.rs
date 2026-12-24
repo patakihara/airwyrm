@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
 
+#[cfg(target_os = "android")]
+mod android;
 mod files;
 pub mod library;
 mod line;
@@ -33,6 +36,7 @@ mod log;
 pub mod outside;
 pub mod plays;
 mod queue;
+mod remote;
 mod shell;
 
 use files::write_private;
@@ -105,7 +109,13 @@ pub(crate) struct Auralis {
     /// Whether that plays now, and Audion's own player may not. Held while Audion's tells the engine something.
     queue_plays: RwLock<bool>,
     loudness: Mutex<outside::Loudness>,
+    desk: remote::Desk,
 }
+
+/// How loud the engine was told to be, as the bits of a number.
+static VOLUME: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+/// How loud it is while another app speaks, as a part of that: a slider at 0.3 on the page.
+const DUCKED: f32 = 0.3 * 0.3 * 0.3;
 
 static AURALIS: OnceLock<Auralis> = OnceLock::new();
 
@@ -323,6 +333,7 @@ pub fn start(app: &AppHandle) {
         // Audion's player is not to start anything before this one has looked.
         queue_plays: RwLock::new(saved.owns_queue()),
         loudness: Mutex::default(),
+        desk: remote::Desk::default(),
         app: app.clone(),
         file,
         saved: Mutex::new(saved),
@@ -555,6 +566,8 @@ struct Tracker {
     lengths: HashMap<String, f64>,
     /// What the player of Auralis's queue was told that plays: by which player, its path, when, and whether it moved.
     queued: Option<(Player, String, Instant, bool)>,
+    /// How fast the engine was last said to play.
+    speed: f64,
 }
 
 struct Now {
@@ -731,6 +744,12 @@ impl Tracker {
 }
 
 impl Auralis {
+    /// Whether the engine is there to be told.
+    fn set_volume(&self, volume: f32) -> bool {
+        let engine = self.app.try_state::<crate::audio::PlaybackStateSync>();
+        engine.is_some_and(|engine| engine.send(crate::audio::worker::AudioCommand::SetVolume(volume)).is_ok())
+    }
+
     fn learns(&self) -> bool {
         self.saved.lock().unwrap().learns()
     }
@@ -769,6 +788,9 @@ pub fn engine_plays(seen: Option<Seen>) {
         // That player tells of its songs itself.
         Some(seen) if queue_plays() => {
             let listened = tracker.heard(Player::Native, &seen);
+            if std::mem::replace(&mut tracker.speed, seen.speed) != seen.speed {
+                me.tell_queue(Message::Speed(seen.speed));
+            }
             me.tell_queue(Message::Engine(Event::Position { path: seen.path.into(), at: seen.position, listened }));
             None
         }
@@ -784,6 +806,64 @@ pub fn engine_says(event: &crate::audio::AudioEvent) -> bool {
         me.tell_queue(Message::Engine(event));
     }
     true
+}
+
+/// The engine broke, and has nothing any more. It may be back already.
+pub fn engine_crashed(message: String) {
+    engine_says(&crate::audio::AudioEvent::Error { message });
+}
+
+pub fn volume_is(volume: f32) {
+    VOLUME.store(volume.to_bits(), Relaxed);
+}
+
+/// Whether what is shown outside the page comes from Auralis's queue, and the page is not to change it.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn writes() -> bool {
+    AURALIS.get().is_some_and(|me| me.desk.writes(queue_plays()))
+}
+
+/// What Android says is done outside the page, by its name in `remote.rs`. Whether that was for Auralis's queue. It is
+/// only passed on, as Android waits for the answer.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn action(name: &str) -> bool {
+    let Some(me) = AURALIS.get() else { return false };
+    let volume = f32::from_bits(VOLUME.load(Relaxed));
+    match name {
+        "duck" => me.desk.ducks(queue_plays()) && me.set_volume(volume * DUCKED),
+        "unduck" => me.desk.unducks() && me.set_volume(volume),
+        name => {
+            let Some(press) = remote::Press::read(name) else { return false };
+            let takes = me.desk.takes(press, queue_plays(), me.saved.lock().unwrap().owns_queue());
+            if takes {
+                me.tell_queue(Message::Press(press));
+            }
+            takes
+        }
+    }
+}
+
+/// The network is there again.
+fn online() {
+    let Some(me) = AURALIS.get().filter(|_| has_queue()) else { return };
+    me.tell_queue(Message::Online);
+    let _ = me.plays.send(plays::Told::Retry);
+}
+
+/// The page's word that the network is there again, where nothing else says so.
+#[tauri::command]
+pub fn auralis_online() {
+    online();
+}
+
+/// Whether the page controls another device, and shows that one outside itself.
+#[tauri::command]
+pub fn auralis_elsewhere(on: bool) -> Result<(), String> {
+    let me = auralis()?;
+    if me.desk.elsewhere.swap(on, Relaxed) != on {
+        me.tell_queue(Message::ShowAgain);
+    }
+    Ok(())
 }
 
 /// Whether music may play from Auralis's queue, now or later.

@@ -58,7 +58,7 @@ export type Tap =
     | { type: 'playList'; songs: Song[]; from: number }
     | { type: 'playNow'; song: Song }
     | { type: 'playNext' | 'addToQueue'; songs: Song[] }
-    | { type: 'next' | 'back' | 'clear' | 'play' | 'pause' }
+    | { type: 'next' | 'back' | 'clear' | 'play' | 'pause' | 'stop' }
     | { type: 'jump'; id: string; again?: number }
     | { type: 'remove'; ids: string[] }
     | { type: 'move'; id: string; before: string | null }
@@ -118,6 +118,15 @@ export const readSnapshot = () => invoke<Snapshot | null>('auralis_queue_now');
 
 export const onSnapshot = (show: (snapshot: Snapshot | null) => void) =>
     listen<Snapshot | null>('auralis-queue', ({ payload }) => show(payload));
+
+/** The player took the engine back by itself, as for a song tapped in a car. */
+export const onTaken = (then: () => void) => listen('auralis-queue-taken', then);
+
+/** Whether another device is controlled from here, which is then shown outside the page too. */
+export const setElsewhere = (on: boolean) => invoke<void>('auralis_elsewhere', { on });
+
+/** The network is there again. On Android the app hears of that by itself. */
+export const sayOnline = () => invoke<void>('auralis_online');
 
 /** The library's own tracks for these refs, those it has. */
 export const libraryTracks = (keys: string[]) => invoke<Track[]>('auralis_queue_tracks', { keys });

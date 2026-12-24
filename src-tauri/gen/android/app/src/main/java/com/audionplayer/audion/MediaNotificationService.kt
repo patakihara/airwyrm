@@ -98,6 +98,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
 
         @Synchronized
         fun stop(context: Context) {
+            AuralisPlayer.service = null
             if (starting > 0) stopsOnceStarted = true
             else context.stopService(Intent(context, MediaNotificationService::class.java))
         }
@@ -107,6 +108,15 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         private fun started(): Boolean {
             starting--
             return starting == 0 && stopsOnceStarted
+        }
+
+        /** Has Audion's own queue play a track by its id in the browse tree. */
+        fun playTrack(mediaId: String) {
+            val script = "window.__audionPlayTrackId?.('$mediaId')"
+            webViewRef?.let { it.post { it.evaluateJavascript(script, null) } }
+            // starting a track from auto's browse/search ui also starts playback
+            lastKnownIsPlaying = true
+            AudionLibraryBridge.playTrack(mediaId)
         }
     }
 
@@ -165,6 +175,8 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
             AudioManager.AUDIOFOCUS_GAIN -> {
+                AuralisPlayer.takes("unduck")
+                if (AuralisPlayer.takes("focusGained")) pausedByFocusLoss = false
                 if (isDucked) {
                     isDucked = false
                     evaluateJs("window.__audionAudioFocus?.('unduck', 1.0)")
@@ -182,7 +194,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
             AudioManager.AUDIOFOCUS_LOSS -> {
                 pausedByFocusLoss = false
                 hasAudioFocus = false
-                if (lastKnownIsPlaying) {
+                if (!AuralisPlayer.takes("focusLost") && lastKnownIsPlaying) {
                     if (webViewRef != null) {
                         evaluateJs("window.__audionMediaAction?.('pause')")
                     } else {
@@ -193,7 +205,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 abandonAppAudioFocus()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                if (lastKnownIsPlaying) {
+                if (!AuralisPlayer.takes("focusLost forNow") && lastKnownIsPlaying) {
                     pausedByFocusLoss = true
                     if (webViewRef != null) {
                         evaluateJs("window.__audionMediaAction?.('pause')")
@@ -204,7 +216,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                if (lastKnownIsPlaying && !isDucked) {
+                if (lastKnownIsPlaying && !isDucked && !AuralisPlayer.takes("duck")) {
                     isDucked = true
                     evaluateJs("window.__audionAudioFocus?.('duck', 0.3)")
                 }
@@ -217,7 +229,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
                 Log.i(TAG, "ACTION_AUDIO_BECOMING_NOISY received — pausing playback")
                 pausedByFocusLoss = false
-                if (lastKnownIsPlaying) {
+                if (!AuralisPlayer.takes("unplugged") && lastKnownIsPlaying) {
                     if (webViewRef != null) {
                         evaluateJs("window.__audionMediaAction?.('pause')")
                     } else {
@@ -328,6 +340,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
     override fun onNativeAudioEvent(json: String) {
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         handler.post {
+            if (AuralisPlayer.writes()) return@post
             try {
                 val obj = JSONObject(json)
                 when (obj.optString("type")) {
@@ -385,6 +398,45 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 Log.e(TAG, "onNativeAudioEvent: failed to parse $json", e)
             }
         }
+    }
+
+    /** Shows what Auralis's queue plays. */
+    fun show(sign: AuralisPlayer.Sign) {
+        skipsByTime = sign.skipsByTime
+        playbackSpeed = sign.speed
+        currentTitle = sign.title
+        currentArtist = sign.artist
+        currentAlbum = sign.album
+        currentIsShuffled = sign.isShuffled
+        currentRepeatMode = sign.repeatMode
+        currentDurationSecs = sign.duration
+        currentPositionSecs = sign.position()
+        lastKnownIsPlaying = sign.isPlaying
+        if (sign.isPlaying) requestAppAudioFocus()
+        updateWakeLock(sign.isPlaying)
+        if (sign.art != currentArtUrl) {
+            currentArtBitmap = null
+            if (sign.art == null) currentArtUrl = null
+        }
+        applyNotificationState(sign.art)
+    }
+
+    /** Puts away what Auralis's queue showed. A car may keep this service on, so it is shown as paused first. */
+    fun hide() {
+        lastKnownIsPlaying = false
+        updateWakeLock(false)
+        applyNotificationState(null)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stop(this)
+    }
+
+    private fun startedForAuralis(isCounted: Boolean): Int {
+        // Android wants something shown at each start
+        val sign = AuralisPlayer.sign
+        if (sign != null) show(sign) else hide()
+        if (!isCounted || !started()) return START_STICKY
+        stopSelf()
+        return START_NOT_STICKY
     }
 
     private fun applyNotificationState(artUrlOverride: String?) {
@@ -481,8 +533,11 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        AuralisPlayer.service = this
+        if (intent?.action == null && AuralisPlayer.writes()) return startedForAuralis(intent != null)
         when (intent?.action) {
             ACTION_PLAY_PAUSE -> {
+                if (AuralisPlayer.takes("playPause")) return START_STICKY
                 if (webViewRef != null) {
                     evaluateJs("window.__audionMediaAction?.('playPause')")
                 } else {
@@ -497,6 +552,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 // so this action is webview only for now
             }
             ACTION_STOP -> {
+                if (AuralisPlayer.takes("stop")) return START_NOT_STICKY
                 evaluateJs("window.__audionMediaAction?.('stop')")
                 AudionLibraryBridge.stop()
                 stopSelf()
@@ -571,6 +627,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
 
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() {
+                    if (AuralisPlayer.takes("play")) return
                     if (webViewRef != null) {
                         evaluateJs("window.__audionMediaAction?.('play')")
                     } else {
@@ -579,6 +636,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                     lastKnownIsPlaying = true
                 }
                 override fun onPause() {
+                    if (AuralisPlayer.takes("pause")) return
                     if (webViewRef != null) {
                         evaluateJs("window.__audionMediaAction?.('pause')")
                     } else {
@@ -616,27 +674,31 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                     return super.onMediaButtonEvent(mediaButtonEvent)
                 }
                 override fun onStop() {
+                    if (AuralisPlayer.takes("stop")) return
                     evaluateJs("window.__audionMediaAction?.('stop')")
                     AudionLibraryBridge.stop()
                     stopSelf()
                 }
                 override fun onSeekTo(pos: Long) {
-                    AudionLibraryBridge.seek(pos / 1000.0)
+                    if (!AuralisPlayer.takes("seek ${pos / 1000.0}")) AudionLibraryBridge.seek(pos / 1000.0)
                 }
                 override fun onSetShuffleMode(shuffleMode: Int) {
+                    val isOn = shuffleMode != PlaybackStateCompat.SHUFFLE_MODE_NONE
+                    if (AuralisPlayer.takes(if (isOn) "shuffle on" else "shuffle off")) return
                     // the frontend only exposes a toggle, not "set to this exact
                     // mode" => each tap just flips current state
                     evaluateJs("window.__audionMediaAction?.('toggleShuffle')")
-                    AudionLibraryBridge.setShuffle(shuffleMode != PlaybackStateCompat.SHUFFLE_MODE_NONE)
+                    AudionLibraryBridge.setShuffle(isOn)
                 }
                 override fun onSetRepeatMode(repeatMode: Int) {
-                    // same deal as shuffle, but cycling none -> one -> all -> none
-                    evaluateJs("window.__audionMediaAction?.('cycleRepeat')")
                     val mode = when (repeatMode) {
                         PlaybackStateCompat.REPEAT_MODE_ONE -> "one"
                         PlaybackStateCompat.REPEAT_MODE_ALL, PlaybackStateCompat.REPEAT_MODE_GROUP -> "all"
                         else -> "none"
                     }
+                    if (AuralisPlayer.takes("repeat $mode")) return
+                    // same deal as shuffle, but cycling none -> one -> all -> none
+                    evaluateJs("window.__audionMediaAction?.('cycleRepeat')")
                     AudionLibraryBridge.setRepeat(mode)
                 }
                 override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
@@ -648,10 +710,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                     if (mediaId == null || !mediaId.matches(Regex("^track:\\d+$"))) {
                         return
                     }
-                    evaluateJs("window.__audionPlayTrackId?.('$mediaId')")
-                    // starting a track from auto's browse/search ui also starts playback
-                    lastKnownIsPlaying = true
-                    AudionLibraryBridge.playTrack(mediaId)
+                    if (!AuralisPlayer.takes("play $mediaId")) playTrack(mediaId)
                 }
             })
 
@@ -738,13 +797,19 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                     val bitmap = loadBitmap(artUrl)
                     if (bitmap != null) {
                         Log.d(TAG, "Art loaded successfully: ${bitmap.width}x${bitmap.height}")
+                        // another song may have come meanwhile
+                        if (artUrl != currentArtUrl) return@launch
                         currentArtBitmap = bitmap
                         // Re-update with the loaded bitmap
                         withContext(Dispatchers.Main) {
-                            updateNotification(title, artist, album, isPlaying, isLoved, null, currentTime, duration, isShuffled, repeatMode)
+                            val sign = AuralisPlayer.sign?.takeIf { AuralisPlayer.writes() }
+                            if (sign != null) show(sign)
+                            else updateNotification(title, artist, album, isPlaying, isLoved, null, currentTime, duration, isShuffled, repeatMode)
                         }
                     } else {
                         Log.w(TAG, "Art load returned null bitmap for url: ${artUrl.take(120)}")
+                        // tried again the next time something is shown
+                        if (AuralisPlayer.writes() && artUrl == currentArtUrl) currentArtUrl = null
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "Art loading failed for url: ${artUrl.take(120)}", e)
@@ -798,7 +863,8 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val timeInfo = if (!currentTime.isNullOrEmpty() && !duration.isNullOrEmpty()) {
+        // Auralis's queue has the system count on from where the song was, and does not come by each second
+        val timeInfo = if (!AuralisPlayer.writes() && !currentTime.isNullOrEmpty() && !duration.isNullOrEmpty()) {
             "$currentTime / $duration"
         } else ""
 
@@ -908,6 +974,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
 
     /** Next or previous, which the app turns into a skip by time for a book. Without the app, that is done here. */
     private fun step(forward: Boolean) {
+        if (AuralisPlayer.takes(if (forward) "next" else "back")) return
         if (webViewRef != null) {
             evaluateJs("window.__audionMediaAction?.('${if (forward) "next" else "previous"}')")
         } else if (skipsByTime) {
@@ -928,6 +995,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
     }
 
     override fun onDestroy() {
+        if (AuralisPlayer.service === this) AuralisPlayer.service = null
         try {
             unregisterReceiver(becomingNoisyReceiver)
         } catch (_: IllegalArgumentException) {}

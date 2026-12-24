@@ -10,6 +10,8 @@
 //! What plays goes over to Audion's queue without a stop, in two steps. At `HandOver` the engine gets nothing more to
 //! follow, a change to the next song that is under way is waited for, and the page is told what it takes over. It
 //! gets that ready while the player still hears all the engine says, and at `HandedOver` the engine is Audion's.
+//!
+//! While the engine is this queue's, so are the buttons outside the page and what is shown there (`remote.rs`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -20,19 +22,22 @@ use std::time::{Duration, Instant};
 use crossbeam::channel::{self, Receiver, RecvTimeoutError, Sender};
 use reqwest::Method;
 use serde::Deserialize;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::files::{file_of, read_kept, write_private};
 use super::line::Session;
 use super::log::{self, Log, Next, SESSION};
 use super::plays::{Listens, Play};
 use super::queue::{Adopted, Effect, Event, Handed, Kept, Player, Snapshot, Song, Tap, World};
+use super::remote::{Board, Press, Sign};
 
 /// How soon a change is on the disk, and how often where the song is.
 const KEEP_CHANGE: Duration = Duration::from_secs(1);
 const KEEP_PLACE: Duration = Duration::from_secs(5);
 /// For how long a tap made before there is a session waits for it. Nobody expects music to start after that.
 const TAP_WAITS: Duration = Duration::from_secs(30);
+/// For how long what the server is still to say counts as about to play. The player gives it no longer either.
+const HOPES: Duration = Duration::from_secs(30);
 /// The wait before the session is asked for again. It doubles with each try.
 const FIRST_REST: Duration = Duration::from_secs(10);
 const LONGEST_REST: Duration = Duration::from_secs(60);
@@ -69,6 +74,17 @@ pub trait Outside: World + Send + 'static {
     /// The song that is played from `path`, if Auralis has a name for it.
     fn song_at(&mut self, path: &str) -> Option<Song>;
     fn show(&self, shown: Option<Box<Snapshot>>);
+    /// Shows this outside the page, or nothing any more. Asked only while this queue plays here, or as it ends.
+    fn sign(&mut self, sign: Option<Sign>);
+    /// Whether what is pressed outside the page is for this queue, as long as it plays here.
+    fn takes_presses(&self, takes: bool);
+    /// The songs of the album that the library's song `track` is on, and its place there. None when Auralis cannot name
+    /// them all.
+    fn album_with(&mut self, track: i64) -> Option<(Vec<Song>, usize)>;
+    /// Has Audion's queue play the library's song `track`, which this one cannot.
+    fn play_as_own(&self, track: i64);
+    /// Tells the page that this queue has the engine again, which it did not ask for.
+    fn took_back(&self);
     /// Whoever is signed in hears this song, or it is over.
     fn heard(&self, play: Play, over: bool);
 }
@@ -78,7 +94,15 @@ pub enum Message {
     /// The sign-in, or what may be told, may have changed.
     Look,
     Tap(Tap),
+    /// Of the buttons outside the page, and of the sound.
+    Press(Press),
     Engine(Event),
+    /// How fast the engine plays.
+    Speed(f64),
+    /// The network is there again.
+    Online,
+    /// Something else was shown outside the page.
+    ShowAgain,
     /// What Audion's queue has the engine play, or None once that is nothing.
     Overheard(Option<Overheard>),
     /// Audion's own queue is to play something else. Answered once this one is silent. With `clear`, no music that was
@@ -121,6 +145,8 @@ enum Word {
     Logged,
     /// Read the session after this long, in the place of a read still to come.
     Read { after: Duration },
+    /// The server may be reached again.
+    Online,
 }
 
 /// The player's thread, before it runs.
@@ -147,6 +173,20 @@ pub struct Shell<O> {
     early: Vec<(Instant, Tap)>,
     wake: Option<(Instant, u64)>,
     keep: Option<Instant>,
+    online: Arc<Notify>,
+    board: Board,
+    /// Whether the player itself put the song where it is, since that was last shown outside the page.
+    placed: bool,
+    /// Whether nobody has asked for this queue since the app started. Audion's may have been the one that played last,
+    /// which only the page knows.
+    is_new: bool,
+    /// What was shown outside the page is put away, until something plays.
+    is_away: bool,
+    /// It was paused as another app needed the sound for a moment, and goes on after that.
+    is_held: bool,
+    speed: f64,
+    /// Since when the server is to say what plays next.
+    hopes: Option<Instant>,
 }
 
 /// Whose queue is open.
@@ -170,6 +210,7 @@ pub struct Talk {
     /// The server is left alone until then.
     rests: Option<Instant>,
     tries: u32,
+    online: Arc<Notify>,
 }
 
 /// The way to the player's thread, and what hears there.
@@ -181,6 +222,7 @@ pub fn way() -> (Sender<Message>, Receiver<Message>) {
 pub fn new<O: Outside>(outside: O, dir: PathBuf, (say, inbox): (Sender<Message>, Receiver<Message>)) -> (Shell<O>, Talk) {
     let (talk, words) = mpsc::unbounded_channel();
     let changes = Arc::new(AtomicU64::new(0));
+    let online = Arc::new(Notify::new());
     let shell = Shell {
         outside,
         dir,
@@ -199,16 +241,28 @@ pub fn new<O: Outside>(outside: O, dir: PathBuf, (say, inbox): (Sender<Message>,
         early: Vec::new(),
         wake: None,
         keep: None,
+        online: online.clone(),
+        board: Board::default(),
+        placed: false,
+        is_new: true,
+        is_away: false,
+        is_held: false,
+        speed: 1.0,
+        hopes: None,
     };
-    let talk = Talk { words, say, changes, to: None, reads: false, finds: false, read: None, rests: None, tries: 0 };
+    let talk =
+        Talk { words, say, changes, to: None, reads: false, finds: false, read: None, rests: None, tries: 0, online };
     (shell, talk)
 }
 
 impl<O: Outside> Shell<O> {
     pub fn run(mut self) {
         self.look();
+        self.sign();
         loop {
-            let due = self.wake.map(|(at, _)| at).into_iter().chain(self.keep).chain(self.passes_until()).min();
+            let hopes_end = self.hopes.map(|since| since + HOPES).filter(|at| *at > Instant::now());
+            let wakes = self.wake.map(|(at, _)| at);
+            let due = wakes.into_iter().chain(self.keep).chain(self.passes_until()).chain(hopes_end).min();
             let message = match due {
                 Some(at) => self.inbox.recv_deadline(at),
                 None => self.inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -222,9 +276,22 @@ impl<O: Outside> Shell<O> {
     }
 
     fn hear(&mut self, message: Message) {
+        self.act_on(message);
+        self.sign();
+    }
+
+    fn act_on(&mut self, message: Message) {
         match message {
             Message::Look => self.look(),
             Message::Tap(tap) => self.tapped(tap),
+            Message::Press(press) => self.pressed(press),
+            Message::Speed(speed) => self.speed = speed,
+            Message::Online => {
+                self.tell(Word::Online);
+                // What is being asked now went out over the network that is gone.
+                self.online.notify_one();
+            }
+            Message::ShowAgain => self.board.forget(),
             Message::Engine(event) => {
                 if !self.aside {
                     let plays = matches!(event, Event::Position { listened, .. } if listened > 0.0);
@@ -250,6 +317,7 @@ impl<O: Outside> Shell<O> {
             Message::Now(reply) => {
                 // A page that asks is one that has just started, and has no queue to go on with.
                 self.keep_it();
+                self.is_new = false;
                 let _ = reply.send(self.player.snapshot());
             }
             Message::Answered { visit, event } if self.is_open(visit) => {
@@ -286,6 +354,7 @@ impl<O: Outside> Shell<O> {
                 _ => self.keep_it(),
             }
         }
+        self.sign();
     }
 
     // ── Whose queue it is ───────────────────────────────────────────────────
@@ -313,6 +382,10 @@ impl<O: Outside> Shell<O> {
         }
         if !owns {
             self.early.clear();
+            self.is_held = false;
+            if self.board.is_up() {
+                self.outside.sign(None);
+            }
         }
         self.outside.plays_here(owns && !self.aside);
     }
@@ -356,6 +429,7 @@ impl<O: Outside> Shell<O> {
 
     fn lies_aside(&mut self) {
         self.aside = true;
+        self.is_held = false;
         self.overheard = None;
         self.player.lend(true);
     }
@@ -438,7 +512,7 @@ impl<O: Outside> Shell<O> {
 
     fn catch_up(&mut self) {
         while let Ok(message) = self.inbox.try_recv() {
-            self.hear(message);
+            self.act_on(message);
         }
     }
 
@@ -464,6 +538,7 @@ impl<O: Outside> Shell<O> {
         if self.owns != Some(true) {
             return;
         }
+        self.is_new = false;
         if std::mem::take(&mut self.aside) {
             // From here on nothing of Audion's reaches the engine, and what did is stopped.
             self.outside.plays_here(true);
@@ -471,10 +546,98 @@ impl<O: Outside> Shell<O> {
             self.outside.engine(Effect::Stop);
             self.outside.engine(Effect::Loop(false));
         }
+        let pauses = matches!(tap, Tap::Pause | Tap::Stop);
+        self.is_away |= tap == Tap::Stop;
         if self.has_session {
             self.happens(Event::Tap(tap));
         } else {
             self.early.push((Instant::now(), tap));
+        }
+        if pauses || self.player.is_to_play() {
+            self.is_held = false;
+        }
+    }
+
+    // ── Outside the page ────────────────────────────────────────────────────
+
+    fn pressed(&mut self, press: Press) {
+        if let Press::Track(track) = press {
+            return self.play_track(track);
+        }
+        // Audion's queue has come to play since it was pressed.
+        if self.owns != Some(true) || self.aside {
+            return;
+        }
+        let sign = self.sign_now();
+        let plays = sign.as_ref().is_some_and(|sign| sign.playing);
+        match press {
+            Press::FocusLost { for_now } => {
+                let goes_on = for_now && (plays || self.is_held);
+                if plays {
+                    self.tapped(Tap::Pause);
+                }
+                self.is_held = goes_on;
+            }
+            Press::FocusGained => {
+                if self.is_held {
+                    self.tapped(Tap::Play);
+                }
+            }
+            Press::Unplugged => {
+                self.is_held = false;
+                if plays {
+                    self.tapped(Tap::Pause);
+                }
+            }
+            press => {
+                if let Some(tap) = press.tap(sign.as_ref()) {
+                    self.tapped(tap);
+                }
+            }
+        }
+    }
+
+    /// Plays a song of the library with its album, from whichever queue can hold that.
+    fn play_track(&mut self, track: i64) {
+        if self.owns != Some(true) {
+            return self.outside.play_as_own(track);
+        }
+        let Some((songs, from)) = self.outside.album_with(track) else {
+            self.set_aside(true);
+            return self.outside.play_as_own(track);
+        };
+        let takes_back = self.aside;
+        self.tapped(Tap::PlayList { songs, from });
+        if takes_back {
+            self.outside.took_back();
+        }
+    }
+
+    fn sign_now(&mut self) -> Option<Sign> {
+        let sign = self.player.sign()?;
+        let hopes = sign.playing && !self.player.is_playing();
+        self.hopes = hopes.then(|| self.hopes.unwrap_or_else(Instant::now));
+        let is_hopeless = self.hopes.is_some_and(|since| since.elapsed() >= HOPES);
+        Some(Sign { speed: self.speed, playing: sign.playing && !is_hopeless, ..sign })
+    }
+
+    /// Shows what there is to show outside the page, when that is news.
+    fn sign(&mut self) {
+        if self.owns != Some(true) || self.aside {
+            return self.board.forget();
+        }
+        let sign = self.sign_now();
+        // Books and podcasts play from Audion's queue still, which the page has go on with them.
+        self.outside.takes_presses(!sign.as_ref().is_some_and(|sign| sign.skips_by_time));
+        if sign.as_ref().is_some_and(|sign| sign.playing) {
+            (self.is_new, self.is_away) = (false, false);
+        }
+        if self.is_new {
+            return;
+        }
+        let placed = std::mem::take(&mut self.placed);
+        if let Some(news) = self.board.news(sign.filter(|_| !self.is_away), Instant::now(), placed) {
+            self.outside.sign(news);
         }
     }
 
@@ -502,6 +665,7 @@ impl<O: Outside> Shell<O> {
                 Effect::Wake { after, turn } => self.wake = Some((Instant::now() + after, turn)),
                 Effect::Show(shown) => {
                     self.has_session = shown.is_some();
+                    self.placed = true;
                     self.outside.show(shown);
                 }
                 of_engine if !self.aside => self.outside.engine(of_engine),
@@ -553,6 +717,7 @@ impl<O: Outside> Shell<O> {
 impl Talk {
     /// Runs until the player's thread is gone.
     pub async fn run(mut self, server: &impl Listens) {
+        let online = self.online.clone();
         loop {
             // All that was said comes first, as it may say that someone left.
             let word = match (self.words.try_recv(), self.due()) {
@@ -570,7 +735,12 @@ impl Talk {
                     }
                 }
                 (Err(_), Some(_)) => {
-                    self.ask(server).await;
+                    tokio::select! {
+                        biased;
+                        // It is asked again at once, and the server does nothing twice.
+                        () = online.notified() => {}
+                        () = self.ask(server) => {}
+                    }
                     None
                 }
             };
@@ -595,6 +765,12 @@ impl Talk {
             }
             Word::Logged => {}
             Word::Read { after } => self.read = Some(Instant::now() + after),
+            Word::Online => {
+                self.answered();
+                if let Some((_, log)) = &self.to {
+                    log.lock().unwrap().try_anew();
+                }
+            }
         }
     }
 
@@ -717,7 +893,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::super::files::tests::Folder;
-    use super::super::line::tests::{pick, session_of, song};
+    use super::super::line::tests::{pick, session_of, song, spoken, with_spoken};
     use super::super::line::{Command, Entry, Told};
     use super::super::lists::Server;
     use super::super::plays::Listener;
@@ -736,6 +912,12 @@ mod tests {
         heard: Vec<(Play, bool)>,
         ids: usize,
         inbox: Option<Sender<Message>>,
+        /// What is shown outside the page, whether what is pressed there is for this queue, and whether that plays here.
+        signs: Vec<Option<Sign>>,
+        takes: bool,
+        here: bool,
+        /// The songs of the album that each song of the library is on.
+        album: Vec<Song>,
         /// What the engine says before it answers that nothing follows, and whether it is changing to the next song.
         says: Vec<Event>,
         changes: bool,
@@ -797,6 +979,7 @@ mod tests {
         }
         fn plays_here(&self, here: bool) {
             self.does(if here { "ours" } else { "not ours" }.into());
+            self.0.lock().unwrap().here = here;
         }
         fn engine(&mut self, effect: Effect) {
             let name = |sound: Sound| sound.path.trim_start_matches("http://a/").to_string();
@@ -821,6 +1004,24 @@ mod tests {
         }
         fn heard(&self, play: Play, over: bool) {
             self.0.lock().unwrap().heard.push((play, over));
+        }
+        fn sign(&mut self, sign: Option<Sign>) {
+            let mut state = self.0.lock().unwrap();
+            assert!(state.here, "Audion's queue shows what is there now");
+            state.signs.push(sign);
+        }
+        fn takes_presses(&self, takes: bool) {
+            self.0.lock().unwrap().takes = takes;
+        }
+        fn album_with(&mut self, track: i64) -> Option<(Vec<Song>, usize)> {
+            let album = self.0.lock().unwrap().album.clone();
+            (track < album.len() as i64).then_some((album, track as usize))
+        }
+        fn play_as_own(&self, track: i64) {
+            self.does(format!("audion plays {track}"));
+        }
+        fn took_back(&self) {
+            self.does("tell the page".into());
         }
     }
 
@@ -864,6 +1065,24 @@ mod tests {
         fn taps(&mut self, tap: Tap) -> Vec<String> {
             self.shell.hear(Message::Tap(tap));
             self.app.done()
+        }
+
+        fn presses(&mut self, name: &str) -> Vec<String> {
+            self.shell.hear(Message::Press(Press::read(name).unwrap()));
+            self.app.done()
+        }
+
+        /// What was shown outside the page since this was last asked.
+        fn signs(&self) -> Vec<String> {
+            let signs = std::mem::take(&mut self.app.0.lock().unwrap().signs);
+            let signs = signs.into_iter().map(|sign| match sign {
+                None => "nothing".into(),
+                Some(Sign { title, position, playing, moves, .. }) => {
+                    let state = if !playing { "paused" } else if moves { "plays" } else { "waits" };
+                    format!("{title} {state} at {position}")
+                }
+            });
+            signs.collect()
         }
 
         fn hears(&mut self, title: &str, at: f64) -> Vec<String> {
@@ -963,6 +1182,8 @@ mod tests {
         got: Mutex<Vec<Command>>,
         /// Done while it works out an answer.
         meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        /// Whether the next question is never answered.
+        is_stuck: Mutex<bool>,
     }
 
     impl Fake {
@@ -974,6 +1195,7 @@ mod tests {
                 asked: Mutex::default(),
                 got: Mutex::default(),
                 meanwhile: Mutex::default(),
+                is_stuck: Mutex::default(),
             }
         }
 
@@ -1003,7 +1225,9 @@ mod tests {
 
     impl Server for Fake {
         fn ask(&self, method: Method, path: &str, body: Option<Value>) -> impl Future<Output = Said> + Send {
-            std::future::ready(self.answer(method, path, body))
+            let is_stuck = std::mem::take(&mut *self.is_stuck.lock().unwrap());
+            let said = self.answer(method, path, body);
+            async move { if is_stuck { std::future::pending().await } else { said } }
         }
         fn token(&self) -> Option<String> {
             Some("a token".into())
@@ -1493,5 +1717,297 @@ mod tests {
         bench.overhears("x", 1.0);
         assert_eq!(log_of(&folder, "kara"), ["position", "clear"]);
         assert_eq!(bench.app.heard(), [""; 0]);
+    }
+
+    // ── Outside the page ────────────────────────────────────────────────────
+
+    #[test]
+    fn each_button_outside_the_page_is_done_on_the_engine_and_told_the_server() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        assert_eq!(bench.presses("pause"), ["pause"]);
+        assert_eq!(bench.presses("pause"), [""; 0]);
+        assert_eq!(bench.presses("play"), ["resume"]);
+        assert_eq!(bench.presses("playPause"), ["pause"]);
+        assert_eq!(bench.presses("playPause"), ["resume"]);
+        assert_eq!(bench.presses("seek 30.5"), ["seek(30.5)"]);
+        assert_eq!(bench.presses("back"), ["seek(0.0)"]);
+        assert_eq!(bench.presses("next"), ["play b from 0"]);
+        bench.hears("b", 1.0);
+        bench.app.done();
+        assert_eq!(bench.presses("back"), ["play a from 0"]);
+        bench.hears("a", 1.0);
+        bench.app.done();
+        assert_eq!(bench.presses("repeat one"), ["loop(true)", "unload"]);
+        assert_eq!(bench.presses("repeat none"), ["loop(false)", "load b"]);
+        assert_eq!(bench.presses("shuffle on"), ["load c"]);
+        assert_eq!(bench.presses("stop"), ["pause", "stop"]);
+        let told = log_of(&folder, "kara");
+        for one in ["position", "started", "back", "shuffle", "repeat"] {
+            assert!(told.iter().any(|told| told == one), "{one} of {told:?}");
+        }
+    }
+
+    #[test]
+    fn what_plays_is_shown_outside_the_page_on_every_change_and_only_then() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        assert_eq!(bench.signs(), ["a waits at 0", "a plays at 1"]);
+        bench.hears("a", 1.1);
+        assert_eq!(bench.signs(), [""; 0]);
+        bench.shell.hear(Message::Engine(Event::Advanced { path: path("b") }));
+        assert_eq!(bench.signs(), ["b plays at 0"]);
+        bench.taps(Tap::Seek { to: 40.0 });
+        assert_eq!(bench.signs(), ["b plays at 40"]);
+        bench.taps(Tap::Pause);
+        assert_eq!(bench.signs(), ["b paused at 40"]);
+        bench.taps(Tap::AddToQueue { songs: vec![listed("z")] });
+        assert_eq!(bench.signs(), [""; 0]);
+        bench.taps(Tap::Shuffle { on: true });
+        bench.taps(Tap::Repeat { mode: super::super::line::Repeat::Queue });
+        assert_eq!(bench.signs().len(), 2);
+        bench.shell.hear(Message::Speed(1.5));
+        assert_eq!(bench.app.0.lock().unwrap().signs[0].as_ref().unwrap().speed, 1.5);
+        // Audion's page had something else there for a while.
+        bench.signs();
+        bench.shell.hear(Message::ShowAgain);
+        assert_eq!(bench.signs(), ["b paused at 40"]);
+    }
+
+    #[test]
+    fn a_song_that_waits_to_be_tried_again_is_shown_as_one_that_waits() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.taps(Tap::Next);
+        bench.signs();
+        let message = format!("Failed to open HTTP stream '{}': 503", path("b"));
+        bench.shell.hear(Message::Engine(Event::Failed { message }));
+        assert_eq!(bench.signs(), [""; 0]);
+        bench.app.done();
+        assert_eq!(bench.presses("pause"), [""; 0]);
+        assert_eq!(bench.signs(), ["b paused at 0"]);
+    }
+
+    #[test]
+    fn what_the_server_is_to_pick_next_is_waited_for_and_not_for_ever() {
+        let folder = Folder::new();
+        let mut bench = Bench::new(&folder);
+        bench.answers(session_of(Some(song("a")), vec![], vec![]));
+        bench.taps(Tap::Play);
+        bench.hears("a", 1.0);
+        bench.signs();
+        bench.shell.hear(Message::Engine(Event::Finished));
+        assert_eq!(bench.signs(), ["a waits at 0"]);
+        bench.shell.hopes = bench.shell.hopes.map(|since| since - HOPES);
+        bench.shell.pass(Instant::now());
+        assert_eq!(bench.signs(), ["a paused at 0"]);
+    }
+
+    #[test]
+    fn nothing_is_shown_after_a_start_until_the_page_asks_or_something_plays() {
+        let folder = Folder::new();
+        let mut bench = Bench::new(&folder);
+        bench.answers(session());
+        assert_eq!(bench.signs(), [""; 0]);
+        let (reply, _now) = oneshot::channel();
+        bench.shell.hear(Message::Now(reply));
+        assert_eq!(bench.signs(), ["a paused at 0"]);
+        let mut bench = Bench::new(&Folder::new());
+        bench.answers(session());
+        bench.presses("play");
+        assert_eq!(bench.signs(), ["a waits at 0"]);
+    }
+
+    #[test]
+    fn stopped_it_is_put_away_until_something_plays() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.signs();
+        bench.presses("stop");
+        assert_eq!(bench.signs(), ["nothing"]);
+        bench.taps(Tap::Shuffle { on: true });
+        assert_eq!(bench.signs(), [""; 0]);
+        assert_eq!(bench.taps(Tap::Play), ["play a from 1"]);
+        assert_eq!(bench.signs(), ["a waits at 1"]);
+    }
+
+    #[test]
+    fn only_the_queue_that_has_the_engine_shows_what_plays_outside_the_page() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.signs();
+        // `sign` of the test's app sees to it that nothing is shown while Audion's has it.
+        bench.sets_aside();
+        bench.overhears("x", 1.0);
+        bench.shell.hear(Message::ShowAgain);
+        assert_eq!(bench.presses("next"), [""; 0]);
+        assert_eq!(bench.signs(), [""; 0]);
+        bench.taps(Tap::Play);
+        assert_eq!(bench.signs().last().unwrap(), "x waits at 1");
+        bench.hears("x", 2.0);
+        // Until the handover is done, it is this one's.
+        bench.hands_over();
+        bench.shell.hear(Message::Engine(Event::Advanced { path: path("b") }));
+        assert_eq!(bench.signs().last().unwrap(), "b plays at 0");
+        bench.handed_over();
+        bench.overhears("b", 2.0);
+        assert_eq!(bench.signs(), [""; 0]);
+    }
+
+    #[test]
+    fn a_sign_out_leaves_nothing_shown() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.signs();
+        bench.app.is(false, None);
+        bench.looks();
+        assert_eq!(bench.signs(), ["nothing"]);
+        bench.looks();
+        assert_eq!(bench.signs(), [""; 0]);
+    }
+
+    #[test]
+    fn a_book_that_is_current_is_the_page_s_to_play() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        assert!(bench.app.0.lock().unwrap().takes);
+        bench.answers(with_spoken(session(), Some(spoken("tale")), vec![]));
+        bench.taps(Tap::Pause);
+        bench.taps(Tap::Switch { queue: super::super::line::QueueType::Spoken });
+        assert!(!bench.app.0.lock().unwrap().takes);
+    }
+
+    // ── The sound's other users ─────────────────────────────────────────────
+
+    #[test]
+    fn a_call_pauses_what_plays_and_it_goes_on_after_it() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        assert_eq!(bench.presses("focusLost forNow"), ["pause"]);
+        assert_eq!(bench.presses("focusLost forNow"), [""; 0]);
+        assert_eq!(bench.presses("focusGained"), ["resume"]);
+        assert_eq!(bench.presses("focusGained"), [""; 0]);
+        // What was paused before it stays paused.
+        bench.presses("pause");
+        bench.presses("focusLost forNow");
+        assert_eq!(bench.presses("focusGained"), [""; 0]);
+    }
+
+    #[test]
+    fn what_is_done_during_a_call_stands_after_it() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        for pause in ["pause", "stop"] {
+            bench.presses("play");
+            bench.hears("a", 1.0);
+            bench.presses("focusLost forNow");
+            bench.presses(pause);
+            assert_eq!(bench.presses("focusGained"), [""; 0]);
+        }
+        // Played on during the call and paused again after it, that is no longer the call's doing.
+        bench.presses("play");
+        bench.hears("a", 1.0);
+        bench.presses("focusLost forNow");
+        bench.presses("play");
+        bench.presses("pause");
+        assert_eq!(bench.presses("focusGained"), [""; 0]);
+        // Another order of what follows is no reason to stay silent.
+        bench.presses("play");
+        bench.presses("focusLost forNow");
+        bench.presses("shuffle on");
+        assert_eq!(bench.presses("focusGained"), ["resume"]);
+    }
+
+    #[test]
+    fn another_app_that_takes_the_sound_for_good_or_no_headphones_pause_it_for_good() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        for loss in ["focusLost", "unplugged"] {
+            bench.presses("play");
+            assert_eq!(bench.presses(loss), ["pause"]);
+            assert_eq!(bench.presses("focusGained"), [""; 0]);
+            // Nor does it go on when that comes during a call.
+            bench.presses("play");
+            bench.presses("focusLost forNow");
+            bench.presses(loss);
+            assert_eq!(bench.presses("focusGained"), [""; 0]);
+        }
+    }
+
+    // ── A song tapped in a car ──────────────────────────────────────────────
+
+    #[test]
+    fn a_song_tapped_in_a_car_plays_with_its_album_from_this_queue_once() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.app.0.lock().unwrap().album = ["x", "y", "z"].map(listed).to_vec();
+        assert_eq!(bench.presses("play track:1"), ["play y from 0"]);
+        // Audion's had the engine, and the page did not ask for this.
+        bench.sets_aside();
+        let done = bench.presses("play track:2");
+        assert_eq!(done, ["ours", "stop", "loop(false)", "play z from 0", "tell the page"]);
+    }
+
+    #[test]
+    fn a_song_tapped_in_a_car_that_auralis_cannot_name_plays_from_audion_s() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        let done = bench.presses("play track:7");
+        assert_eq!(done[done.len() - 2..], ["not ours", "audion plays 7"]);
+        assert_eq!(bench.presses("play track:8"), ["audion plays 8"]);
+        bench.app.is(false, None);
+        bench.looks();
+        assert_eq!(bench.presses("play track:9"), ["audion plays 9"]);
+    }
+
+    // ── The network ─────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_network_that_is_back_has_the_log_sent_at_once() {
+        let folder = Folder::new();
+        let mut server = Fake::new();
+        server.is_away = true;
+        let mut bench = Bench::playing(&folder);
+        bench.taps(Tap::Next);
+        for _ in 0..4 {
+            bench.asks(&server);
+            bench.talk.rests = None;
+        }
+        bench.asks(&server);
+        server.asked();
+        bench.asks(&server);
+        assert!(server.asked().is_empty());
+        bench.shell.hear(Message::Online);
+        bench.asks(&server);
+        assert_eq!(server.asked(), ["POST /api/sessions/this/commands"]);
+        // Should it fail still, the waits begin anew.
+        let rests = bench.talk.rests.unwrap().duration_since(Instant::now());
+        assert!(rests <= FIRST_REST);
+        server.is_away = false;
+        bench.shell.hear(Message::Online);
+        bench.asks(&server);
+        assert!(log_of(&folder, "kara").is_empty());
+    }
+
+    #[test]
+    fn what_was_asked_over_the_network_that_is_gone_is_asked_again() {
+        let folder = Folder::new();
+        let server = Fake::new();
+        let mut bench = Bench::playing(&folder);
+        bench.taps(Tap::Next);
+        *server.is_stuck.lock().unwrap() = true;
+        let Bench { mut shell, talk, .. } = bench;
+        let soon = || tokio::time::sleep(Duration::from_millis(30));
+        let online = async {
+            soon().await;
+            assert_eq!(server.asked(), ["POST /api/sessions/this/commands"]);
+            shell.hear(Message::Online);
+            soon().await;
+            assert!(server.asked().contains(&"POST /api/sessions/this/commands".to_string()));
+            drop(shell);
+        };
+        let run = async { tokio::join!(talk.run(&server), online) };
+        tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(run);
+        assert!(log_of(&folder, "kara").is_empty());
     }
 }

@@ -3,7 +3,7 @@ import { get } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
 import type { Adopted, Handed, Row, Snapshot, Tap } from './player';
 
-const { rust, spies } = vi.hoisted(() => {
+const { rust, spies, network } = vi.hoisted(() => {
     const none = () => vi.fn(async () => {});
     const kept = new Map<string, string>();
     vi.stubGlobal('localStorage', {
@@ -11,6 +11,7 @@ const { rust, spies } = vi.hoisted(() => {
         removeItem: (key: string) => kept.delete(key),
     });
     return {
+        network: { tell: (_: boolean) => {} },
         /** What the Rust side has and gets. */
         rust: {
             now: null as unknown, library: [] as unknown[], taps: [] as unknown[], asked: [] as string[][],
@@ -20,6 +21,7 @@ const { rust, spies } = vi.hoisted(() => {
             /** What it is asked, but for taps, in order. */
             did: [] as string[],
             tell: (_: { payload: unknown }) => {},
+            takeBack: () => {},
         },
         spies: {
             recordTrackPlay: none(), recordRecentPlayContext: vi.fn(), start: vi.fn(), stop: vi.fn(),
@@ -32,7 +34,7 @@ vi.mock('@tauri-apps/api/core', () => ({
     isTauri: () => true,
     invoke: vi.fn(async (command: string, given: { tap: unknown; keys: string[]; clear: boolean }) => {
         if (command === 'auralis_queue') rust.taps.push(given.tap);
-        else if (/^(audio_(play|pause|resume|stop|preload)|player_|auralis_(learn|queue_(aside|hand)))/.test(command)) rust.did.push(command);
+        else if (/^(audio_(play|pause|resume|stop|preload)|player_|auralis_(learn|online|elsewhere|queue_(aside|hand)))/.test(command)) rust.did.push(command);
         if (command === 'auralis_queue_hand_over') {
             await rust.lets;
             return rust.handed;
@@ -52,6 +54,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 vi.mock('@tauri-apps/api/event', () => ({
     listen: vi.fn(async (name: string, heard: typeof rust.tell) => {
         if (name === 'auralis-queue') rust.tell = heard;
+        if (name === 'auralis-queue-taken') rust.takeBack = heard as () => void;
         return () => {};
     }),
 }));
@@ -74,6 +77,11 @@ vi.mock('$lib/api/tauri', async (original) => ({
 vi.mock('$lib/stores/activity', () => ({
     recordTrackPlay: spies.recordTrackPlay, recordRecentPlayContext: spies.recordRecentPlayContext,
 }));
+vi.mock('$lib/stores/network', async () => {
+    const store = (await import('svelte/store')).writable(true);
+    network.tell = store.set;
+    return { isOnline: store };
+});
 vi.mock('$lib/stores/toast', () => ({ addToast: spies.addToast }));
 vi.mock('$lib/stores/player/reckoning', async (original) => ({
     ...(await original<typeof import('$lib/stores/player/reckoning')>()), _startReckoning: spies.start, _stopReckoning: spies.stop,
@@ -369,15 +377,27 @@ describe('what is asked of Audion’s functions, as taps', () => {
         expect(await taps()).toEqual([{ type: 'seek', to: 100 }]);
     });
 
-    it('a player put away is paused, and comes back when something plays', async () => {
+    it('a player put away is stopped, and comes back when something plays', async () => {
         player.dismissPlayer();
-        expect(await taps()).toEqual([{ type: 'pause' }]);
+        expect(await taps()).toEqual([{ type: 'stop' }]);
         await told(snapshot({ playing: false }));
         expect([get(player.currentTrack), get(player.activeBackend)]).toEqual([null, 'none']);
         player.resume();
         expect(await taps()).toEqual([]);
         await told(playing('s4', 4));
         expect(get(player.currentTrack)?.title).toBe('s4');
+    });
+
+    it('the player hears of another device that is controlled, and of the network’s return', async () => {
+        rust.did = [];
+        player.activeBackend.set('remote');
+        player.activeBackend.set('native');
+        player.activeBackend.set('none');
+        expect(rust.did).toEqual(['auralis_elsewhere', 'auralis_elsewhere']);
+        rust.did = [];
+        for (const name of ['online', 'offline', 'online']) network.tell(name === 'online');
+        await settled();
+        expect(rust.did).toEqual(['auralis_online']);
     });
 
     it('a list plays here also when another device was controlled', async () => {
@@ -423,6 +443,16 @@ describe('whose queue it is', () => {
         player.playTracks([song('s1')], 0);
         expect(get(queueOwned)).toBe(true);
         expect((await taps()).map((tap) => tap.type)).toEqual(['playList']);
+    });
+
+    it('is Auralis’s again once the player says that a song tapped in a car plays there', async () => {
+        player.playTracks([file], 0);
+        await taps();
+        rust.takeBack();
+        await told(playing('s1', 4));
+        expect([get(queueOwned), get(player.currentTrack)?.title]).toEqual([true, 's1']);
+        rust.takeBack();
+        expect(get(player.currentTrack)?.title).toBe('s1');
     });
 
     it('stays shuffled while a book plays, which is not', async () => {

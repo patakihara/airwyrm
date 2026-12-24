@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::line::{self, Added, Both, Command, Entry, How, Item, Media, Named, Played, Position, QueueType};
 use super::line::{Repeat, Session, Told};
 use super::plays::Play;
+use super::remote::Sign;
 
 /// As many items as one `add` takes.
 const MOST_AT_ONCE: usize = 200;
@@ -33,6 +34,8 @@ const TELL_EVERY: f64 = 15.0;
 /// The waits before a streamed song that failed is tried again. The server rests streaming for ten seconds when it
 /// is refused too often.
 const TRY_AGAIN: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(11)];
+/// How the engine's word of its own end begins.
+pub const CRASHED: &str = "Audio engine crashed";
 /// How many songs in a row may fail before the player stops.
 const MOST_FAILED: usize = 5;
 /// The server works Autoplay's picks out after the change that called for them.
@@ -109,6 +112,8 @@ pub enum Tap {
     Switch { queue: QueueType },
     Play,
     Pause,
+    /// Pauses, and has the engine let go of the song. It plays on from there.
+    Stop,
     /// To a place in the current item, in seconds from its start.
     Seek { to: f64 },
     /// Whether the player pauses once the current item ends.
@@ -684,6 +689,37 @@ impl Player {
         })
     }
 
+    /// What is shown outside the page. None when there is nothing to play.
+    pub fn sign(&self) -> Option<Sign> {
+        let (session, now) = (self.session.as_ref()?, self.now.as_ref()?);
+        let item = &now.entry.item;
+        Some(Sign {
+            media: item.named.media.clone(),
+            title: item.title.clone(),
+            artist: item.sub.clone(),
+            album: None,
+            art: now.entry.art.clone(),
+            duration: item.duration,
+            position: now.position,
+            playing: self.is_to_play(),
+            moves: now.stage == Stage::Open,
+            shuffle: session.shuffle,
+            repeat: session.repeat,
+            skips_by_time: now.entry.queue == QueueType::Spoken,
+            speed: 1.0,
+        })
+    }
+
+    /// Whether it plays, or did as Audion's queue got the engine.
+    pub fn is_playing(&self) -> bool {
+        self.playing
+    }
+
+    /// Whether it plays, or will as soon as it can.
+    pub fn is_to_play(&self) -> bool {
+        self.playing || self.asked.as_ref().is_some_and(|asked| asked.plays)
+    }
+
     fn show(&mut self) {
         let snapshot = self.snapshot().map(Box::new);
         let moved = std::mem::take(&mut self.moved);
@@ -762,6 +798,14 @@ impl Player {
             Tap::Switch { queue } => self.switch(queue, world),
             Tap::Play => self.play(world),
             Tap::Pause => self.pause(world),
+            Tap::Stop => {
+                self.pause(world);
+                self.loaded = None;
+                if let Some(now) = self.now.as_mut().filter(|now| now.stage != Stage::Ended) {
+                    now.stage = Stage::Idle;
+                }
+                self.effects.push(Effect::Stop);
+            }
             Tap::Seek { to } => self.seek(to, world),
             Tap::StopAfterThis { on } => {
                 self.stops_after = on;
@@ -1245,9 +1289,13 @@ impl Player {
     }
 
     /// The error names the path when a sound could not be opened, and begins with "Stream" when one broke off. Any
-    /// other is of what the sound goes to.
+    /// other is of what the sound goes to, or of the engine itself.
     fn whose(&self, message: &str) -> Whose {
         let Some(now) = &self.now else { return Whose::Other };
+        // Whatever it had is gone, and its words may be of anything.
+        if message.starts_with(CRASHED) {
+            return if now.in_engine() { Whose::Output } else { Whose::Other };
+        }
         let names = |sound: &Sound| message.contains(&sound.path);
         let names_a_path = message.contains(['/', '\\']);
         match now.stage {
@@ -3042,5 +3090,75 @@ mod tests {
         assert_eq!(kinds(&bench.told), ["clear"]);
         bench.does(Event::SignedOut);
         assert!(bench.told.is_empty() && bench.over().is_empty());
+    }
+
+    // ── Outside the page ────────────────────────────────────────────────────
+
+    fn signed(bench: &Bench) -> (String, f64, bool, bool) {
+        let sign = bench.player.sign().unwrap();
+        (sign.title, sign.position, sign.playing, sign.moves)
+    }
+
+    #[test]
+    fn what_is_shown_outside_follows_what_plays() {
+        let mut bench = Bench::with(queue_with(&["b"], &[]));
+        assert_eq!(signed(&bench), ("a".into(), 0.0, false, false));
+        bench.taps(Tap::Play);
+        assert_eq!(signed(&bench), ("a".into(), 0.0, true, false));
+        bench.hears("a", 4.0);
+        assert_eq!(signed(&bench), ("a".into(), 4.0, true, true));
+        bench.advances("b");
+        assert_eq!(signed(&bench), ("b".into(), 0.0, true, true));
+        // A wait to try it again is no pause, and the place stands still.
+        bench.fails("b", "503");
+        assert_eq!(signed(&bench), ("b".into(), 0.0, true, false));
+        bench.taps(Tap::Shuffle { on: true });
+        bench.taps(Tap::Repeat { mode: Repeat::Queue });
+        let sign = bench.player.sign().unwrap();
+        assert_eq!((sign.shuffle, sign.repeat, sign.skips_by_time), (true, Repeat::Queue, false));
+        assert!(Player::default().sign().is_none());
+    }
+
+    #[test]
+    fn it_is_about_to_play_until_the_server_has_nothing_more() {
+        let mut bench = Bench::plays(queue_with(&[], &[]));
+        bench.does(Event::Finished);
+        assert_eq!((bench.state().0, signed(&bench).2), (false, true));
+        for _ in 0..=MOST_LOOKS {
+            bench.answers(queue_with(&[], &[]));
+        }
+        assert!(!signed(&bench).2);
+    }
+
+    #[test]
+    fn a_book_is_shown_as_one_that_skips_by_time() {
+        let mut bench = Bench::with(with_spoken(queue_with(&[], &[]), Some(spoken("tale")), vec![]));
+        assert!(!bench.player.sign().unwrap().skips_by_time);
+        bench.taps(Tap::Switch { queue: QueueType::Spoken });
+        let sign = bench.player.sign().unwrap();
+        assert_eq!((sign.title.as_str(), sign.skips_by_time), ("tale", true));
+    }
+
+    #[test]
+    fn stopped_it_lets_go_of_the_song_and_plays_on_from_there() {
+        let mut bench = Bench::playing();
+        bench.hears("a", 30.0);
+        assert_eq!(bench.taps(Tap::Stop), ["pause", "stop"]);
+        assert_eq!(bench.state(), (false, false));
+        assert_eq!(bench.told(), ["a at 30000, 2 heard, paused"]);
+        assert_eq!(bench.taps(Tap::Play), ["play a from 30"]);
+    }
+
+    #[test]
+    fn a_crash_of_the_engine_pauses_and_the_song_can_be_played_again() {
+        for why in ["index out of bounds", "no such file: /tmp/x", "http://127.0.0.1/a"] {
+            let mut bench = Bench::playing();
+            bench.hears("a", 30.0);
+            let message = format!("{CRASHED}, recovering: {why}");
+            assert_eq!(bench.does(Event::Failed { message: message.clone() }), ["stop"]);
+            assert_eq!((bench.now(), bench.state()), ("a", (false, false)));
+            assert_eq!(bench.notice(), Some(Notice::NoOutput { message }));
+            assert_eq!(bench.taps(Tap::Play), ["play a from 30"]);
+        }
     }
 }

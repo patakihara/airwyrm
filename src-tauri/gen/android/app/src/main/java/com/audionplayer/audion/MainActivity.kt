@@ -436,6 +436,7 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun setPlayback(skipsByTime: Boolean, speed: Float) {
+        if (AuralisPlayer.writes()) return
         MediaNotificationService.skipsByTime = skipsByTime
         MediaNotificationService.playbackSpeed = speed
     }
@@ -453,6 +454,7 @@ class MainActivity : TauriActivity() {
       isShuffled: Boolean,
       repeatMode: String?
     ) {
+      if (AuralisPlayer.writes()) return
       try {
         val intent = Intent(context, MediaNotificationService::class.java).apply {
           putExtra(MediaNotificationService.EXTRA_TITLE, title)
@@ -491,7 +493,7 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun stopNotification() {
-        MediaNotificationService.stop(context)
+        if (!AuralisPlayer.writes()) MediaNotificationService.stop(context)
     }
   }
 }

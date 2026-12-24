@@ -1,4 +1,5 @@
 import { derived, get } from 'svelte/store';
+import { queueOwned } from '$lib/auralis/owner';
 import { skipsByTime } from '$lib/auralis/play';
 import { activeBackend, currentTrack, isPlaying, togglePlay, nextTrack, previousTrack, currentTime, duration, shuffle, repeat, toggleShuffle, cycleRepeat, playTrackById, playbackSpeed } from '$lib/stores/player';
 import { nativeAudioStop } from '$lib/services/native-audio';
@@ -120,7 +121,7 @@ export async function initAndroidNotification() {
         playTrackById(parseInt(match[1], 10));
     };
 
-    unsubscribers.push(derived([skipsByTime, playbackSpeed], (now) => now).subscribe(([byTime, speed]) => {
+    unsubscribers.push(derived([skipsByTime, playbackSpeed, queueOwned], (now) => now).subscribe(([byTime, speed]) => {
         window.AndroidMediaNotification?.setPlayback(byTime, speed);
         if (notificationInitialized) pushSessionUpdate();
     }));

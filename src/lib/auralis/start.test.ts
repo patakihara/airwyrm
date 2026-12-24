@@ -83,7 +83,7 @@ async function starts(saved: object | null, owner?: string, more: object = {}) {
 }
 
 beforeEach(() => {
-    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {}, addEventListener: () => {} });
     vi.spyOn(console, 'log').mockImplementation(() => {});
     Object.assign(rust, { now: null, did: [] });
 });

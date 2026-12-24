@@ -944,6 +944,7 @@ impl PlaybackStateSync {
                             "[AUDIO] Command thread panicked {} times, giving up",
                             restarts
                         );
+                        crate::auralis::engine_crashed(format!("Audio engine crashed for good: {msg}"));
                         if let Some(app_handle) = event_bridge::get_app_handle() {
                             if let Err(e) = app_handle.emit("audio://event", &AudioEvent::Error {
                                 message: format!(
@@ -957,6 +958,7 @@ impl PlaybackStateSync {
                         break 'restart;
                     }
 
+                    crate::auralis::engine_crashed(format!("Audio engine crashed: {msg}"));
                     if let Some(app_handle) = event_bridge::get_app_handle() {
                         if let Err(e) = app_handle.emit("audio://event", &AudioEvent::Error {
                             message: format!("Audio engine crashed, recovering: {}", msg),

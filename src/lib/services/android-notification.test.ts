@@ -1,0 +1,37 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import type { Track } from '$lib/api/tauri';
+
+vi.hoisted(() => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+    vi.stubGlobal('window', { addEventListener: () => {} });
+});
+vi.mock('@tauri-apps/api/core', () => ({ convertFileSrc: (path: string) => path, isTauri: () => true, invoke: vi.fn(async () => null) }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock('$lib/stores/plugin-store', () => ({ pluginStore: { getRuntime: () => null } }));
+vi.mock('$lib/stores/websocket', async () => {
+    const { writable } = await import('svelte/store');
+    return { activeRemoteDevice: writable(null), wsStore: { send: vi.fn(), onMessage: () => () => {} } };
+});
+vi.mock('$lib/stores/lyrics', async () => ({ lyricsVisible: (await import('svelte/store')).writable(false) }));
+vi.mock('$lib/api/tauri', async (original) => ({
+    ...(await original<typeof import('$lib/api/tauri')>()), isAndroid: () => true, isTauri: () => true,
+}));
+
+import { queueOwned } from '$lib/auralis/owner';
+import { currentTrack } from '$lib/stores/player';
+import { initAndroidNotification } from './android-notification';
+
+const shell = { setPlayback: vi.fn(), startNotification: vi.fn(), updateNotification: vi.fn(), stopNotification: vi.fn() };
+
+beforeEach(() => vi.clearAllMocks());
+
+it('all is shown anew once Audion’s queue has the notification again, which until then had been Auralis’s', async () => {
+    (window as Window).AndroidMediaNotification = shell;
+    queueOwned.set(true);
+    currentTrack.set({ id: 1, title: 'One', path: '/one.mp3' } as Track);
+    await initAndroidNotification();
+    vi.clearAllMocks();
+    queueOwned.set(false);
+    expect(shell.setPlayback).toHaveBeenCalledWith(false, 1);
+    expect(shell.updateNotification.mock.calls.at(-1)?.[0]).toBe('One');
+});
