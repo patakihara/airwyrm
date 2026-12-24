@@ -208,7 +208,7 @@ function ownFrom(from: Handed): OwnQueue {
 }
 
 /** Audion's queue goes on with what plays, without a stop in the sound. */
-async function handItOver(): Promise<void | (() => void)> {
+async function handItOver(tells = true): Promise<void | (() => void)> {
     const handed = await handOver();
     const from = handed ?? (shown && { ...shown, unshuffled: [] });
     if (!from) {
@@ -222,7 +222,7 @@ async function handItOver(): Promise<void | (() => void)> {
     hold(ownFrom(from));
     const startedAt = play ? Date.now() - play.heard : 0;
     await syncPlayerQueue();
-    let has = handed && (await handedOver());
+    let has = handed && (await handedOver(tells));
     if (!has) {
         await setAside(true);
         has = { sounds: false, ended: false, playing: from.playing, position: from.position };
@@ -289,7 +289,7 @@ export async function setLearns(on: boolean): Promise<void> {
     await over;
     if (on || !get(queueOwned)) return setLearning(on);
     await goOver(async () => {
-        const then = await handItOver();
+        const then = await handItOver(false);
         await setLearning(false);
         return then;
     });
@@ -570,7 +570,7 @@ const auralis: QueueOwner = {
     cycleRepeat: () => void tap({ type: 'repeat', mode: REPEAT_AFTER[get(repeat)] }),
     addToQueue(tracks) {
         const songs = songsOf(tracks);
-        if (!songs) void goOver(handItOver, { plays: false, does: () => addToQueue(tracks) });
+        if (!songs) void goOver(() => handItOver(), { plays: false, does: () => addToQueue(tracks) });
         else if (songs.length > 0) void tap({ type: 'playNext', songs });
     },
     removeFromQueue(index) {

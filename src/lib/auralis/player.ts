@@ -94,8 +94,11 @@ export const setAside = async (clear: boolean): Promise<void> => void (await inT
 /** Begins to hand what plays over to Audion's queue. Null when the player does not have it. */
 export const handOver = () => inTurn<Handed>('hand over', 'auralis_queue_hand_over');
 
-/** Audion's queue is ready, and has the engine from here on. Null when the player went on by itself meanwhile. */
-export const handedOver = () => inTurn<Adopted>('handed over', 'auralis_queue_handed_over');
+/**
+ * Audion's queue is ready, and has the engine from here on. Null when the player went on by itself meanwhile. Unless it
+ * `tells`, songs are about to be told no more.
+ */
+export const handedOver = (tells: boolean) => inTurn<Adopted>('handed over', 'auralis_queue_handed_over', { tells });
 
 function inTurn<T>(name: string, command: string, given?: Record<string, unknown>): Promise<T | null> {
     const answer = last.then(() => invoke<T | null>(command, given)).catch((e) => {

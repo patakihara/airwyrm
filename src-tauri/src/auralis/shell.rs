@@ -86,8 +86,8 @@ pub enum Message {
     SetAside { clear: bool, done: oneshot::Sender<()> },
     /// Audion's own queue is to go on with what plays. Answered with None when this one does not have it.
     HandOver(oneshot::Sender<Option<Box<Handed>>>),
-    /// It is ready to. Answered with None when that came too late.
-    HandedOver(oneshot::Sender<Option<Adopted>>),
+    /// It is ready to. Answered with None when that came too late. Unless it `tells`, songs are about to be told no more.
+    HandedOver { tells: bool, reply: oneshot::Sender<Option<Adopted>> },
     Now(oneshot::Sender<Option<Snapshot>>),
     /// The server's answer, to who was there on that visit.
     Answered { visit: u64, event: Event },
@@ -244,8 +244,8 @@ impl<O: Outside> Shell<O> {
                 let _ = done.send(());
             }
             Message::HandOver(reply) => self.hand_over(reply),
-            Message::HandedOver(reply) => {
-                let _ = reply.send(self.handed_over());
+            Message::HandedOver { tells, reply } => {
+                let _ = reply.send(self.handed_over(tells));
             }
             Message::Now(reply) => {
                 // A page that asks is one that has just started, and has no queue to go on with.
@@ -407,13 +407,16 @@ impl<O: Outside> Shell<O> {
         }
     }
 
-    fn handed_over(&mut self) -> Option<Adopted> {
+    fn handed_over(&mut self, tells: bool) -> Option<Adopted> {
         self.passing.take_if(|passing| matches!(passing, Passing::Handed { .. }))?;
         self.outside.plays_here(false);
         // What the engine said while it was still this queue's is heard here, and nowhere else.
         self.outside.settle();
         self.catch_up();
-        self.happens(Event::LetGo { sounds: true, clear: true });
+        if !tells {
+            self.unlearn();
+        }
+        self.happens(Event::LetGo { sounds: true, clear: tells });
         let adopted = self.player.adopted();
         self.lies_aside();
         self.save();
@@ -888,8 +891,12 @@ mod tests {
         }
 
         fn handed_over(&mut self) -> Option<Adopted> {
+            self.goes_over(true)
+        }
+
+        fn goes_over(&mut self, tells: bool) -> Option<Adopted> {
             let (reply, mut adopted) = oneshot::channel();
-            self.shell.hear(Message::HandedOver(reply));
+            self.shell.hear(Message::HandedOver { tells, reply });
             adopted.try_recv().unwrap()
         }
 
@@ -1459,6 +1466,20 @@ mod tests {
         assert_eq!(bench.looks(), ["not ours"]);
         bench.overhears("y", 1.0);
         assert_eq!(log_of(&folder, "kara"), ["started"]);
+    }
+
+    #[test]
+    fn a_handover_because_songs_turn_private_does_not_tell_how_far_the_song_was() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.hears("a", 5.0);
+        bench.hands_over();
+        bench.app.heard();
+        let adopted = bench.goes_over(false).unwrap();
+        assert!(adopted.sounds && adopted.playing);
+        assert_eq!(adopted.position, 5.0);
+        assert_eq!(log_of(&folder, "kara"), ["clear"]);
+        assert_eq!(bench.app.heard(), [""; 0]);
     }
 
     #[test]

@@ -332,9 +332,9 @@ pub async fn auralis_queue_hand_over() -> Result<Option<Box<Handed>>, String> {
 
 /// Gives the engine to Audion's queue, which is ready to go on, and says what it has. None when that came too late.
 #[tauri::command]
-pub async fn auralis_queue_handed_over() -> Result<Option<Adopted>, String> {
+pub async fn auralis_queue_handed_over(tells: bool) -> Result<Option<Adopted>, String> {
     let (reply, adopted) = oneshot::channel();
-    auralis()?.tell_queue(Message::HandedOver(reply));
+    auralis()?.tell_queue(Message::HandedOver { tells, reply });
     adopted.await.map_err(|_| "The queue is not ready".into())
 }
 

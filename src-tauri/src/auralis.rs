@@ -651,6 +651,8 @@ impl Tracker {
         let owns_queue = me.saved.lock().unwrap().owns_queue();
         if owns_queue && !queue_plays() {
             self.overhear(player, seen.as_ref(), me);
+        } else if !owns_queue {
+            self.queued = None;
         }
         let playing_here = seen.and_then(|seen| {
             let url = self.saved_files.get(seen.path).map_or(seen.path, String::as_str);
