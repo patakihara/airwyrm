@@ -1,0 +1,30 @@
+[
+  {
+    "what": "of another person",
+    "status": 409,
+    "body": {
+      "error": "other_person"
+    }
+  },
+  {
+    "what": "of another revision",
+    "status": 409,
+    "body": {
+      "error": "stale_revision"
+    }
+  },
+  {
+    "what": "not understood",
+    "status": 400,
+    "body": {
+      "error": "bad_request"
+    }
+  },
+  {
+    "what": "signed out",
+    "status": 401,
+    "body": {
+      "error": "unauthenticated"
+    }
+  }
+]

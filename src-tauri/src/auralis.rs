@@ -26,6 +26,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
 
 pub mod library;
+// Nothing plays from this yet. The part that has the app play Auralis's queue takes the allowance out.
+#[allow(dead_code)]
+mod line;
 pub mod lists;
 pub mod plays;
 
