@@ -66,6 +66,8 @@ Each step from 7 on waits for a yes.
   every request to it goes through `mb_send` in `musicbrainz.rs`, which waits its turn and asks again.
 - **`requests.ts` holds what was asked for.** It is read again every 4 seconds while a page shows it and something moves,
   so Discover and Library's Requests always say the same. The number on Requests counts those that wait for a choice.
+- **A YouTube channel is a podcast here.** Discover finds and follows it, Auralis makes its feed, and only the word YouTube
+  beside its name tells it apart. When YouTube turns the server away, Discover and the player say so.
 - **Spotify playlists** can be imported only on Auralis's website.
 
 ## Playing and saving the position

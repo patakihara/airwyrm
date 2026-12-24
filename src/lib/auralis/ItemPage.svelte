@@ -42,13 +42,13 @@
   $: chapter = here && it ? chapterAt(it.chapters, $itemTime) : -1;
   $: left = it?.duration && it.progress ? it.duration * (1 - it.progress) : 0;
   $: about = words(it?.episode?.description);
-  $: kindName = it?.youtube ? 'YouTube' : it ? $_({ book: 'auralis.audiobook', show: 'auralis.podcast', episode: 'auralis.episode', album: 'album.type' }[it.kind]) : '';
-  $: facts = !it
-    ? []
-    : show
+  $: kindName = it ? $_({ book: 'auralis.audiobook', show: 'auralis.podcast', episode: 'auralis.episode', album: 'album.type' }[it.kind]) : '';
+  $: facts = !it ? [] : [it.youtube ? 'YouTube' : '', ...(
+    show
       ? [$_('auralis.episodeCount', { values: { count: it.episodes.length } })]
       : [day(it.episode?.publishedAt ?? null), length(it.duration),
-         here && it.duration ? `${clock($itemTime)} / ${clock(it.duration)}` : left && it.progress! < 1 ? $_('auralis.left', { values: { time: length(left) } }) : ''].filter(Boolean);
+         here && it.duration ? `${clock($itemTime)} / ${clock(it.duration)}` : left && it.progress! < 1 ? $_('auralis.left', { values: { time: length(left) } }) : '']
+  )].filter(Boolean);
   $: playWord = running ? $_('common.pause') : !show && it?.progress && it.progress < 1 ? $_('common.resume') : $_('common.play');
 
   function toggle() {
