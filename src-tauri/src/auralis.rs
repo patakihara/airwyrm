@@ -27,13 +27,15 @@ use tokio::sync::{mpsc, oneshot};
 
 mod files;
 pub mod library;
-// Nothing plays from these two yet. The part that has the app play Auralis's queue takes the allowances out.
+// Nothing plays from these three yet. The part that has the app play Auralis's queue takes the allowances out.
 #[allow(dead_code)]
 mod line;
 pub mod lists;
 #[allow(dead_code)]
 mod log;
 pub mod plays;
+#[allow(dead_code)]
+mod queue;
 
 use files::write_private;
 
