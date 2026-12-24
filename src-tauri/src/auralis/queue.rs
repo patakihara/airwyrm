@@ -390,7 +390,7 @@ fn is_for_good(message: &str) -> bool {
     SONGS_OWN.iter().any(|own| message.contains(own))
 }
 
-/// The numbers up to `n`, in an order by chance.
+/// `all` in an order by chance.
 fn mixed<T: Clone>(all: &[T], world: &mut dyn World) -> Vec<T> {
     let mut all = all.to_vec();
     for at in (1..all.len()).rev() {
