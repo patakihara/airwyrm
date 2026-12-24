@@ -54,11 +54,13 @@ export interface Plan {
 export interface Session {
     server: string;
     signed_in: boolean;
+    /** Whether the songs played are told to the server. */
+    learns: boolean;
     username: string | null;
     media_base: string;
 }
 
-export const session = writable<Session>({ server: '', signed_in: false, username: null, media_base: '' });
+export const session = writable<Session>({ server: '', signed_in: false, learns: true, username: null, media_base: '' });
 export const signInError = writable<string | null>(null);
 /** Settings is being opened for its Auralis section, which then brings itself into view. */
 export const signInWanted = writable(false);
@@ -99,6 +101,9 @@ export async function startSignIn(): Promise<void> {
     localStorage.setItem('audion_settings_open_tab', 'library');
     goToSettings();
 }
+
+/** Whether Home learns from the songs played. Off, the server is told nothing of them. */
+export const setLearning = (on: boolean) => invoke<void>('auralis_learn', { on });
 
 export const signOut = () => invoke<void>('auralis_sign_out');
 
