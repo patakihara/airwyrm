@@ -83,7 +83,7 @@ export async function setFollow(show: FoundShow): Promise<void> {
     }
 }
 
-const line = (...parts: (string | number | null | undefined)[]) => parts.filter(Boolean).join(' • ');
+const line = (...parts: (string | number | false | null | undefined)[]) => parts.filter(Boolean).join(' • ');
 const TYPES: Record<string, string> = {
     ep: 'EP', single: 'Single', broadcast: 'Broadcast', live: 'Live', compilation: 'Compilation', soundtrack: 'Soundtrack', remix: 'Remix',
 };
@@ -98,7 +98,7 @@ export function outside(which: Outside, f: SearchAnswer | null, list: Request[] 
         : which === 'books'
             ? f.books.map((b: FoundBook) => ({ ...b, meta: line(b.author, b.year), show: null }))
             : f.podcasts.map((s: FoundShow) => ({ ...s, progress: null, show: s, year: null,
-                meta: line(s.host, s.episodes === null ? null : `${s.episodes} ${s.episodes === 1 ? 'episode' : 'episodes'}`) }));
+                meta: line(s.youtube && 'YouTube', s.host, s.episodes === null ? null : `${s.episodes} ${s.episodes === 1 ? 'episode' : 'episodes'}`) }));
     return rows.map((row) => {
         const live = requestFor(list, mine[rowOf(row.ref)], !!row.status, MEDIUM[which], row.ref.target.title, row.ref.target.creator);
         return { ...row, status: live?.status ?? row.status, progress: live?.progress ?? row.progress, reason: live?.reason ?? null };

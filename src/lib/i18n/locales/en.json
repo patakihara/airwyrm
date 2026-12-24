@@ -1490,9 +1490,10 @@
     "recentSearches": "Recent Searches",
     "clear": "Clear",
     "discoverTitle": "Find something to play",
-    "discoverHint": "Search for songs, albums, artists, audiobooks and podcasts",
+    "discoverHint": "Search for songs, albums, artists, audiobooks, podcasts and YouTube channels",
     "discoverPlaceholder": "Songs, albums, audiobooks, podcasts…",
     "streamingUnavailable": "Songs from outside your library can’t play just now. Everything in your library still does",
+    "youtubeResting": "YouTube isn’t letting the server in just now, so its channels can’t be found or followed. It tries again by itself",
     "choose": "Choose",
     "starting": "Starting…",
     "discoverSignInHint": "Find songs, albums, audiobooks and podcasts, and have your server fetch them"

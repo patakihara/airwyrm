@@ -27,6 +27,7 @@
         navigationHistory,
         activeHeroKey,
         goToOutsideAlbum,
+        navDirection,
     } from "$lib/stores/view";
     import AlbumGrid from "./AlbumGrid.svelte";
     import TrackList from "./track-list/TrackList.svelte";
@@ -108,7 +109,10 @@
         songsError = "";
         try {
             const got = await songsBy(artistName);
-            if (mine === shown) songs = got;
+            if (mine !== shown) return;
+            songs = got;
+            // With no songs at all, its releases are what there is to see
+            if (got.songs.length === 0 && tracks.length === 0 && activeTab === "tracks") activeTab = "albums";
         } catch (e) {
             if (mine === shown) songsError = e instanceof Error ? e.message : String(e);
         } finally {
@@ -210,9 +214,13 @@
             albums = albumData;
             tracks = trackData;
             const before = visits.get(visit);
-            if (before) ({ songs, discography, activeTab, showAllReleases } = before);
-            else activeTab = albums.length > 0 ? "albums" : "tracks";
-            if (before) requestAnimationFrame(() => requestAnimationFrame(() => page?.scrollTo(0, before.top)));
+            if (before) ({ songs, discography } = before);
+            if (before && $navDirection === "back") {
+                ({ activeTab, showAllReleases } = before);
+                requestAnimationFrame(() => requestAnimationFrame(() => page?.scrollTo(0, before.top)));
+            } else {
+                activeTab = albums.length > 0 || songs?.songs.length === 0 ? "albums" : "tracks";
+            }
         } catch (error: any) {
             if (mine !== shown) return;
             console.error("Failed to load artist:", error);
