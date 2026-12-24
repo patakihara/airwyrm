@@ -125,6 +125,8 @@ Each step from 8 on waits for a yes.
   pause of a minute; a file it saved on disk no longer shows a stopped clock; and it tries Opus when the codec is
   refused, as an Auralis address has no extension to know it by.
 - **Changes to its Android side:** earbuds' play and pause keys work, and one press of Next is one step, not two.
+- **A podcast's episodes sort and filter as in Audiobookshelf** (`episodes.ts`): by date, either way, and all, incomplete, in
+  progress or complete, each podcast keeping its own choice. "Downloaded" waits for an offline mode (Sofia, 24 December 2026).
 - **In a book or an episode, Next and Back skip** 30 seconds forward and 15 back, wherever they are pressed: on each
   screen, in the notification, on the lock screen and on a headset. `play.ts` does it for all of them. A skip goes on into the
   next file of a book, stops at the book's ends, and adds to one that has not landed yet. The chapter list and the

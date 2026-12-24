@@ -14,6 +14,7 @@
   import { chapterAt, itemTime, opening, playItem, playingKey, seekItem, skip } from './play';
   import { itemMenu, playCard } from './spoken';
   import Cover from './Cover.svelte';
+  import EpisodeTools from './EpisodeTools.svelte';
 
   export let key: string;
 
@@ -22,6 +23,7 @@
   let scrolled = false;
   let header: HTMLElement;
   let more = false;
+  let shown: Episode[] = [];
 
   async function load(wanted: string) {
     error = '';
@@ -153,8 +155,9 @@
         </div>
       {/if}
       {#if show}
+        <EpisodeTools show={key} episodes={it.episodes} bind:shown />
         <ol>
-          {#each it.episodes as e (refKey(e.ref))}
+          {#each shown as e (refKey(e.ref))}
             {@const episode = refKey(e.ref)}
             {@const now = $playingKey === episode}
             <li
