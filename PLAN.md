@@ -106,9 +106,9 @@ Each step from 8 on waits for a yes.
   sent every 15 seconds, and at once on a pause, a jump or a change of item.
 - **A book or episode always starts from the server's position,** even after a restart of the app.
 - **A song's play is told once it is over** (`auralis/plays.rs`): when it began, how long it was heard with pauses left
-  out, and whether it was left before nine tenths of it. It waits in `auralis-plays.json` until the server has it, so songs
-  heard offline, or cut off by the app's end, are told later. Under half a minute counts nothing for Home, and a song left
-  early half. Auralis works out where Home starts once an hour.
+  out, and whether it was left before nine tenths of it. It waits in a file of the person's own until the server has it, so
+  songs heard offline, or cut off by the app's end, are told later, and signing out loses none. Under half a minute counts
+  nothing for Home, and a song left early half. Auralis works out where Home starts once an hour.
 - **Learn from What I Play,** in Settings under Library, turns this off. The server is then told nothing of the songs
   played, not even where they are, so Jellyfin does not count them and a streamed song is not added by itself. Books and
   podcasts still save their position.

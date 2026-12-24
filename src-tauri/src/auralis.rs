@@ -25,12 +25,15 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
 
+mod files;
 pub mod library;
 // Nothing plays from this yet. The part that has the app play Auralis's queue takes the allowance out.
 #[allow(dead_code)]
 mod line;
 pub mod lists;
 pub mod plays;
+
+use files::write_private;
 
 /// The server a build signs in to unless another is typed in, given at build time.
 const DEFAULT_SERVER: Option<&str> = option_env!("AURALIS_SERVER");
@@ -45,6 +48,8 @@ struct Saved {
     token: Option<String>,
     username: Option<String>,
     device_id: Option<String>,
+    /// The Auralis id of who is signed in, once the server has said it. What they did here waits under it.
+    person: Option<String>,
     /// A sign-in the browser has not finished. Kept on disk, as the browser may outlive the app.
     pending: Option<Pending>,
     /// The local server's, kept so that addresses in a restored queue still work.
@@ -167,6 +172,38 @@ impl Auralis {
     }
 }
 
+impl plays::Listens for Auralis {
+    fn listener(&self) -> plays::Listener {
+        let learns = self.learns();
+        let saved = self.saved();
+        plays::Listener { person: saved.person, username: saved.username, learns }
+    }
+
+    async fn find_person(&self) -> Result<Option<String>, String> {
+        let Saved { person, token, .. } = self.saved();
+        if person.is_some() {
+            return Ok(person);
+        }
+        let (status, session) = self.call(Method::GET, "/api/sessions/this", None).await?;
+        let person = person_in(status, &session)?;
+        // Unless someone else signed in meanwhile.
+        if self.saved().token != token {
+            return Err("The sign-in changed".into());
+        }
+        self.update(|s| s.person = person.clone());
+        Ok(person)
+    }
+}
+
+/// Whose session the server answered with. None when it has no word of that, as one of an older version.
+fn person_in(status: u16, session: &Value) -> Result<Option<String>, String> {
+    match status {
+        200 if session.is_object() => Ok(session["person"].as_str().map(str::to_string)),
+        404 if session["error"].is_string() => Ok(None),
+        _ => Err(refusal(status, session)),
+    }
+}
+
 fn unreachable_server(e: reqwest::Error) -> String {
     tracing::warn!("[AURALIS] request failed: {}", e.without_url());
     "Could not reach Auralis".into()
@@ -181,19 +218,6 @@ fn refusal(status: u16, answer: &Value) -> String {
 
 fn media_base(saved: &Saved) -> String {
     format!("http://127.0.0.1:{}/{}", saved.port, saved.secret)
-}
-
-fn write_private(file: &PathBuf, saved: &impl Serialize) -> std::io::Result<()> {
-    let next = file.with_extension("json.new");
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    std::io::Write::write_all(&mut options.open(&next)?, &serde_json::to_vec_pretty(saved)?)?;
-    std::fs::rename(next, file)
 }
 
 /// 32 random bytes, base64url.
@@ -227,7 +251,6 @@ pub fn start(app: &AppHandle) {
     };
     let _ = std::fs::create_dir_all(&dir);
     let file = dir.join("auralis.json");
-    let plays_file = dir.join("auralis-plays.json");
     let mut saved: Saved = std::fs::read(&file)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -270,7 +293,7 @@ pub fn start(app: &AppHandle) {
     me.update(|_| ());
     tauri::async_runtime::spawn(serve(me, listener));
     tauri::async_runtime::spawn(report(me, queue));
-    tauri::async_runtime::spawn(plays::keep(me, told, plays_file));
+    tauri::async_runtime::spawn(plays::keep(me, told, dir));
 }
 
 // ── Signing in ──────────────────────────────────────────────────────────────
@@ -322,16 +345,20 @@ async fn exchange(me: &Auralis, pending: Pending, code: Option<String>) -> Resul
         return Err(refusal(status, &response.json().await.unwrap_or(Value::Null)));
     }
     let answer: Answer = response.json().await.map_err(|_| "Auralis sent an odd answer")?;
+    // Whoever was signed in may not have signed out, as when the server took no more of their token.
+    me.forget_song(plays::Told::SignedOut { username: me.saved().username });
     me.update(|s| {
         s.server = pending.server;
         s.token = Some(answer.token);
         s.device_id = Some(answer.device_id);
         s.username = None;
+        s.person = None;
     });
-    let _ = me.plays.send(plays::Told::Retry);
     if let Ok((200, who)) = me.call(Method::GET, "/api/auth/me", None).await {
         me.update(|s| s.username = who["username"].as_str().map(str::to_string));
     }
+    // It finds out whose the sign-in is, and tells what they left here.
+    let _ = me.plays.send(plays::Told::Retry);
     Ok(())
 }
 
@@ -365,11 +392,13 @@ pub async fn auralis_sign_out() -> Result<(), String> {
     let me = auralis()?;
     // Signing out here holds even when the server cannot be told.
     let _ = me.call(Method::POST, "/api/auth/logout", None).await;
+    let username = me.saved().username;
     me.update(|s| {
         s.token = None;
         s.username = None;
+        s.person = None;
     });
-    me.forget_song(plays::Told::Forget);
+    me.forget_song(plays::Told::SignedOut { username });
     let cleared = library::clear(me);
     me.tell_status();
     cleared
@@ -864,4 +893,38 @@ async fn answer(me: &Auralis, mut stream: TcpStream) -> std::io::Result<()> {
         stream.write_all(&chunk).await?;
     }
     stream.shutdown().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_kept_of_a_sign_in_is_read_by_older_and_newer_versions() {
+        // As version 1.6.3-9 wrote it.
+        let older = json!({
+            "server": "https://auralis.example", "token": "t", "username": "Kara", "device_id": "d", "pending": null,
+            "secret": "s", "port": 4100, "library": null, "songs_private": true,
+        });
+        let mut saved: Saved = serde_json::from_value(older).unwrap();
+        assert_eq!((saved.token.as_deref(), saved.person.as_deref()), (Some("t"), None));
+        assert!(saved.songs_private);
+        saved.person = Some("kara".into());
+        let mut newer = serde_json::to_value(&saved).unwrap();
+        newer["mood"] = json!("calm");
+        let saved: Saved = serde_json::from_value(newer).unwrap();
+        assert_eq!((saved.port, saved.person.as_deref()), (4100, Some("kara")));
+    }
+
+    #[test]
+    fn the_session_says_whose_the_sign_in_is() {
+        let recorded: Value = serde_json::from_str(include_str!("auralis/fixtures/session.json")).unwrap();
+        let person = recorded["person"].as_str().unwrap();
+        assert_eq!(person_in(200, &recorded).unwrap().as_deref(), Some(person));
+        assert_eq!(person_in(200, &json!({ "rev": 1 })), Ok(None));
+        assert_eq!(person_in(404, &json!({ "error": "not_found" })), Ok(None));
+        // Nothing that is not the server's own answer says so.
+        assert!(person_in(200, &Value::Null).is_err());
+        assert!(person_in(503, &json!({ "error": "down" })).is_err());
+    }
 }
