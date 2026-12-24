@@ -153,7 +153,12 @@ pub fn cleanup_empty_albums(conn: &Connection) -> Result<usize> {
 /// via db::artists::sync_album_artists_for_album's own DELETE, triggered as each album gets re touched during re import) 
 /// so the next scan rederives album artist using whatever AlbumArtistMode/split rules are currently active
 /// call this once at the start of a rescan (alongside cleanup_deleted_tracks/cleanup_empty_albums)
+/// an album of the server's is left alone: no scan of files would name its artist again
 pub fn reset_album_artist_assignments(conn: &Connection) -> Result<usize> {
-    let updated = conn.execute("UPDATE albums SET artist = NULL", [])?;
+    let updated = conn.execute(
+        "UPDATE albums SET artist = NULL WHERE id NOT IN
+           (SELECT album_id FROM tracks WHERE source_type = 'auralis' AND album_id IS NOT NULL)",
+        [],
+    )?;
     Ok(updated)
 }

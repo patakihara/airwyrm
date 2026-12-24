@@ -26,6 +26,25 @@ audiobooks. It talks only to [Auralis](https://github.com/patakihara/curly-spoon
 
 A new screen or store is only for what Audion has no place for. A merge that is harder for it is accepted.
 
+## Decided: Auralis does the work, so that another app can take its place (Sofia, 24 December 2026)
+
+Sofia may go back to an app of their own design later. So Auralis serves the content and works things out, behind an API
+that any app can use, and Airwyrm only draws it.
+
+- **Auralis says what Home has:** its rows and their order, the recommendations, what was played most and artist pictures.
+- **The search and MusicBrainz lookups move there too,** and so does the queue while there is a connection.
+- **The app keeps what belongs to the phone:** the rows a person hid or moved, what it last played and pinned, its
+  downloads, and playing without a connection.
+
+## Decided: no favourites (Sofia, 24 December 2026)
+
+Airwyrm shows no hearts and no Liked Songs, and Auralis gets no favourites. `src/lib/hearts.ts` hides them, so Audion's
+updates still merge. What was liked stays saved.
+
+## Decided: plays from a private Spotify session stay out for good (Sofia, 24 December 2026)
+
+The imported history leaves them out.
+
 ## Steps: from a plain app on the phone to one that learns what its listener likes
 
 1. **Release Auralis** with requests. Built.

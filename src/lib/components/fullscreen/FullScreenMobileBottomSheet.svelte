@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { HEARTS } from "$lib/hearts";
+  import { keepStreamed, streamsOnly } from "$lib/auralis/keep";
   import { _ } from "svelte-i18n";
   import { createEventDispatcher, onDestroy } from "svelte";
   import { fly, slide } from "svelte/transition";
@@ -151,6 +153,7 @@
 
     <!-- Inline Like / Unlike -->
     {#if $currentTrack}
+      {#if HEARTS}
       <button
         type="button"
         class="sheet-item"
@@ -159,6 +162,14 @@
       >
         <Icon name={isCurrentLiked ? "heart-filled" : "heart"} size={22} />
         <span>{isCurrentLiked ? $_('contextMenu.unlike') : $_('contextMenu.like')}</span>
+      </button>
+      {/if}
+    {/if}
+
+    {#if $currentTrack && streamsOnly($currentTrack)}
+      <button type="button" class="sheet-item" on:click={() => $currentTrack && keepStreamed($currentTrack)}>
+        <Icon name="plus" size={22} />
+        <span>{$_('auralis.addToLibrary')}</span>
       </button>
     {/if}
 

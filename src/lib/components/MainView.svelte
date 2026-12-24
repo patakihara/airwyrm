@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { HEARTS } from "$lib/hearts";
     import { _ } from "svelte-i18n";
     import {
         currentView,
@@ -992,6 +993,7 @@
                         {$_("auralis.podcasts")}
                     </button>
                 {/if}
+                {#if HEARTS}
                 <button
                     class="lib-tab"
                     class:active={$currentView.type === "liked-songs"}
@@ -999,6 +1001,7 @@
                 >
                     {$_("library.likedShort", { default: "Liked" })}
                 </button>
+                {/if}
                 {#if $session.signed_in}
                     <button
                         class="lib-tab"

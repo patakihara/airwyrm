@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { HEARTS } from "$lib/hearts";
   import { skipsByTime } from '$lib/auralis/play';
   import { _ } from "svelte-i18n";
   import { onDestroy, tick } from "svelte";
@@ -745,6 +746,7 @@
           <Icon name={$skipsByTime ? "back-15" : "skip-back"} size={20} />
         </button>
 
+        {#if HEARTS}
         <button
           type="button"
           class="control-btn like-btn"
@@ -754,6 +756,7 @@
         >
           <Icon name={isCurrentLiked ? "heart-filled" : "heart"} size={19} />
         </button>
+        {/if}
 
         <button
           type="button"

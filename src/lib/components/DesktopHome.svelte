@@ -65,6 +65,11 @@
     import { books, following, itemMenu, playCard, podcasts, underWay } from "$lib/auralis/spoken";
     import { actionIcon, actionWords, isSection, loadPicks, picks, shelfTitle, whyWords, type Shelf } from '$lib/auralis/picks';
     import Cover from "$lib/auralis/Cover.svelte";
+    import HomeNotice from '$lib/auralis/HomeNotice.svelte';
+    import NewMark from '$lib/auralis/NewMark.svelte';
+    import SongRows from '$lib/auralis/SongRows.svelte';
+    import TopPlayed from '$lib/auralis/TopPlayed.svelte';
+    import { loadTop } from '$lib/auralis/top';
     import { goToAudiobooks, goToItem, goToPodcasts } from "$lib/stores/view";
 
     let homeEl: HTMLDivElement;
@@ -332,7 +337,10 @@
 <!-- What the library lacks: a song plays, a book or a podcast is asked for -->
 {#snippet pickShelf(shelf: Shelf)}
     <section class="home-section">
-        <h2 class="section-title">{shelfTitle(shelf, $_)}</h2>
+        <h2 class="section-title"><NewMark />{shelfTitle(shelf, $_)}</h2>
+        {#if shelf.songs}
+            <SongRows songs={shelf.songs} columns />
+        {:else}
         <div class="carousel-row">
             {#each shelf.picks as pick (pick.key)}
                 {@const here = $currentTrack?.external_id === pick.key}
@@ -351,7 +359,7 @@
                         on:pause={togglePlay}
                         on:click={() => pick.open()}
                     >
-                        <svelte:fragment slot="cover"><Cover art={pick.art} kind={pick.kind} /></svelte:fragment>
+                        <svelte:fragment slot="cover"><Cover art={pick.art} kind={pick.kind} /><NewMark corner /></svelte:fragment>
                         <svelte:fragment slot="extra-info">
                             {#if pick.status}
                                 <span class="pick-note status" role="status">{pick.status}</span>
@@ -363,8 +371,17 @@
                 </div>
             {/each}
         </div>
+        {/if}
     </section>
 {/snippet}
+
+<svelte:document
+    on:visibilitychange={() => {
+        if (document.hidden) return;
+        void loadPicks();
+        void loadTop();
+    }}
+/>
 
 <div
     class="desktop-home"
@@ -458,6 +475,7 @@
             </div>
         {/if}
 
+    <HomeNotice />
     {#each $homeLayout as section (section.id)}
         {#if section.visible}
             {#if section.id === 'stats'}
@@ -672,7 +690,7 @@
             {:else if section.id === 'upNext'}
                 {@render cardShelf($_('auralis.upNext'), $following)}
             {:else if isSection(section.id)}
-                {#each $picks.filter((shelf) => shelf.section === section.id) as shelf}
+                {#each $picks.filter((shelf) => shelf.section === section.id) as shelf (shelf.key)}
                     {@render pickShelf(shelf)}
                 {/each}
             {:else if section.id === 'audiobooks'}
@@ -734,7 +752,9 @@
                     </section>
                 {/if}
             {:else if section.id === 'topTracks'}
-                {#if $topTracks.length > 0}
+                {#if $session.signed_in}
+                    <TopPlayed what="songs" few={10} />
+                {:else if $topTracks.length > 0}
                     <TopTracks
                         topTracks={$topTracks}
                         {playingTrackId}
@@ -743,7 +763,9 @@
                     />
                 {/if}
             {:else if section.id === 'topAlbums'}
-                {#if $topAlbums.length > 0}
+                {#if $session.signed_in}
+                    <TopPlayed what="albums" few={10} />
+                {:else if $topAlbums.length > 0}
                     <TopAlbums
                         topAlbums={$topAlbums}
                         {playingAlbumId}

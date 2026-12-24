@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { HEARTS } from "$lib/hearts";
   import { _ } from "svelte-i18n";
   import { appSettings, type StartupPage } from "$lib/stores/settings";
   import { isAndroid, getAutostartEnabled, setAutostartEnabled } from "$lib/api/tauri";
@@ -21,7 +22,7 @@
     { value: 'albums', labelKey: 'settings.startupAlbums', default: 'Albums' },
     { value: 'artists', labelKey: 'settings.startupArtists', default: 'Artists' },
     { value: 'playlists', labelKey: 'settings.startupPlaylists', default: 'Playlists' },
-    { value: 'liked-songs', labelKey: 'settings.startupLikedSongs', default: 'Liked Songs' },
+    ...(HEARTS ? [{ value: 'liked-songs' as const, labelKey: 'settings.startupLikedSongs', default: 'Liked Songs' }] : []),
     { value: 'audiobooks', labelKey: 'auralis.audiobooks', default: 'Audiobooks' },
     { value: 'podcasts', labelKey: 'auralis.podcasts', default: 'Podcasts' },
     { value: 'discover', labelKey: 'settings.startupDiscover', default: 'Discover' },

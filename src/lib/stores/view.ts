@@ -1,4 +1,5 @@
 // View store - manages current view/navigation state
+import { HEARTS } from '$lib/hearts';
 import { writable, get, derived } from 'svelte/store';
 import { appSettings } from './settings';
 
@@ -70,7 +71,7 @@ const KNOWN_VIEW_TYPES: ReadonlySet<ViewType> = new Set<ViewType>([
     'artist-detail',
     'playlists',
     'playlist-detail',
-    'liked-songs',
+    ...(HEARTS ? (['liked-songs'] as const) : []),
     'plugins',
     'settings',
     'listenbrainz',
@@ -104,7 +105,7 @@ function getInitialView(): ViewState {
 
     const startupPage = get(appSettings).startupPage;
 
-    if (startupPage && startupPage !== 'last-visited') {
+    if (startupPage && startupPage !== 'last-visited' && KNOWN_VIEW_TYPES.has(startupPage)) {
         const fixed = { type: startupPage };
         if (isValidViewState(fixed)) return fixed;
     }

@@ -43,6 +43,7 @@
             case 'upNext': return $_('home.sections.upNext');
             case 'quickPicks': return $_('home.sections.quickPicks');
             case 'because': return $_('home.sections.because');
+            case 'newAlbums': return $_('home.sections.newAlbums');
             case 'moreBooks': return $_('home.sections.moreBooks');
             case 'morePodcasts': return $_('home.sections.morePodcasts');
             case 'lucky': return $_('home.sections.lucky');

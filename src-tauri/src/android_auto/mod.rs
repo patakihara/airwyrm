@@ -63,7 +63,6 @@ fn root_children() -> Vec<BrowseNode> {
 
 fn home_children() -> Vec<BrowseNode> {
     vec![
-        BrowseNode { id: "cat:home:favorites".into(), title: "Favorite Tracks".into(), subtitle: None, browsable: true, art_path: None },
         BrowseNode { id: "cat:home:top_artists".into(), title: "Top Artists".into(), subtitle: None, browsable: true, art_path: None },
         BrowseNode { id: "cat:home:top_albums".into(), title: "Most Played Albums".into(), subtitle: None, browsable: true, art_path: None },
     ]

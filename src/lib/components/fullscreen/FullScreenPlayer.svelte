@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { HEARTS } from "$lib/hearts";
   import { chapterAt, chapters, itemTime, skipsByTime, stepChapter } from '$lib/auralis/play';
   import SpeedButton from "$lib/components/SpeedButton.svelte";
   import { sleepTimerActive } from "$lib/stores/sleepTimer";
@@ -644,6 +645,7 @@
                   <AudioQualityBadge variant="compact" />
                 </div>
               </div>
+              {#if HEARTS}
               <button
                 type="button"
                 class="mobile-like-btn"
@@ -653,6 +655,7 @@
               >
                 <Icon name={isCurrentLiked ? "heart-filled" : "heart"} size={22} />
               </button>
+              {/if}
             </div>
             <ArtistLinks
               artist={$currentTrack?.artist || $_('common.unknownArtist')}
@@ -1059,6 +1062,7 @@
               </div>
 
               <div class="action-buttons">
+                {#if HEARTS}
                 <button
                   class="action-btn"
                   class:active={$currentTrack
@@ -1074,6 +1078,7 @@
                     <Icon name="heart" size={24} />
                   {/if}
                 </button>
+                {/if}
                 <button
                   class="action-btn"
                   on:click={(e) => showTrackMenu(e, true)}

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { HEARTS } from "$lib/hearts";
     import { _ } from "svelte-i18n";
     import Icon from "$lib/components/Icon.svelte";
     import EmptyState from "$lib/components/EmptyState.svelte";
@@ -134,6 +135,7 @@
         />
     {:else}
         <section class="lib-section">
+            {#if HEARTS}
             <button
                 type="button"
                 class="collection-row liked-row"
@@ -150,6 +152,7 @@
                 </span>
                 <Icon name="chevron-right" size={18} className="row-chevron" />
             </button>
+            {/if}
 
             {#if hasPinned}
                 {#each pinnedPlaylists as playlist (playlist.id)}
