@@ -9,7 +9,6 @@
     import { fade, fly } from "svelte/transition";
     import {
         getListenbrainzToken,
-        formatDuration,
         addExternalTrack,
         getTrackById,
         type Track,
@@ -23,7 +22,7 @@
         type MetadataAlbumItem,
         type MetadataArtistItem,
     } from "$lib/plugins/providers";
-    import { playTracks, currentTrack, isPlaying } from "$lib/stores/player";
+    import { playTracks, isPlaying } from "$lib/stores/player";
     import { addToast } from "$lib/stores/toast";
     import { contextMenu } from "$lib/stores/ui";
     import {
@@ -33,11 +32,9 @@
     import {
         goToArtistDetail,
         goToAlbumDetail,
-        goToPlugins,
         currentView,
     } from "$lib/stores/view";
     import {
-        artists as libraryArtists,
         albums as libraryAlbums,
         addExternalTrackToLibrary,
     } from "$lib/stores/library";
@@ -56,9 +53,11 @@
         searchResults,
         type ResolvedHistoryEntry,
     } from "$lib/stores/search";
-    import { goToItem, goToPlaylistDetail, goToRequests } from "$lib/stores/view";
+    import { goBack, goToItem, goToPlaylistDetail, goToRequests } from "$lib/stores/view";
     import { refKey, session, startSignIn, type Found, type RequestRef } from "$lib/auralis/api";
     import { askFor, find, forget, found, foundError, made, outside, rowOf } from "$lib/auralis/found";
+    import { songsBy } from "$lib/auralis/artist";
+    import { songTrack } from "$lib/auralis/provider";
     import { playingKey } from "$lib/auralis/play";
     import { requestFor, requests, statusWords, watchRequests } from "$lib/auralis/requests";
     import { itemMenu, playCard } from "$lib/auralis/spoken";
@@ -82,7 +81,7 @@
     let searchState: SearchState = "idle";
     let errorMsg = "";
 
-    // Navigation Stack for in-Discover browsing: Song > Album > Artist
+    // Navigation stack inside Discover: the search, then albums
     interface NavSearch {
         type: "search";
         title?: string;
@@ -96,15 +95,7 @@
         cover_url?: string;
         album?: MetadataAlbumItem;
     }
-    interface NavArtist {
-        type: "artist";
-        artistId: string;
-        providerId?: string;
-        artistName?: string;
-        avatar_url?: string;
-        artist?: MetadataArtistItem;
-    }
-    type NavItem = NavSearch | NavAlbum | NavArtist;
+    type NavItem = NavSearch | NavAlbum;
 
     let navStack: NavItem[] = [{ type: "search", title: "Search" }];
     $: currentNav = navStack[navStack.length - 1] || { type: "search" };
@@ -112,9 +103,6 @@
     // Detail States
     let currentAlbumDetail: MetadataAlbumItem | null = null;
     let albumLoading = false;
-    let currentArtistDetail: MetadataArtistItem | null = null;
-    let artistLoading = false;
-    let showAllReleaseTypes = false;
 
     // Playback state
     let loadingStreamId: string | null = null;
@@ -244,17 +232,9 @@
     );
 
     // Local library lookup sets (lowercased)
-    $: localArtistSet = new Set(
-        $libraryArtists.map((a) => a.name.toLowerCase()),
-    );
     $: localAlbumMap = new Map(
         $libraryAlbums.map((a) => [a.name.toLowerCase(), a.id]),
     );
-
-    function isArtistInLibrary(name?: string): boolean {
-        if (!name) return false;
-        return localArtistSet.has(name.toLowerCase());
-    }
 
     function findLocalAlbumId(title?: string): number | undefined {
         if (!title) return undefined;
@@ -382,14 +362,6 @@
         }
     }
 
-    function handleSongRowKeydown(e: KeyboardEvent, onPlay: () => void) {
-        if (e.target !== e.currentTarget) return;
-        if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            onPlay();
-        }
-    }
-
     async function executeSearch(typing = false) {
         const q = searchInput.trim();
         if (!q || q.length < 2) return;
@@ -465,8 +437,6 @@
         navStack = [...navStack, item];
         if (item.type === "album") {
             loadAlbum(item);
-        } else if (item.type === "artist") {
-            loadArtist(item);
         }
     }
 
@@ -476,8 +446,6 @@
             const top = navStack[navStack.length - 1];
             if (top.type === "album") {
                 loadAlbum(top);
-            } else if (top.type === "artist") {
-                loadArtist(top);
             }
         }
     }
@@ -488,8 +456,6 @@
             const top = navStack[navStack.length - 1];
             if (top.type === "album") {
                 loadAlbum(top);
-            } else if (top.type === "artist") {
-                loadArtist(top);
             }
         }
     }
@@ -513,21 +479,9 @@
         });
     }
 
-    function navigateToArtist(
-        artistId?: string,
-        artistName?: string,
-        providerId?: string,
-        avatarUrl?: string,
-    ) {
-        if (!artistId && !artistName) return;
-        const id = artistId || `name-${encodeURIComponent(artistName || "")}`;
-        pushNav({
-            type: "artist",
-            artistId: id,
-            providerId,
-            artistName: artistName || "Artist",
-            avatar_url: avatarUrl,
-        });
+    // An artist has one page, wherever it is opened from.
+    function openArtist(meta: { id?: string; provider_id?: string } | undefined, name?: string) {
+        if (name) goToArtistDetail(name, meta?.provider_id === "musicbrainz" ? meta.id : undefined);
     }
 
     async function loadAlbum(entry: NavAlbum) {
@@ -566,45 +520,6 @@
             };
         } finally {
             albumLoading = false;
-        }
-    }
-
-    async function loadArtist(entry: NavArtist) {
-        currentArtistDetail = null;
-        artistLoading = true;
-        showAllReleaseTypes = false;
-        try {
-            const data = await globalProviders.getArtist(
-                entry.artistId,
-                entry.providerId,
-                entry.artistName,
-            );
-            if (data) {
-                currentArtistDetail = {
-                    ...data,
-                    name: data.name || entry.artistName || "Unknown Artist",
-                    avatar_url: data.avatar_url || entry.avatar_url,
-                };
-            } else {
-                currentArtistDetail = {
-                    id: entry.artistId,
-                    name: entry.artistName || "Unknown Artist",
-                    avatar_url: entry.avatar_url,
-                    tracks: [],
-                    albums: [],
-                };
-            }
-        } catch (e) {
-            console.error("[Discover] loadArtist error:", e);
-            currentArtistDetail = {
-                id: entry.artistId,
-                name: entry.artistName || "Unknown Artist",
-                avatar_url: entry.avatar_url,
-                tracks: [],
-                albums: [],
-            };
-        } finally {
-            artistLoading = false;
         }
     }
 
@@ -716,20 +631,6 @@
             currentAlbumDetail?.artist,
         ),
     );
-    $: nativeArtistTopTracks = (currentArtistDetail?.tracks || [])
-        .slice(0, 10)
-        .map((t) =>
-            toAudionTrack(
-                t,
-                t.album,
-                t.cover_url || currentArtistDetail?.avatar_url,
-                t.artist || currentArtistDetail?.name,
-            ),
-        );
-    $: nativeArtistDiscography = filteredDiscography.map((a) =>
-        toNativeAlbum(a, currentArtistDetail?.name),
-    );
-
     async function handleDiscoverTrackPlay(
         track: Track,
         index: number,
@@ -770,13 +671,8 @@
         }
     }
 
-    function handleDiscoverTrackGoToArtist(artistName: string, track: Track) {
-        if (!artistName) return;
-        navigateToArtist(
-            undefined,
-            artistName,
-            track.source_type || undefined,
-        );
+    function handleDiscoverTrackGoToArtist(artistName: string) {
+        openArtist(undefined, artistName);
     }
 
     async function fetchDiscoverAlbumTracks(album: Album): Promise<Track[]> {
@@ -798,21 +694,7 @@
     }
 
     async function fetchDiscoverArtistTracks(artist: Artist): Promise<Track[]> {
-        const meta = discoverArtistMeta.get(artist.name);
-        if (!meta) return [];
-        if (meta.tracks && meta.tracks.length > 0) {
-            return meta.tracks.map((t) =>
-                toAudionTrack(t, t.album, t.cover_url || meta.avatar_url, t.artist || meta.name),
-            );
-        }
-        const detail = await globalProviders.getArtist(
-            meta.id,
-            meta.provider_id,
-        );
-        if (!detail?.tracks?.length) return [];
-        return detail.tracks.map((t: MetadataTrackItem) =>
-            toAudionTrack(t, t.album, t.cover_url || detail.avatar_url, t.artist || detail.name),
-        );
+        return (await songsBy(artist.name)).songs.map(songTrack);
     }
 
     function handleDiscoverAlbumClick(album: Album) {
@@ -861,8 +743,7 @@
                 getTracks: fetchDiscoverAlbumTracks,
                 onPlay: handleDiscoverAlbumPlay,
                 onGoToArtist: (artistName) => {
-                    const meta = discoverAlbumMeta.get(album.id);
-                    navigateToArtist(undefined, artistName, meta?.provider_id);
+                    openArtist(undefined, artistName);
                 },
                 t: $_,
             }),
@@ -870,14 +751,7 @@
     }
 
     function handleDiscoverArtistClick(artist: Artist) {
-        const meta = discoverArtistMeta.get(artist.name);
-        if (!meta) return;
-        navigateToArtist(
-            meta.id,
-            meta.name,
-            meta.provider_id,
-            meta.avatar_url,
-        );
+        openArtist(discoverArtistMeta.get(artist.name), artist.name);
     }
 
     async function handleDiscoverArtistPlay(artist: Artist) {
@@ -1039,35 +913,14 @@
         }
     }
 
-    function isCurrentTrackPlaying(track: MetadataTrackItem): boolean {
-        if (!$currentTrack || !$isPlaying) return false;
-        return (
-            $currentTrack.title === track.title &&
-            ($currentTrack.artist === track.artist ||
-                $currentTrack.external_id === (track.external_id || track.id))
-        );
-    }
-
-    function artistInitial(name: string): string {
-        return (name || "?").charAt(0).toUpperCase();
-    }
-
-    // Discography filter
-    const PRIMARY_TYPES = ["album", "single", "ep"];
-    $: filteredDiscography = currentArtistDetail?.albums
-        ? showAllReleaseTypes
-            ? currentArtistDetail.albums
-            : currentArtistDetail.albums.filter((a) =>
-                  PRIMARY_TYPES.includes(
-                      (a.release_type || "album").toLowerCase(),
-                  ),
-              )
-        : [];
+    // The album this page was opened on, when it was: the search kept from before stays as it is.
+    const opened = $currentView.type === "discover" ? $currentView.album : undefined;
 
     let contentEl: HTMLElement;
 
     onDestroy(() => {
         if (searchTimer) clearTimeout(searchTimer);
+        if (opened) return;
         kept = {
             searchInput, lastQuery, activeTab, selectedProviderId, trackResults, albumResults, artistResults, navStack,
             searchState, top: contentEl?.scrollTop ?? 0,
@@ -1076,7 +929,10 @@
 
     onMount(() => {
         const stopWatching = watchRequests();
-        if ($currentView.type === "discover" && $currentView.query) {
+        if (opened) {
+            navStack = [];
+            navigateToAlbum(opened.mbid, opened.title, opened.artist, "musicbrainz", opened.cover_url);
+        } else if ($currentView.type === "discover" && $currentView.query) {
             searchInput = $currentView.query;
             activeTab = "all";
             executeSearch();
@@ -1086,7 +942,7 @@
             searchQuery.set(searchInput.trim());
             const last = navStack[navStack.length - 1];
             if (last.type === "album") loadAlbum(last);
-            else if (last.type === "artist") loadArtist(last);
+
             if (searchState === "loading") executeSearch(true);
             requestAnimationFrame(() => requestAnimationFrame(() => contentEl?.scrollTo(0, top)));
         }
@@ -1258,7 +1114,7 @@
             <div class="breadcrumb-bar" in:fade={{ duration: 150 }}>
                 <button
                     class="back-nav-btn"
-                    on:click={popNav}
+                    on:click={() => (navStack.length > 1 ? popNav() : goBack())}
                     title={$_("discover.back")}
                 >
                     <Icon name="arrow-left" size={18} />
@@ -1279,9 +1135,6 @@
                             {:else if item.type === "album"}
                                 <Icon name="disc" size={14} />
                                 <span>{item.title || "Album"}</span>
-                            {:else if item.type === "artist"}
-                                <Icon name="user" size={14} />
-                                <span>{item.artistName || "Artist"}</span>
                             {/if}
                         </button>
                     {/each}
@@ -1472,7 +1325,7 @@
                                     onAlbumClick={(a) => handleDiscoverAlbumClick(a)}
                                     onAlbumPlay={(a) => handleDiscoverAlbumPlay(a)}
                                     onAlbumContextMenu={(a, e) => handleDiscoverAlbumContextMenu(a, e)}
-                                    onArtistClick={(name) => navigateToArtist(undefined, name)}
+                                    onArtistClick={(name) => openArtist(undefined, name)}
                                 />
                             </section>
                         {/if}
@@ -1565,7 +1418,7 @@
                                 onAlbumClick={(a) => handleDiscoverAlbumClick(a)}
                                 onAlbumPlay={(a) => handleDiscoverAlbumPlay(a)}
                                 onAlbumContextMenu={(a, e) => handleDiscoverAlbumContextMenu(a, e)}
-                                onArtistClick={(name) => navigateToArtist(undefined, name)}
+                                onArtistClick={(name) => openArtist(undefined, name)}
                             />
                         {/if}
 
@@ -1642,10 +1495,9 @@
                                 <button
                                     class="artist-pill-btn"
                                     on:click={() =>
-                                        navigateToArtist(
-                                            currentAlbumDetail?.artist_id,
+                                        openArtist(
+                                            { id: currentAlbumDetail?.artist_id, provider_id: currentAlbumDetail?.provider_id },
                                             currentAlbumDetail?.artist,
-                                            currentAlbumDetail?.provider_id,
                                         )}
                                 >
                                     <Icon name="user" size={14} />
@@ -1759,179 +1611,6 @@
             </div>
 
             <!-- 3. ARTIST DETAIL VIEW (Song > Album > Artist) -->
-        {:else if currentNav.type === "artist"}
-            <div class="detail-page" in:fade={{ duration: 180 }}>
-                {#if artistLoading}
-                    <div class="loading-state">
-                        <div class="spinner"></div>
-                        <p>{$_("discover.loadingArtistInfo")}</p>
-                    </div>
-                {:else if currentArtistDetail}
-                    <!-- Artist Header Banner -->
-                    <div class="hero-header artist-hero">
-                        <div class="hero-avatar">
-                            {#if currentArtistDetail.avatar_url}
-                                <img
-                                    src={currentArtistDetail.avatar_url}
-                                    alt={currentArtistDetail.name}
-                                />
-                            {:else}
-                                <div class="avatar-fallback">
-                                    <span
-                                        >{artistInitial(
-                                            currentArtistDetail.name,
-                                        )}</span
-                                    >
-                                </div>
-                            {/if}
-                        </div>
-                        <div class="hero-info">
-                            <span class="hero-eyebrow">
-                                {$_("discover.tabArtists")}
-                                {#if isArtistInLibrary(currentArtistDetail.name)}
-                                    <span class="library-badge">
-                                        <Icon name="check" size={12} />
-                                        {$_("discover.inLibrary")}
-                                    </span>
-                                {/if}
-                            </span>
-                            <h1 class="hero-title">
-                                {currentArtistDetail.name}
-                            </h1>
-                            <div class="hero-meta-line">
-                                {#if currentArtistDetail.country}
-                                    <span class="meta-item">
-                                        <Icon name="globe" size={14} />
-                                        {currentArtistDetail.country}
-                                    </span>
-                                    <span class="meta-dot">•</span>
-                                {/if}
-                                {#if currentArtistDetail.active_years}
-                                    <span class="meta-item">
-                                        <Icon name="clock" size={14} />
-                                        {currentArtistDetail.active_years}
-                                    </span>
-                                {/if}
-                            </div>
-
-                            {#if currentArtistDetail.genres && currentArtistDetail.genres.length > 0}
-                                <div class="genre-pills hero-genres">
-                                    {#each currentArtistDetail.genres as g}
-                                        <span class="genre-pill">{g}</span>
-                                    {/each}
-                                </div>
-                            {/if}
-
-                            <div class="hero-actions">
-                                {#if currentArtistDetail.tracks && currentArtistDetail.tracks.length > 0}
-                                    <button
-                                        class="btn-primary"
-                                        on:click={() =>
-                                            currentArtistDetail?.tracks &&
-                                            playSong(
-                                                currentArtistDetail.tracks[0],
-                                                currentArtistDetail.tracks,
-                                                undefined,
-                                                currentArtistDetail.avatar_url,
-                                            )}
-                                    >
-                                        <Icon name="play" size={18} />
-                                        {$_("discover.play")}
-                                        {$_("discover.topSongs")}
-                                    </button>
-                                {/if}
-                                {#if isArtistInLibrary(currentArtistDetail.name)}
-                                    <button
-                                        class="btn-secondary"
-                                        on:click={() =>
-                                            currentArtistDetail?.name &&
-                                            goToArtistDetail(
-                                                currentArtistDetail.name,
-                                            )}
-                                    >
-                                        <Icon name="library" size={16} />
-                                        {$_("artist.goToArtist")}
-                                    </button>
-                                {/if}
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Biography Section if available -->
-                    {#if currentArtistDetail.bio}
-                        <section class="bio-section">
-                            <h3>{$_("discover.biography")}</h3>
-                            <p class="bio-text">{currentArtistDetail.bio}</p>
-                            {#if currentArtistDetail.wikipedia_url}
-                                <a
-                                    class="wiki-link"
-                                    href={currentArtistDetail.wikipedia_url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                >
-                                    {$_("discover.readMoreOnWikipedia")}
-                                    <Icon name="external-link" size={13} />
-                                </a>
-                            {/if}
-                        </section>
-                    {/if}
-
-                    <!-- Top Tracks Section -->
-                    {#if currentArtistDetail.tracks && currentArtistDetail.tracks.length > 0}
-                        <section class="section-block">
-                            <div class="section-header">
-                                <h3>{$_("discover.topSongs")}</h3>
-                            </div>
-                            <TrackList
-                                tracks={nativeArtistTopTracks}
-                                externalScroll={true}
-                                showToolbar={false}
-                                playbackContext={{ type: "artist", artistName: currentArtistDetail.name, displayName: currentArtistDetail.name }}
-                                onPlayTrack={handleDiscoverTrackPlay}
-                                onGoToAlbum={handleDiscoverTrackGoToAlbum}
-                                onGoToArtist={handleDiscoverTrackGoToArtist}
-                            />
-                        </section>
-                    {/if}
-
-                    <!-- Discography Section -->
-                    {#if currentArtistDetail.albums && currentArtistDetail.albums.length > 0}
-                        <section class="section-block">
-                            <div class="section-header">
-                                <h3>{$_("discover.discography")}</h3>
-                                {#if currentArtistDetail.albums.length > filteredDiscography.length || showAllReleaseTypes}
-                                    <button
-                                        class="filter-toggle-btn"
-                                        on:click={() =>
-                                            (showAllReleaseTypes =
-                                                !showAllReleaseTypes)}
-                                    >
-                                        {showAllReleaseTypes
-                                            ? $_("discover.albumsAndSinglesOnly")
-                                            : $_("discover.showAllCount", {
-                                                  values: {
-                                                      count: currentArtistDetail
-                                                          .albums.length,
-                                                  },
-                                              })}
-                                    </button>
-                                {/if}
-                            </div>
-                            <AlbumGrid
-                                albums={nativeArtistDiscography}
-                                externalScroll={true}
-                                disableLoadMore={true}
-                                disablePinSorting={true}
-                                getCoverUrl={(a) => discoverAlbumMeta.get(a.id)?.cover_url || null}
-                                onAlbumClick={(a) => handleDiscoverAlbumClick(a)}
-                                onAlbumPlay={(a) => handleDiscoverAlbumPlay(a)}
-                                onAlbumContextMenu={(a, e) => handleDiscoverAlbumContextMenu(a, e)}
-                                onArtistClick={(name) => navigateToArtist(undefined, name)}
-                            />
-                        </section>
-                    {/if}
-                {/if}
-            </div>
         {/if}
     </div>
 </div>
@@ -2157,11 +1836,6 @@
         box-shadow: 0 0 0 2px var(--accent-subtle);
     }
 
-    .search-icon {
-        color: var(--text-secondary);
-        flex-shrink: 0;
-    }
-
     .search-input {
         flex: 1;
         min-width: 0;
@@ -2207,12 +1881,6 @@
     .provider-select-wrapper:focus-within {
         border-color: var(--accent-primary);
         box-shadow: 0 0 0 2px var(--accent-subtle);
-    }
-
-    .select-icon {
-        color: var(--accent-primary);
-        margin-right: 6px;
-        pointer-events: none;
     }
 
     .provider-select {
@@ -2410,16 +2078,14 @@
         margin-bottom: var(--spacing-md);
     }
 
-    .section-header h2,
-    .section-header h3 {
+    .section-header h2 {
         font-size: 1.4rem;
         font-weight: var(--font-weight-bold);
         margin: 0;
         color: var(--text-primary);
     }
 
-    .view-all-link,
-    .filter-toggle-btn {
+    .view-all-link {
         display: inline-flex;
         align-items: center;
         gap: 4px;
@@ -2431,215 +2097,13 @@
         cursor: pointer;
     }
 
-    .view-all-link:hover,
-    .filter-toggle-btn:hover {
+    .view-all-link:hover {
         text-decoration: underline;
     }
 
     /* ── Song Table (Song > Album > Artist Navigation) ── */
-    .song-table {
-        display: flex;
-        flex-direction: column;
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-md);
-        background: var(--bg-elevated);
-        overflow: hidden;
-    }
-
-    .song-row {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        padding: 8px 14px;
-        border-bottom: 1px solid var(--border-color);
-        transition: background var(--transition-fast);
-        user-select: none;
-    }
-
-    .song-row:last-child {
-        border-bottom: none;
-    }
-
-    .song-row:hover {
-        background: var(--bg-highlight);
-    }
-
-    .song-row:focus-visible {
-        outline: 2px solid var(--accent-primary);
-        outline-offset: -2px;
-        background: var(--bg-highlight);
-    }
-
-    .song-row.playing {
-        background: var(--accent-subtle);
-    }
-
-    .song-col-num {
-        width: 28px;
-        text-align: center;
-        font-size: var(--font-size-sm);
-        color: var(--text-subdued);
-    }
-
-    .song-col-play {
-        width: 32px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-    }
-
-    .play-icon-btn {
-        width: 30px;
-        height: 30px;
-        border-radius: 50%;
-        background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        color: var(--text-primary);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        transition:
-            background var(--transition-fast),
-            transform var(--transition-fast);
-    }
-
-    .play-icon-btn:hover {
-        background: var(--accent-primary);
-        border-color: var(--accent-primary);
-        color: var(--text-on-accent, #000);
-        transform: scale(1.06);
-    }
-
-    .song-col-art {
-        width: 40px;
-        height: 40px;
-        border-radius: var(--radius-sm);
-        overflow: hidden;
-        flex-shrink: 0;
-        cursor: pointer;
-        background: none;
-        border: none;
-        padding: 0;
-        display: block;
-    }
-
-    .song-col-art:focus-visible {
-        outline: 2px solid var(--accent-primary);
-        outline-offset: 2px;
-    }
-
-    .song-col-art img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-    }
-
-    .art-placeholder {
-        width: 100%;
-        height: 100%;
-        background: var(--bg-surface);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: var(--text-subdued);
-    }
-
-    .song-col-info {
-        flex: 1;
-        min-width: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-    }
-
-    .song-title {
-        font-size: var(--font-size-base);
-        font-weight: var(--font-weight-medium);
-        color: var(--text-primary);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-    .song-artist {
-        font-size: var(--font-size-sm);
-        color: var(--text-secondary);
-        text-align: left;
-    }
-
-    .link-btn {
-        background: none;
-        border: none;
-        padding: 0;
-        font-family: inherit;
-        color: var(--text-secondary);
-        cursor: pointer;
-        text-align: left;
-    }
-
-    .link-btn:hover {
-        color: var(--accent-primary);
-        text-decoration: underline;
-    }
-
-    .song-col-album {
-        flex: 0.8;
-        min-width: 0;
-        font-size: var(--font-size-sm);
-        color: var(--text-secondary);
-    }
-
-    .song-col-dur {
-        width: 50px;
-        text-align: right;
-        font-size: var(--font-size-sm);
-        color: var(--text-secondary);
-    }
 
     /* ── Save-to-Library Heart Button ── */
-    .song-col-love {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 32px;
-        flex-shrink: 0;
-    }
-
-    .love-btn {
-        background: none;
-        border: none;
-        cursor: pointer;
-        color: var(--text-subdued);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 4px;
-        border-radius: var(--radius-sm);
-        transition: color var(--transition-fast), transform var(--transition-fast);
-        opacity: 0;
-    }
-
-    .song-row:hover .love-btn,
-    .song-row:focus-within .love-btn,
-    .love-btn:focus-visible {
-        opacity: 1;
-    }
-
-    .love-btn:focus-visible {
-        outline: 2px solid var(--accent-primary);
-        outline-offset: 1px;
-    }
-
-    .love-btn:hover {
-        color: var(--accent-primary);
-        transform: scale(1.2);
-    }
-
-    .love-btn.saved {
-        color: var(--accent-primary);
-        opacity: 1;
-    }
 
     .truncate {
         display: block;
@@ -2648,86 +2112,7 @@
         text-overflow: ellipsis;
     }
 
-    .dim {
-        color: var(--text-subdued);
-    }
-
     /* ── Card Grid ── */
-    .card-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-        gap: var(--spacing-lg);
-    }
-
-    .card-wrapper {
-        display: contents;
-    }
-
-    .card-wrapper > :global(*) {
-        cursor: pointer;
-    }
-
-    .release-cover {
-        width: 100%;
-        height: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: var(--bg-surface);
-        color: var(--text-subdued);
-    }
-
-    .release-cover img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-    }
-
-    .artist-avatar {
-        width: 100%;
-        height: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 2.5rem;
-        font-weight: var(--font-weight-bold);
-        color: var(--text-on-accent, #000);
-        background: linear-gradient(
-            135deg,
-            var(--accent-primary) 0%,
-            color-mix(in srgb, var(--accent-primary) 55%, var(--bg-elevated)) 100%
-        );
-    }
-
-    .artist-avatar img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        border-radius: 50%;
-    }
-
-    .card-meta {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 4px;
-        margin-top: 4px;
-    }
-
-    .meta-chip {
-        display: inline-flex;
-        align-items: center;
-        padding: 1px 8px;
-        border-radius: var(--radius-sm);
-        font-size: var(--font-size-xs);
-        background: var(--bg-surface);
-        color: var(--text-secondary);
-    }
-
-    .type-chip {
-        background: var(--accent-subtle);
-        color: var(--accent-primary);
-        font-weight: var(--font-weight-semibold);
-    }
 
     /* ── Detail Page (Album & Artist) ── */
     .detail-page {
@@ -2749,8 +2134,7 @@
         );
     }
 
-    .hero-cover,
-    .hero-avatar {
+    .hero-cover {
         width: 200px;
         height: 200px;
         border-radius: var(--radius-md);
@@ -2759,19 +2143,13 @@
         box-shadow: var(--shadow-lg);
     }
 
-    .hero-cover img,
-    .hero-avatar img {
+    .hero-cover img {
         width: 100%;
         height: 100%;
         object-fit: cover;
     }
 
-    .hero-avatar {
-        border-radius: 50%;
-    }
-
-    .cover-fallback,
-    .avatar-fallback {
+    .cover-fallback {
         width: 100%;
         height: 100%;
         background: var(--bg-highlight);
@@ -2779,16 +2157,6 @@
         align-items: center;
         justify-content: center;
         color: var(--text-subdued);
-    }
-
-    .avatar-fallback {
-        font-size: 3.5rem;
-        color: var(--text-on-accent, #000);
-        background: linear-gradient(
-            135deg,
-            var(--accent-primary) 0%,
-            color-mix(in srgb, var(--accent-primary) 55%, var(--bg-elevated)) 100%
-        );
     }
 
     .hero-info {
@@ -2841,12 +2209,6 @@
         flex-wrap: wrap;
     }
 
-    .meta-item {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-    }
-
     .artist-pill-btn {
         display: inline-flex;
         align-items: center;
@@ -2874,21 +2236,6 @@
         color: var(--text-subdued);
     }
 
-    .genre-pills {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-    }
-
-    .genre-pill {
-        padding: 2px 10px;
-        border-radius: var(--radius-full);
-        font-size: var(--font-size-xs);
-        background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        color: var(--text-secondary);
-    }
-
     .hero-actions {
         display: flex;
         align-items: center;
@@ -2905,38 +2252,6 @@
     }
 
     /* ── Biography Section ── */
-    .bio-section {
-        background: var(--bg-elevated);
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-md);
-        padding: 20px;
-    }
-
-    .bio-section h3 {
-        margin: 0 0 10px;
-        font-size: var(--font-size-lg);
-        color: var(--text-primary);
-    }
-
-    .bio-text {
-        font-size: var(--font-size-base);
-        line-height: 1.6;
-        color: var(--text-secondary);
-        margin: 0 0 12px;
-    }
-
-    .wiki-link {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        font-size: var(--font-size-base);
-        color: var(--accent-primary);
-        text-decoration: none;
-    }
-
-    .wiki-link:hover {
-        text-decoration: underline;
-    }
 
     /* ── Mobile ── */
     :global(html.layout-mobile) .discover-header {
@@ -3043,36 +2358,6 @@
         padding: 8px 10px;
     }
 
-    :global(html.layout-mobile) .song-col-play,
-    :global(html.layout-mobile) .song-col-love {
-        width: 44px;
-        min-width: 44px;
-    }
-
-    :global(html.layout-mobile) .play-icon-btn,
-    :global(html.layout-mobile) .love-btn {
-        opacity: 1;
-        min-width: 44px;
-        min-height: 44px;
-    }
-
-    :global(html.layout-mobile) .song-col-album,
-    :global(html.layout-mobile) .song-col-dur,
-    :global(html.layout-mobile) .song-col-num {
-        display: none;
-    }
-
-    :global(html.layout-mobile) .song-row {
-        gap: 8px;
-        min-height: 52px;
-        padding: 8px 10px;
-    }
-
-    :global(html.layout-mobile) .card-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 12px;
-    }
-
     :global(html.layout-mobile) .hero-header {
         flex-direction: column;
         align-items: stretch;
@@ -3087,16 +2372,9 @@
         align-self: center;
     }
 
-    :global(html.layout-mobile) .hero-avatar {
-        width: 112px;
-        height: 112px;
-        align-self: center;
-    }
-
     :global(html.layout-mobile) .hero-eyebrow,
     :global(html.layout-mobile) .hero-meta-line,
-    :global(html.layout-mobile) .hero-actions,
-    :global(html.layout-mobile) .genre-pills {
+    :global(html.layout-mobile) .hero-actions {
         justify-content: flex-start;
     }
 
@@ -3120,8 +2398,7 @@
     }
 
     :global(html.layout-mobile) .artist-pill-btn,
-    :global(html.layout-mobile) .view-all-link,
-    :global(html.layout-mobile) .filter-toggle-btn {
+    :global(html.layout-mobile) .view-all-link {
         min-height: 44px;
     }
 
@@ -3131,10 +2408,6 @@
     }
 
     @media (hover: none), (pointer: coarse) {
-        .play-icon-btn,
-        .love-btn {
-            opacity: 1;
-        }
     }
 
     /* ── Focus-Visible for D-Pad & Keyboard ── */
@@ -3149,18 +2422,10 @@
     .back-nav-btn:focus-visible,
     .breadcrumb-item:focus-visible,
     .view-all-link:focus-visible,
-    .filter-toggle-btn:focus-visible,
-    .link-btn:focus-visible,
     .artist-pill-btn:focus-visible,
-    .clear-btn:focus-visible,
-    .wiki-link:focus-visible {
+    .clear-btn:focus-visible {
         outline: 2px solid var(--accent-primary);
         outline-offset: 2px;
-    }
-
-    .play-icon-btn:focus-visible {
-        outline: 2px solid var(--accent-primary);
-        outline-offset: 1px;
     }
 
     /* ── Landscape Tablet & Smart TV Overrides ── */
@@ -3181,25 +2446,6 @@
         width: auto;
     }
 
-    :global(html.layout-wide-mobile) .song-col-album,
-    :global(html.layout-wide-mobile) .song-col-dur,
-    :global(html.layout-wide-mobile) .song-col-num,
-    :global(html.layout-tv) .song-col-album,
-    :global(html.layout-tv) .song-col-dur,
-    :global(html.layout-tv) .song-col-num {
-        display: block;
-    }
-
-    :global(html.layout-wide-mobile) .card-grid {
-        grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-        gap: var(--spacing-md);
-    }
-
-    :global(html.layout-tv) .card-grid {
-        grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-        gap: var(--spacing-lg);
-    }
-
     :global(html.layout-wide-mobile) .hero-header,
     :global(html.layout-tv) .hero-header {
         flex-direction: row;
@@ -3214,8 +2460,7 @@
         justify-content: flex-start;
     }
 
-    :global(html.layout-tv) .hero-cover,
-    :global(html.layout-tv) .hero-avatar {
+    :global(html.layout-tv) .hero-cover {
         width: 200px;
         height: 200px;
     }

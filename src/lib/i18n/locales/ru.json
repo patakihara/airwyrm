@@ -90,11 +90,7 @@
     "relatedArtists": "Связанные артисты",
     "lookingUpRelated": "Поиск связанных артистов…",
     "noRelatedFound": "Связанные артисты не найдены.",
-    "discography": "Дискография на MusicBrainz",
-    "loadingDiscography": "Загрузка дискографии…",
-    "albumsAndSingles": "Альбомы и синглы",
     "showAll": "Показать все ({count})",
-    "noDiscography": "Дискография не найдена.",
     "artworkUpdated": "Изображение артиста обновлено",
     "emptyHint": "Добавьте папку с музыкой, чтобы увидеть артистов",
     "noArtistsFound": "Артисты не найдены"

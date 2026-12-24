@@ -79,11 +79,7 @@
     "relatedArtists": "Artistas Relacionados",
     "lookingUpRelated": "Buscando artistas relacionados…",
     "noRelatedFound": "No se encontraron artistas relacionados.",
-    "discography": "Discografía en MusicBrainz",
-    "loadingDiscography": "Cargando discografía…",
-    "albumsAndSingles": "Álbumes y Sencillos",
-    "showAll": "Mostrar todo ({count})",
-    "noDiscography": "No se encontró discografía."
+    "showAll": "Mostrar todo ({count})"
   },
   "home": {
     "goodMorning": "Buenos días",

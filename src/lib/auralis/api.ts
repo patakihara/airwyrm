@@ -137,6 +137,7 @@ export const plan = (key: string) =>
 
 /** An address an `<img>` or the notification can load `art` from. */
 export function artUrl(art: string | null | undefined): string | null {
+    if (art?.startsWith('https://')) return art;
     const base = get(session).media_base;
     return art && base ? `${base}${art}` : null;
 }

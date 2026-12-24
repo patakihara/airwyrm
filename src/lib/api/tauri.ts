@@ -1595,8 +1595,8 @@ export interface MbArtistInfo {
  * Fetch MusicBrainz metadata for a single artist by name.
  * Makes 2 MB requests + optional Wikipedia fetch (rate-limited server-side).
  */
-export async function getArtistMusicBrainzInfo(artistName: string): Promise<MbArtistInfo> {
-    return await invoke('get_artist_musicbrainz_info', { artistName });
+export async function getArtistMusicBrainzInfo(artistName: string, mbid?: string): Promise<MbArtistInfo> {
+    return await invoke('get_artist_musicbrainz_info', { artistName, mbid });
 }
 
 /**
@@ -1673,16 +1673,15 @@ export async function getReleaseMbInfo(
  * Find artists related to `artistName` on MusicBrainz.
  * Each result includes whether the artist is present in the local library.
  */
-export async function getSimilarArtistsMb(artistName: string): Promise<MbSimilarArtist[]> {
-    return await invoke('get_similar_artists_mb', { artistName });
+export async function getSimilarArtistsMb(artistName: string, mbid?: string): Promise<MbSimilarArtist[]> {
+    return await invoke('get_similar_artists_mb', { artistName, mbid });
 }
 
 /**
- * Fetch the full MusicBrainz discography (release groups) for an artist,
- * sorted newest-first.
+ * An artist's official releases (release groups) on MusicBrainz, newest first.
  */
-export async function getArtistDiscographyMb(artistName: string): Promise<MbDiscographyItem[]> {
-    return await invoke('get_artist_discography_mb', { artistName });
+export async function getArtistDiscographyMb(artistName: string, mbid?: string): Promise<MbDiscographyItem[]> {
+    return await invoke('get_artist_discography_mb', { artistName, mbid });
 }
 
 // ── MusicBrainz Discovery Search ─────────────────────────────────────────────

@@ -219,17 +219,6 @@ function saveStoredConfig(cfg: ProviderSettingsStorage): void {
 export const providersStore = writable<ProviderItemEntry[]>([]);
 export const providerTelemetryStore = writable<ProviderTelemetryEntry[]>([]);
 
-/** Ask MusicBrainz, and once more a little later when it is busy (it answers 503 then). */
-async function askMusicBrainz<T>(ask: () => Promise<T>): Promise<T> {
-    try {
-        return await ask();
-    } catch (e) {
-        if (!String(e).includes('503')) throw e;
-        await new Promise(done => setTimeout(done, 1500));
-        return ask();
-    }
-}
-
 export class MusicBrainzMetadataProvider implements MetadataProvider {
     id = 'musicbrainz';
     name = 'MusicBrainz';
@@ -245,7 +234,7 @@ export class MusicBrainzMetadataProvider implements MetadataProvider {
 
         if (type === 'all' || type === 'artist') {
             tasks.push(
-                askMusicBrainz(() => searchArtistsMb(query, limit))
+                searchArtistsMb(query, limit)
                     .then(artists => {
                         result.artists = artists.map(a => ({
                             id: a.mbid,
@@ -265,10 +254,8 @@ export class MusicBrainzMetadataProvider implements MetadataProvider {
             );
         }
         if (type === 'all' || type === 'album') {
-            // MusicBrainz takes one request a second from an address, and refuses the next.
-            const turn = type === 'all' ? new Promise(done => setTimeout(done, 1100)) : Promise.resolve();
             tasks.push(
-                turn.then(() => askMusicBrainz(() => searchReleasesMb(query, limit)))
+                searchReleasesMb(query, limit)
                     .then(releases => {
                         result.albums = releases.map(r => ({
                             id: r.mbid,
@@ -303,7 +290,7 @@ export class MusicBrainzMetadataProvider implements MetadataProvider {
 
     async getAlbum(id: string) {
         try {
-            const tracks = await askMusicBrainz(() => getReleaseGroupTracksMb(id));
+            const tracks = await getReleaseGroupTracksMb(id);
             return {
                 id,
                 cover_url: `https://coverartarchive.org/release-group/${id}/front-250`,
@@ -331,12 +318,13 @@ export class MusicBrainzMetadataProvider implements MetadataProvider {
 
     async getArtist(idOrName: string) {
         try {
+            const known = /^[0-9a-f-]{36}$/i.test(idOrName) ? idOrName : undefined;
             const [info, disco] = await Promise.all([
-                getArtistMusicBrainzInfo(idOrName).catch(() => null),
-                getArtistDiscographyMb(idOrName).catch(() => [])
+                getArtistMusicBrainzInfo(idOrName, known).catch(() => null),
+                getArtistDiscographyMb(idOrName, known).catch(() => [])
             ]);
             let topTracks: any[] = [];
-            const mbid = info?.mbid || (idOrName.length === 36 && idOrName.includes('-') ? idOrName : '');
+            const mbid = info?.mbid || known;
             if (mbid) {
                 topTracks = await getArtistTopTracksMb(mbid).catch(() => []);
             }
@@ -375,6 +363,9 @@ export class MusicBrainzMetadataProvider implements MetadataProvider {
         }
     }
 }
+
+/** MusicBrainz is asked one thing at a time and is often busy, so an answer can take a while. */
+const METADATA_WAIT = 20000;
 
 function withTimeout<T>(promise: Promise<T>, ms: number, desc: string): Promise<T> {
     return new Promise<T>((resolve, reject) => {
@@ -835,7 +826,7 @@ export class ProviderRegistry {
         const promises = providers.map(async (p) => {
             const t0 = performance.now();
             try {
-                const res = await withTimeout(Promise.resolve(p.search(query, type, page)), 7000, `MetadataProvider ${p.id} search`);
+                const res = await withTimeout(Promise.resolve(p.search(query, type, page)), METADATA_WAIT, `MetadataProvider ${p.id} search`);
                 const hasResults = !!((res.tracks && res.tracks.length > 0) || (res.albums && res.albums.length > 0) || (res.artists && res.artists.length > 0));
                 this.recordTelemetry(p.id, Math.round(performance.now() - t0), true);
                 if (res.tracks) {
@@ -885,7 +876,7 @@ export class ProviderRegistry {
         }
         const t0 = performance.now();
         try {
-            const res = await withTimeout(Promise.resolve(provider.search(query, type, page)), 7000, `MetadataProvider ${providerId} search`);
+            const res = await withTimeout(Promise.resolve(provider.search(query, type, page)), METADATA_WAIT, `MetadataProvider ${providerId} search`);
             this.recordTelemetry(provider.id, Math.round(performance.now() - t0), true);
             const tracks = (res.tracks || []).map(t => ({
                 ...t,
@@ -916,7 +907,7 @@ export class ProviderRegistry {
             const provider = this.getEnabledMetadataProvider(providerId);
             if (provider && typeof provider.getAlbum === 'function') {
                 try {
-                    res = await withTimeout(Promise.resolve(provider.getAlbum(id)), 7000, `MetadataProvider ${providerId} getAlbum`);
+                    res = await withTimeout(Promise.resolve(provider.getAlbum(id)), METADATA_WAIT, `MetadataProvider ${providerId} getAlbum`);
                 } catch (e) {
                     console.warn(`[ProviderRegistry] Provider '${providerId}' getAlbum failed:`, e);
                 }
@@ -925,7 +916,7 @@ export class ProviderRegistry {
             for (const provider of this.getAllMetadataProviders()) {
                 if (typeof provider.getAlbum === 'function') {
                     try {
-                        res = await withTimeout(Promise.resolve(provider.getAlbum(id)), 7000, `MetadataProvider ${provider.id} getAlbum`);
+                        res = await withTimeout(Promise.resolve(provider.getAlbum(id)), METADATA_WAIT, `MetadataProvider ${provider.id} getAlbum`);
                         if (res) break;
                     } catch (_) {}
                 }
@@ -974,7 +965,7 @@ export class ProviderRegistry {
             const provider = this.getEnabledMetadataProvider(providerId);
             if (provider && typeof provider.getArtist === 'function') {
                 try {
-                    res = await withTimeout(Promise.resolve(provider.getArtist(id)), 7000, `MetadataProvider ${providerId} getArtist`);
+                    res = await withTimeout(Promise.resolve(provider.getArtist(id)), METADATA_WAIT, `MetadataProvider ${providerId} getArtist`);
                 } catch (e) {
                     console.warn(`[ProviderRegistry] Provider '${providerId}' getArtist failed:`, e);
                 }
@@ -983,7 +974,7 @@ export class ProviderRegistry {
             for (const provider of this.getAllMetadataProviders()) {
                 if (typeof provider.getArtist === 'function') {
                     try {
-                        res = await withTimeout(Promise.resolve(provider.getArtist(id)), 7000, `MetadataProvider ${provider.id} getArtist`);
+                        res = await withTimeout(Promise.resolve(provider.getArtist(id)), METADATA_WAIT, `MetadataProvider ${provider.id} getArtist`);
                         if (res) break;
                     } catch (_) {}
                 }
@@ -992,7 +983,7 @@ export class ProviderRegistry {
                 for (const provider of this.getAllMetadataProviders()) {
                     if (typeof provider.getArtist === 'function') {
                         try {
-                            res = await withTimeout(Promise.resolve(provider.getArtist(artistName)), 7000, `MetadataProvider ${provider.id} getArtist`);
+                            res = await withTimeout(Promise.resolve(provider.getArtist(artistName)), METADATA_WAIT, `MetadataProvider ${provider.id} getArtist`);
                             if (res) break;
                         } catch (_) {}
                     }
@@ -1039,7 +1030,7 @@ export class ProviderRegistry {
             const provider = this.getEnabledMetadataProvider(providerId);
             if (provider && typeof provider.getTrack === 'function') {
                 try {
-                    return await withTimeout(Promise.resolve(provider.getTrack(id)), 7000, `MetadataProvider ${providerId} getTrack`);
+                    return await withTimeout(Promise.resolve(provider.getTrack(id)), METADATA_WAIT, `MetadataProvider ${providerId} getTrack`);
                 } catch (e) {
                     console.warn(`[ProviderRegistry] Provider '${providerId}' getTrack failed:`, e);
                 }
@@ -1049,7 +1040,7 @@ export class ProviderRegistry {
         for (const provider of this.getAllMetadataProviders()) {
             if (typeof provider.getTrack === 'function') {
                 try {
-                    const res = await withTimeout(Promise.resolve(provider.getTrack(id)), 7000, `MetadataProvider ${provider.id} getTrack`);
+                    const res = await withTimeout(Promise.resolve(provider.getTrack(id)), METADATA_WAIT, `MetadataProvider ${provider.id} getTrack`);
                     if (res) return res;
                 } catch (_) {}
             }

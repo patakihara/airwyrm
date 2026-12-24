@@ -79,11 +79,7 @@
     "relatedArtists": "Artistes similaires",
     "lookingUpRelated": "Recherche d'artistes similaires…",
     "noRelatedFound": "Aucun artiste similaire trouvé.",
-    "discography": "Discographie sur MusicBrainz",
-    "loadingDiscography": "Chargement de la discographie…",
-    "albumsAndSingles": "Albums & Singles",
-    "showAll": "Tout afficher ({count})",
-    "noDiscography": "Aucune discographie trouvée."
+    "showAll": "Tout afficher ({count})"
   },
   "home": {
     "goodMorning": "Bonjour",

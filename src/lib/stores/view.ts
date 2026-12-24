@@ -26,10 +26,20 @@ export type ViewType =
     | 'subsonic-album'
     | 'subsonic-artist';
 
+/** An album the library need not hold, as Discover opens it. */
+export interface OutsideAlbum {
+    mbid: string;
+    title: string;
+    artist: string;
+    cover_url?: string;
+}
+
 export interface ViewState {
     type: ViewType;
     id?: number;       // For local album/playlist detail views
     name?: string;     // For artist detail views
+    mbid?: string;     // The artist's MusicBrainz id, when the way in knew it
+    album?: OutsideAlbum;  // For Discover opened on one album
     query?: string;    // For discovery search
     subsonicId?: string;   // For subsonic album/artist detail views
     subsonicName?: string; // Display name for subsonic detail views
@@ -160,6 +170,7 @@ currentView.subscribe(view => {
         current.id === view.id &&
         current.name === view.name &&
         current.subsonicId === view.subsonicId &&
+        current.album?.mbid === view.album?.mbid &&
         current.itemKey === view.itemKey) {
         return;
     }
@@ -226,8 +237,8 @@ export function goToArtists(): void {
     currentView.set({ type: 'artists' });
 }
 
-export function goToArtistDetail(artistName: string): void {
-    currentView.set({ type: 'artist-detail', name: artistName });
+export function goToArtistDetail(artistName: string, mbid?: string): void {
+    currentView.set({ type: 'artist-detail', name: artistName, mbid });
 }
 
 export function goToPlaylists(): void {
@@ -260,6 +271,10 @@ export function goToListenBrainz(): void {
 
 export function goToDiscover(query?: string): void {
     currentView.set({ type: 'discover', query });
+}
+
+export function goToOutsideAlbum(album: OutsideAlbum): void {
+    currentView.set({ type: 'discover', album });
 }
 
 export function goToAudiobooks(): void {
