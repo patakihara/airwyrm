@@ -1,5 +1,5 @@
-// adds "Play with Audion" to the right click context menu for supported audio files, under:
-//   HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.<ext>\shell\Audion.Play
+// adds "Play with <app name>" to the right click context menu for supported audio files, under:
+//   HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.<ext>\shell\<app name>.Play
 //
 // clicking the entry launches Audion.exe with the file path as argv[1]
 // exact same mechanism file association double clicks already use
@@ -58,7 +58,7 @@ mod windows_impl {
         Ok(hkey)
     }
 
-    pub fn register(extensions: &[&str]) -> Result<(), String> {
+    pub fn register(name: &str, extensions: &[&str]) -> Result<(), String> {
         let exe = exe_path()?;
         let exe_str = exe.to_string_lossy();
         // "%1" quoted so paths with spaces resolve correctly
@@ -66,10 +66,10 @@ mod windows_impl {
 
         for ext in extensions {
             let base =
-                format!("Software\\Classes\\SystemFileAssociations\\.{ext}\\shell\\Audion.Play");
+                format!("Software\\Classes\\SystemFileAssociations\\.{ext}\\shell\\{name}.Play");
 
             let verb_key = create_key(HKEY_CURRENT_USER, &base)?;
-            set_string_value(verb_key, None, "Play with Audion")?;
+            set_string_value(verb_key, None, &format!("Play with {name}"))?;
             set_string_value(verb_key, Some("Icon"), &format!("\"{exe_str}\""))?;
             unsafe {
                 let _ = RegCloseKey(verb_key);
@@ -87,11 +87,11 @@ mod windows_impl {
 }
 
 #[cfg(target_os = "windows")]
-pub fn register_context_menu(extensions: &[&str]) {
-    if let Err(e) = windows_impl::register(extensions) {
+pub fn register_context_menu(name: &str, extensions: &[&str]) {
+    if let Err(e) = windows_impl::register(name, extensions) {
         tracing::warn!("[ContextMenu] Failed to register: {e}");
     }
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn register_context_menu(_extensions: &[&str]) {}
+pub fn register_context_menu(_name: &str, _extensions: &[&str]) {}

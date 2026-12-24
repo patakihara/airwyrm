@@ -14,6 +14,13 @@ audiobooks. It talks only to [Auralis](https://github.com/patakihara/curly-spoon
 - **The Android app id is `io.github.patakihara.player`.** It never changes, as a new id means reinstalling.
   The app's name is `app_name` in `strings.xml`.
 
+## Decided: Windows gets the same app, and the web gets none (Sofia, 24 December 2026)
+
+- `fork-windows.yml` builds the installer after each Android release, or by hand. The newest is always
+  `airwyrm-setup.exe` on the release tagged `desktop`, and installed apps update themselves from there.
+- What differs from Audion on Windows is in `src-tauri/tauri.airwyrm.conf.json`.
+- It stays light: what replaces this app later is meant to run on every platform.
+
 ## Decided: what each tab is for (Sofia, 23 December 2026)
 
 - **Home is for browsing and recommendations.** It is Audion's Home with more shelves, and a priority, not an extra.

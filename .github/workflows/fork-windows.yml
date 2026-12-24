@@ -1,0 +1,86 @@
+# The fork's Windows app: one installer for x64, for the person who runs it and without administrator rights. What
+# differs from Audion is in src-tauri/tauri.airwyrm.conf.json, so both can be installed.
+#
+# It follows each Android release, from the same commit and with its number plus this build's: 1.6.3-9.13 gives
+# 1.6.3-9.13.4. An installed app asks for latest.json on the release tagged `desktop`, which this keeps up to date. The
+# releases here are never GitHub's "latest": Auralis's F-Droid source takes its APK from that one.
+name: Fork Windows
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Fork Android]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency: fork-windows
+
+jobs:
+  installer:
+    if: >-
+      github.repository == 'patakihara/airwyrm'
+      && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+        with:
+          platform: windows
+          cache_key: fork-windows
+
+      - name: Version
+        run: |
+          set -euo pipefail
+          V="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq '.tagName | ltrimstr("v")').$GITHUB_RUN_NUMBER"
+          for f in src-tauri/tauri.conf.json package.json; do
+            jq --arg v "$V" '.version = $v' "$f" > "$RUNNER_TEMP/v" && mv "$RUNNER_TEMP/v" "$f"
+          done
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+
+      # An update signed with another key is refused by every app already installed.
+      - run: npm run tauri build -- --config src-tauri/tauri.airwyrm.conf.json
+        env:
+          AURALIS_SERVER: ${{ secrets.AURALIS_SERVER }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Name the files
+        run: |
+          set -euo pipefail
+          mkdir out
+          NAME="airwyrm-$VERSION-setup.exe"
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe "out/$NAME"
+          jq -n --arg v "$VERSION" --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION-windows/$NAME" \
+            --rawfile sig "$(ls src-tauri/target/release/bundle/nsis/*-setup.exe.sig)" --arg at "$(date -u +%FT%TZ)" \
+            '{version: $v, notes: "", pub_date: $at, platforms: {"windows-x86_64": {signature: $sig, url: $url}}}' > out/latest.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airwyrm-windows
+          path: out
+          retention-days: 7
+
+      - name: Release
+        if: github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          gh release create "v$VERSION-windows" "out/airwyrm-$VERSION-setup.exe" --repo "$GITHUB_REPOSITORY" \
+            --target "$(git rev-parse HEAD)" --latest=false --title "Airwyrm $VERSION for Windows" --notes "Windows, x64."
+          cp "out/airwyrm-$VERSION-setup.exe" out/airwyrm-setup.exe
+          gh release view desktop --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create desktop --repo "$GITHUB_REPOSITORY" --latest=false --title "Airwyrm for Windows" \
+              --notes "The newest installer, and what installed apps read to update themselves."
+          gh release upload desktop out/airwyrm-setup.exe out/latest.json --clobber --repo "$GITHUB_REPOSITORY"
