@@ -209,7 +209,8 @@ impl plays::Listens for Auralis {
     fn listener(&self) -> plays::Listener {
         let learns = self.learns();
         let saved = self.saved();
-        plays::Listener { person: saved.person, username: saved.username, learns }
+        let owns_queue = saved.owns_queue();
+        plays::Listener { person: saved.person, username: saved.username, learns, owns_queue }
     }
 
     async fn find_person(&self) -> Result<Option<String>, String> {
@@ -548,8 +549,6 @@ struct Tracker {
 struct Now {
     player: Player,
     item: String,
-    /// Whether it plays from Auralis's queue, whose commands say where it is.
-    queued: bool,
     /// Where in the whole item playback is.
     position: f64,
     playing: bool,
@@ -604,14 +603,12 @@ impl Now {
 
     fn report(&mut self, jobs: &mpsc::UnboundedSender<Job>) {
         self.reported = Instant::now();
-        if !self.queued {
-            let _ = jobs.send(Job::Report(Report {
-                item: self.item.clone(),
-                position: self.position,
-                listened: std::mem::take(&mut self.listened),
-                paused: !self.playing,
-            }));
-        }
+        let _ = jobs.send(Job::Report(Report {
+            item: self.item.clone(),
+            position: self.position,
+            listened: std::mem::take(&mut self.listened),
+            paused: !self.playing,
+        }));
         if let Some(song) = &self.song {
             let _ = jobs.send(Job::Song { play: song.left_at(&self.item, self.position), over: false });
         }
@@ -647,8 +644,7 @@ impl Tracker {
         }
         self.leaving = None;
         let duration = duration.or_else(|| self.lengths.get(&item).copied());
-        let queued = is_song(&item) && me.queue_plays.load(Ordering::Acquire);
-        if self.now.as_ref().is_some_and(|now| now.item != item || now.queued != queued) {
+        if self.now.as_ref().is_some_and(|now| now.item != item) {
             self.leave(&me.jobs);
         }
         let Some(now) = &mut self.now else {
@@ -658,7 +654,6 @@ impl Tracker {
                     player,
                     song: is_song(&item).then(Song::starting),
                     item,
-                    queued,
                     position,
                     playing,
                     seen: Instant::now(),
@@ -740,13 +735,19 @@ pub fn saved_as(url: &str, file: &str) {
 pub fn engine_plays(seen: Option<Seen>) {
     let Some(me) = AURALIS.get() else { return };
     let mut tracker = me.tracker.lock().unwrap();
-    match seen.as_ref().filter(|_| queue_plays()) {
-        Some(seen) => {
-            let listened = tracker.heard(seen);
+    let seen = match seen {
+        // That player tells of its songs itself, also of one the engine has not let go of yet.
+        Some(seen) if queue_plays() => {
+            let listened = tracker.heard(&seen);
             me.tell_queue(Message::Engine(Event::Position { path: seen.path.into(), at: seen.position, listened }));
+            None
         }
-        None => tracker.queued = None,
-    }
+        Some(seen) if tracker.queued.as_ref().is_some_and(|(path, ..)| path == seen.path) => None,
+        seen => {
+            tracker.queued = None;
+            seen
+        }
+    };
     tracker.see(Player::Native, seen, me);
 }
 

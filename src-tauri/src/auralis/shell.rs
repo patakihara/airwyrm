@@ -20,7 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::files::{file_of, read_kept, write_private};
 use super::line::Session;
 use super::log::{self, Log, Next, SESSION};
-use super::plays::Listens;
+use super::plays::{Listens, Play};
 use super::queue::{Effect, Event, Kept, Player, Snapshot, Tap, World};
 
 /// How soon a change is on the disk, and how often where the song is.
@@ -51,6 +51,8 @@ pub trait Outside: World + Send + 'static {
     /// Has the engine do it. The effects that are not the engine's do not come here.
     fn engine(&mut self, effect: Effect);
     fn show(&self, shown: Option<Box<Snapshot>>);
+    /// Whoever is signed in hears this song, or it is over.
+    fn heard(&self, play: Play, over: bool);
 }
 
 /// What the player's thread hears.
@@ -308,6 +310,13 @@ impl<O: Outside> Shell<O> {
                         words.push(Word::Logged);
                     }
                 }
+                Effect::Heard { play, over } => {
+                    // Nothing goes out for who left, nor of a song from when that was turned off.
+                    let who = self.outside.who();
+                    if who.owns && who.person.as_ref() == self.open.as_ref().map(|open| &open.person) {
+                        self.outside.heard(play, over);
+                    }
+                }
                 Effect::ReadSession { after } => words.push(Word::Read { after }),
                 Effect::Wake { after, turn } => self.wake = Some((Instant::now() + after, turn)),
                 Effect::Show(shown) => {
@@ -343,7 +352,12 @@ impl<O: Outside> Shell<O> {
 
     fn save(&mut self) {
         self.keep = None;
-        let (Some(open), Some(kept)) = (&self.open, self.player.kept(&self.outside)) else { return };
+        let (Some(open), Some(mut kept)) = (&self.open, self.player.kept(&self.outside)) else { return };
+        let who = self.outside.who();
+        if !who.owns && who.person.as_ref() == Some(&open.person) {
+            // They turned it off that songs are told.
+            kept = kept.untold();
+        }
         if let Err(e) = write_private(&file_of(&self.dir, "queue", &open.person), &kept) {
             tracing::error!("[AURALIS] could not keep the queue: {e}");
         }
@@ -532,6 +546,7 @@ mod tests {
         who: Who,
         done: Vec<String>,
         shown: Option<Snapshot>,
+        heard: Vec<(Play, bool)>,
         ids: usize,
     }
 
@@ -549,6 +564,15 @@ mod tests {
             let state = self.0.lock().unwrap();
             let shown = state.shown.as_ref()?;
             Some((shown.currents.music.as_ref()?.item.title.clone(), shown.playing))
+        }
+
+        fn heard(&self) -> Vec<String> {
+            let heard = std::mem::take(&mut self.0.lock().unwrap().heard);
+            let heard = heard.into_iter().map(|(play, over)| {
+                let title = play.item.trim_start_matches("jellyfin:song");
+                format!("{title} for {}, {}", play.listened, if over { "over" } else { "playing" })
+            });
+            heard.collect()
         }
 
         fn is(&self, owns: bool, person: Option<&str>) {
@@ -593,6 +617,9 @@ mod tests {
         }
         fn show(&self, shown: Option<Box<Snapshot>>) {
             self.0.lock().unwrap().shown = shown.map(|shown| *shown);
+        }
+        fn heard(&self, play: Play, over: bool) {
+            self.0.lock().unwrap().heard.push((play, over));
         }
     }
 
@@ -962,6 +989,43 @@ mod tests {
         bench.hears_the_server();
         assert_eq!(bench.shell.open.as_ref().unwrap().person, "omar");
         assert_eq!(bench.app.done(), ["stop", "ours"]);
+    }
+
+    #[test]
+    fn a_song_heard_is_told_as_whose_it_was_and_not_once_that_is_turned_off() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.hears("a", 20.0);
+        bench.taps(Tap::Next);
+        assert_eq!(bench.app.heard(), ["a for 2, playing", "a for 2, over"]);
+        bench.hears("b", 1.0);
+        // Kara stays signed in, but her songs are private from here on.
+        bench.app.is(false, Some("kara"));
+        bench.looks();
+        assert_eq!(bench.app.heard(), [""; 0]);
+        bench.app.is(true, Some("kara"));
+        bench.looks();
+        bench.taps(Tap::Play);
+        bench.hears("b", 2.0);
+        bench.taps(Tap::Next);
+        assert_eq!(bench.app.heard(), ["b for 1, playing", "b for 1, over"]);
+        // Someone else signed in while c played.
+        bench.hears("c", 1.0);
+        bench.app.is(true, Some("omar"));
+        bench.looks();
+        assert_eq!(bench.app.heard(), [""; 0]);
+    }
+
+    #[test]
+    fn a_song_set_aside_goes_on_as_the_same_play() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.sets_aside();
+        assert_eq!(bench.app.heard(), ["a for 1, playing"]);
+        bench.taps(Tap::Play);
+        bench.hears("a", 2.0);
+        bench.taps(Tap::Next);
+        assert_eq!(bench.app.heard(), ["a for 2, playing", "a for 2, over"]);
     }
 
     #[test]

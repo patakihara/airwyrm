@@ -72,6 +72,8 @@ pub(crate) struct Listener {
     pub username: Option<String>,
     /// Whether songs played are told.
     pub learns: bool,
+    /// Whether Auralis has their queue, which goes on with the song the app's end cut off.
+    pub owns_queue: bool,
 }
 
 /// The server, as far as the plays need it.
@@ -117,6 +119,9 @@ impl Plays {
         let kept = Kept { playing: None, waiting: Kept::read(&unnamed(&dir)).all().collect() };
         let mut plays = Plays { dir, person: None, kept };
         if let Some(person) = &who.person {
+            if who.owns_queue {
+                plays.kept.playing = Kept::read(&file_of(&plays.dir, "plays", person)).playing;
+            }
             plays.becomes(person, who.username.as_deref());
         }
         plays
@@ -147,6 +152,8 @@ impl Plays {
             waiting.extend(Kept::read(&file).all());
             before.push(file);
         }
+        let playing = self.kept.playing.as_ref().map(|play| play.at);
+        waiting.retain(|play| Some(play.at) != playing);
         waiting.append(&mut self.kept.waiting);
         self.kept.waiting = waiting;
         self.trim();
@@ -180,12 +187,28 @@ impl Plays {
         self.kept.waiting.drain(..over);
     }
 
+    /// Whether `left` is another play than `now`, one the app's end cut off, and so is to be told too.
+    fn is_over(&mut self, left: Option<Play>, now: &Play) -> bool {
+        let left = left.filter(|left| left.at != now.at && left.listened > 0.0);
+        let is_over = left.is_some();
+        self.kept.waiting.extend(left);
+        self.trim();
+        is_over
+    }
+
     /// Takes in what was told, and says whether to tell the server now.
     fn hear(&mut self, told: Told) -> bool {
         match told {
-            Told::Playing(play) => self.kept.playing = Some(play),
+            Told::Playing(play) => {
+                let left = self.kept.playing.replace(play.clone());
+                if self.is_over(left, &play) {
+                    self.save();
+                    return true;
+                }
+            }
             Told::Over(play) => {
-                self.kept.playing = None;
+                let left = self.kept.playing.take();
+                self.is_over(left, &play);
                 self.kept.waiting.push(play);
                 self.trim();
                 self.save();
@@ -300,7 +323,7 @@ mod tests {
     impl Fake {
         fn new() -> Fake {
             Fake {
-                who: Mutex::new(Listener { person: None, username: Some("Kara".into()), learns: true }),
+                who: Mutex::new(Listener { username: Some("Kara".into()), learns: true, ..Listener::default() }),
                 person: Ok(Some("kara".into())),
                 says: Mutex::new(Ok((200, json!({ "ok": true })))),
                 told: Mutex::default(),
@@ -410,6 +433,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_song_the_app_s_end_cut_off_is_told_once_whether_or_not_the_queue_goes_on_with_it() {
+        let cut_off = |owns_queue| {
+            let folder = Folder::new();
+            let server = Fake::new();
+            *server.who.lock().unwrap() =
+                Listener { person: Some("kara".into()), learns: true, owns_queue, ..Listener::default() };
+            let mut plays = open(&folder, &server);
+            plays.hear(Told::Over(play(1)));
+            plays.hear(Told::Playing(play(2)));
+            drop(plays);
+            let plays = open(&folder, &server);
+            (folder, server, plays)
+        };
+        let (_folder, server, mut plays) = cut_off(false);
+        plays.tell(&server).await;
+        assert_eq!(server.told(), [1, 2]);
+
+        let (_folder, server, mut plays) = cut_off(true);
+        plays.tell(&server).await;
+        assert_eq!(server.told(), [1]);
+        plays.hear(Told::Playing(play(2)));
+        plays.hear(Told::Over(play(2)));
+        plays.tell(&server).await;
+        assert_eq!(server.told(), [2]);
+
+        // The queue has gone on to another meanwhile.
+        for next in [Told::Playing(play(3)), Told::Over(play(3))] {
+            let (_folder, server, mut plays) = cut_off(true);
+            assert!(plays.hear(next));
+            plays.tell(&server).await;
+            assert_eq!(server.told()[..2], [1, 2]);
+        }
+    }
+
+    #[tokio::test]
     async fn a_play_that_cannot_be_read_takes_no_other_with_it() {
         let folder = Folder::new();
         let kept = json!({ "playing": null, "waiting": [play(1), { "item": 5 }, play(2)] });
@@ -483,7 +541,7 @@ mod tests {
         server.who.lock().unwrap().learns = false;
         plays.hear(Told::Over(play(1)));
         plays.tell(&server).await;
-        *server.who.lock().unwrap() = Listener { person: None, username: None, learns: true };
+        *server.who.lock().unwrap() = Listener { learns: true, ..Listener::default() };
         plays.tell(&server).await;
         assert_eq!(server.told(), [1]);
     }

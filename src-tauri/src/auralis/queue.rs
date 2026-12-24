@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::line::{self, Added, Both, Command, Entry, How, Item, Media, Named, Played, Position, QueueType};
 use super::line::{Repeat, Session, Told};
+use super::plays::Play;
 
 /// As many items as one `add` takes.
 const MOST_AT_ONCE: usize = 200;
@@ -24,6 +25,9 @@ const MOST_QUEUED: usize = 500;
 const MOST_HEARD: usize = 20;
 /// Further into a song than this, in seconds, Back starts it again. A song left before it starts anew too.
 const BACK_RESTARTS: f64 = 3.0;
+/// Where a song counts as heard to its end, as a part of it, and how near its start it then is a second play.
+const NEAR_END: f64 = 0.9;
+const NEAR_START: f64 = 5.0;
 /// How many seconds of listening are told at a time. A song heard for as long on end plays well.
 const TELL_EVERY: f64 = 15.0;
 /// The waits before a streamed song that failed is tried again. The server rests streaming for ten seconds when it
@@ -158,6 +162,9 @@ pub enum Effect {
     Loop(bool),
     /// Keep these for the server and send them, after all before them.
     Log(Vec<Command>),
+    /// Someone hears this, as if it were left now, or it is `over`. The commands tell of the queue, this of what was
+    /// heard of each song.
+    Heard { play: Play, over: bool },
     /// Read the session after this long, in the place of any such read still to come.
     ReadSession { after: Duration },
     /// Say `Woken` after this long.
@@ -227,6 +234,29 @@ pub struct Kept {
     session: Session,
     heard: Vec<Entry>,
     unshuffled: Vec<String>,
+    /// Of the current item, so that it goes on as the same play.
+    #[serde(default)]
+    hearing: Option<Hearing>,
+    #[serde(default)]
+    counted: bool,
+}
+
+impl Kept {
+    /// Without the play of its current song, which is not to be told.
+    pub fn untold(self) -> Kept {
+        Kept { hearing: None, counted: false, ..self }
+    }
+}
+
+/// One play of a song, from the first second heard to its end.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct Hearing {
+    /// When it began, in milliseconds since 1970.
+    at: i64,
+    /// In seconds, by the clock.
+    listened: f64,
+    /// Whether the server counts it from the commands. It counts an entry once, however often that is heard.
+    planned: bool,
 }
 
 /// The current item.
@@ -239,6 +269,10 @@ struct Now {
     sound: Option<Sound>,
     /// Whether any of it was heard.
     heard: bool,
+    /// None before its first second, and once it is over.
+    hearing: Option<Hearing>,
+    /// Whether it was heard before as this entry.
+    counted: bool,
     /// Seconds listened that no command has told yet.
     untold: f64,
     /// Seconds heard since it last failed.
@@ -361,6 +395,8 @@ impl Now {
             stage: Stage::Idle,
             sound: None,
             heard: false,
+            hearing: None,
+            counted: false,
             untold: 0.0,
             well: 0.0,
             tries: 0,
@@ -377,6 +413,33 @@ impl Now {
 
     fn in_engine(&self) -> bool {
         matches!(self.stage, Stage::Opening | Stage::Open)
+    }
+
+    /// It was heard for `listened` seconds more, until `now`.
+    fn hear(&mut self, listened: f64, now: i64) {
+        self.heard = true;
+        self.untold += listened;
+        self.well += listened;
+        if self.entry.queue == QueueType::Music {
+            let hearing = self.hearing.get_or_insert_with(|| Hearing {
+                at: now - (listened * 1000.0).round() as i64,
+                listened: 0.0,
+                planned: !std::mem::replace(&mut self.counted, true),
+            });
+            hearing.listened += listened;
+        }
+    }
+
+    /// Its play, as if it were left now.
+    fn play(&self) -> Option<Play> {
+        let Hearing { at, listened, planned } = self.hearing?;
+        Some(Play { item: self.named().media.key(), at, listened, position: self.position, planned })
+    }
+
+    /// Whether going to `position` begins it a second time, and not only winds it back.
+    fn starts_over_at(&self, position: f64) -> bool {
+        let near_end = self.entry.item.duration.is_some_and(|all| self.position >= all * NEAR_END);
+        near_end && position < self.position && position < NEAR_START
     }
 }
 
@@ -504,11 +567,18 @@ impl Player {
     /// What to keep on the disk. None when there is no session.
     pub fn kept(&self, world: &dyn World) -> Option<Kept> {
         let mut session = self.session.clone()?;
-        if let Some(now) = self.now.as_ref().filter(|now| session.current() == Some(&now.entry.item)) {
+        let now = self.now.as_ref().filter(|now| session.current() == Some(&now.entry.item));
+        if let Some(now) = now {
             let ms = (now.position * 1000.0).round() as u64;
             session.queues.of_mut(session.active).position = Some(Position { ms, taken_at: world.now() });
         }
-        Some(Kept { session, heard: self.heard.clone(), unshuffled: self.unshuffled.clone() })
+        Some(Kept {
+            session,
+            heard: self.heard.clone(),
+            unshuffled: self.unshuffled.clone(),
+            hearing: now.and_then(|now| now.hearing),
+            counted: now.is_some_and(|now| now.counted),
+        })
     }
 
     /// What the page shows. None when there is no session.
@@ -785,8 +855,13 @@ impl Player {
     }
 
     fn seek(&mut self, to: f64, world: &mut dyn World) {
+        let Some(now) = &self.now else { return };
+        let to = to.clamp(0.0, now.entry.item.duration.unwrap_or(f64::MAX).max(0.0));
+        if now.starts_over_at(to) {
+            self.over();
+        }
         let Some(now) = &mut self.now else { return };
-        now.position = to.clamp(0.0, now.entry.item.duration.unwrap_or(f64::MAX).max(0.0));
+        now.position = to;
         if now.in_engine() {
             self.effects.push(Effect::Seek(now.position));
         } else if now.stage == Stage::Ended {
@@ -813,13 +888,16 @@ impl Player {
 
     /// Whether that shows anything new.
     fn is_at(&mut self, path: &str, at: f64, listened: f64, world: &mut dyn World) -> bool {
-        let Some(now) = self.now.as_mut().filter(|now| now.in_engine() && now.plays(path)) else { return false };
+        let Some(now) = self.now.as_ref().filter(|now| now.in_engine() && now.plays(path)) else { return false };
+        // The engine begins a song that repeats again by itself.
+        if now.starts_over_at(at) {
+            self.over();
+        }
+        let Some(now) = &mut self.now else { return false };
         let opens = now.stage == Stage::Opening;
         now.position = at;
         if listened > 0.0 {
-            now.heard = true;
-            now.untold += listened;
-            now.well += listened;
+            now.hear(listened, world.now());
         }
         if now.well >= TELL_EVERY {
             now.tries = 0;
@@ -863,6 +941,7 @@ impl Player {
         }
         if self.loops() {
             self.say_position(!self.playing, world);
+            self.over();
             if let Some(now) = &mut self.now {
                 now.position = 0.0;
             }
@@ -884,6 +963,7 @@ impl Player {
     /// The current item is over and nothing follows it, unless the server still has something.
     fn run_out(&mut self, goes_on: bool, world: &mut dyn World) {
         self.say_position(true, world);
+        self.over();
         self.playing = false;
         self.loaded = None;
         if let Some(now) = &mut self.now {
@@ -1068,8 +1148,11 @@ impl Player {
 
     fn sign_in(&mut self, kept: Option<Box<Kept>>, world: &mut dyn World) {
         self.sign_out(world);
-        let Some(Kept { session, heard, unshuffled }) = kept.map(|kept| *kept) else { return };
+        let Some(Kept { session, heard, unshuffled, hearing, counted }) = kept.map(|kept| *kept) else { return };
         self.put(session.current_entry(session.active));
+        if let Some(now) = &mut self.now {
+            (now.heard, now.hearing, now.counted) = (hearing.is_some(), hearing, counted);
+        }
         (self.session, self.heard, self.unshuffled) = (Some(session), heard, unshuffled);
     }
 
@@ -1154,6 +1237,7 @@ impl Player {
         // The server's Back gives the entry an id of its own. `started` names it.
         self.log(vec![Told::Back, Told::Started(named)], world);
         // What it leaves plays next, and is not behind it.
+        self.over();
         self.now = None;
         self.go(to);
         true
@@ -1161,6 +1245,7 @@ impl Player {
 
     /// Holds `to`, and has its current item for `begin` to play. The one before is remembered if it is over.
     fn go(&mut self, to: Session) {
+        self.over();
         if let Some(left) = self.now.take().filter(|left| left.heard) {
             let current = to.queues.of(left.entry.queue).current.as_ref();
             if current.is_none_or(|current| current.named != *left.named()) {
@@ -1175,6 +1260,7 @@ impl Player {
 
     /// Has `entry` for the current item, not yet played.
     fn put(&mut self, entry: Option<Entry>) {
+        self.over();
         self.begun += u64::from(entry.is_some());
         self.now = entry.map(Now::of);
     }
@@ -1260,9 +1346,22 @@ impl Player {
         self.changes += 1;
     }
 
+    /// The play of the current item is over. If the item is heard again, that is another.
+    fn over(&mut self) {
+        if let Some(play) = self.now.as_ref().and_then(Now::play) {
+            self.effects.push(Effect::Heard { play, over: true });
+        }
+        if let Some(now) = &mut self.now {
+            now.hearing = None;
+        }
+    }
+
     /// Says where the current item is, with what was listened to since that was last said. The server counts a song
     /// it is told of as played, so one that was never heard is left out.
     fn say_position(&mut self, paused: bool, world: &mut dyn World) {
+        if let Some(play) = self.now.as_ref().and_then(Now::play) {
+            self.effects.push(Effect::Heard { play, over: false });
+        }
         let (Some(now), Some(session)) = (&mut self.now, &mut self.session) else { return };
         if !now.heard || session.current().is_none_or(|current| current.id() != now.entry.id()) {
             return;
@@ -1332,6 +1431,10 @@ mod tests {
         /// What the last event had logged, and what the page last got.
         told: Vec<Told>,
         shown: Option<Snapshot>,
+        /// The plays that are over.
+        plays: Vec<Play>,
+        /// The song that plays, as if it were left now.
+        hearing: Option<Play>,
     }
 
     impl Bench {
@@ -1376,6 +1479,11 @@ mod tests {
                         self.told.extend(commands.into_iter().map(|command| command.told));
                         continue;
                     }
+                    Effect::Heard { play, over } => {
+                        self.hearing = (!over).then(|| play.clone());
+                        self.plays.extend(over.then_some(play));
+                        continue;
+                    }
                     Effect::Show(snapshot) => {
                         self.shown = snapshot.map(|snapshot| *snapshot);
                         continue;
@@ -1393,6 +1501,24 @@ mod tests {
         fn hears(&mut self, title: &str, at: f64) -> Vec<String> {
             let path = self.path(title);
             self.does(Event::Position { path, at, listened: 1.0 })
+        }
+
+        /// It plays from `from` to `to`, a second at a time.
+        fn hears_on(&mut self, title: &str, from: u32, to: u32) {
+            for at in from + 1..=to {
+                self.world.now += 1000;
+                self.hears(title, at.into());
+            }
+        }
+
+        /// The plays that are over, each as its song, when it began, how long it was heard and where it was left.
+        fn over(&mut self) -> Vec<String> {
+            let plays = std::mem::take(&mut self.plays).into_iter().map(|play| {
+                let Play { item, at, listened, position, planned } = play;
+                let title = item.trim_start_matches("jellyfin:song");
+                format!("{title} from {at}, {listened} to {position}{}", if planned { "" } else { ", again" })
+            });
+            plays.collect()
         }
 
         fn advances(&mut self, title: &str) -> Vec<String> {
@@ -2232,6 +2358,138 @@ mod tests {
         assert_eq!(bench.answers_as_of(before, queue_with(&["b"], &[])), [""; 0]);
         assert_eq!(bench.taps(Tap::Play), [""; 0]);
         assert!(bench.shown.is_none());
+    }
+
+    // ── Each play once ──────────────────────────────────────────────────────
+
+    fn started_at_0() -> Bench {
+        let mut bench = Bench::with(queue_with(&["b", "c", "d"], &["p"]));
+        bench.taps(Tap::Play);
+        bench
+    }
+
+    #[test]
+    fn a_song_heard_whole_is_one_play_and_one_skipped_another() {
+        let mut bench = started_at_0();
+        bench.hears_on("a", 0, 20);
+        assert_eq!(bench.over(), [""; 0]);
+        // Told as it goes, for when the app's end cuts it off.
+        assert_eq!(bench.hearing.as_ref().map(|play| (play.at, play.listened)), Some((0, 15.0)));
+        bench.hears_on("a", 20, 60);
+        bench.advances("b");
+        assert_eq!(bench.over(), ["a from 0, 60 to 60"]);
+        bench.hears_on("b", 0, 5);
+        bench.taps(Tap::Next);
+        assert_eq!(bench.over(), ["b from 60000, 5 to 5"]);
+        // One left before a second of it was heard is none.
+        bench.taps(Tap::Next);
+        assert_eq!(bench.over(), [""; 0]);
+    }
+
+    #[test]
+    fn a_song_paused_or_wound_back_is_the_same_play() {
+        let mut bench = started_at_0();
+        bench.hears_on("a", 0, 30);
+        bench.taps(Tap::Pause);
+        bench.world.now += 60_000;
+        bench.taps(Tap::Play);
+        bench.taps(Tap::Seek { to: 0.0 });
+        bench.hears_on("a", 0, 60);
+        bench.does(Event::Finished);
+        assert_eq!(bench.over(), ["a from 0, 90 to 60"]);
+    }
+
+    #[test]
+    fn a_song_heard_to_its_end_and_from_its_start_again_is_two() {
+        // The engine repeats it by itself, and says so only by where it is.
+        let mut bench = started_at_0();
+        bench.taps(one(Repeat::One));
+        bench.hears_on("a", 0, 60);
+        bench.hears_on("a", 0, 60);
+        bench.hears_on("a", 0, 5);
+        bench.taps(Tap::Next);
+        // The server counts the entry once by its positions, so the others are told as its own.
+        assert_eq!(
+            bench.over(),
+            ["a from 0, 60 to 60", "a from 60000, 60 to 60, again", "a from 120000, 5 to 5, again"]
+        );
+        // By hand, near its end.
+        let mut bench = started_at_0();
+        bench.hears_on("a", 0, 58);
+        bench.taps(Tap::Back);
+        bench.hears_on("a", 0, 10);
+        bench.taps(Tap::Next);
+        assert_eq!(bench.over(), ["a from 0, 58 to 58", "a from 58000, 10 to 10, again"]);
+        // Once more after nothing followed.
+        let mut bench = Bench::with(queue_with(&[], &[]));
+        bench.taps(Tap::Play);
+        bench.hears_on("a", 0, 60);
+        bench.does(Event::Finished);
+        assert_eq!(bench.over(), ["a from 0, 60 to 60"]);
+        bench.taps(Tap::Play);
+        bench.hears_on("a", 0, 60);
+        bench.does(Event::Finished);
+        assert_eq!(bench.over(), ["a from 60000, 60 to 60, again"]);
+    }
+
+    #[test]
+    fn each_round_of_a_queue_that_repeats_is_a_play_the_server_counts() {
+        let mut bench = Bench::with(queue_with(&["b"], &[]));
+        bench.taps(one(Repeat::Queue));
+        bench.taps(Tap::Play);
+        for (title, next) in [("a", "b"), ("b", "a"), ("a", "b")] {
+            bench.hears_on(title, 0, 60);
+            bench.advances(next);
+        }
+        assert_eq!(bench.over(), ["a from 0, 60 to 60", "b from 60000, 60 to 60", "a from 120000, 60 to 60"]);
+        // Back goes to a new entry of the same song.
+        bench.taps(Tap::Back);
+        bench.hears_on("a", 0, 5);
+        bench.taps(Tap::Next);
+        assert_eq!(bench.over(), ["a from 180000, 5 to 5"]);
+    }
+
+    #[test]
+    fn a_restart_goes_on_with_the_same_play() {
+        let mut bench = started_at_0();
+        bench.hears_on("a", 0, 30);
+        let kept = bench.player.kept(&bench.world).unwrap();
+        let restarted = |kept: &Kept| {
+            let kept = serde_json::from_value(serde_json::to_value(kept).unwrap()).unwrap();
+            let mut again = Bench::default();
+            again.world.now = 500_000;
+            again.does(Event::SignedIn { kept: Some(Box::new(kept)) });
+            again
+        };
+        let mut again = restarted(&kept);
+        again.answers(queue_with(&["b"], &[]));
+        again.taps(Tap::Play);
+        again.hears_on("a", 30, 60);
+        again.does(Event::Finished);
+        assert_eq!(again.over(), ["a from 0, 60 to 60"]);
+        // Left alone, it is over with the next song, and its place is told for the server to count it by.
+        let mut again = restarted(&kept);
+        again.taps(Tap::Next);
+        assert_eq!(again.over(), ["a from 0, 30 to 30"]);
+        assert_eq!(again.told(), ["a at 30000, 0 heard, paused", "started b"]);
+        // What an installed version kept says nothing of it, nor does what is not to be told.
+        let mut before = serde_json::to_value(&kept).unwrap();
+        before.as_object_mut().unwrap().retain(|name, _| name != "hearing" && name != "counted");
+        for kept in [serde_json::from_value(before).unwrap(), kept.untold()] {
+            let mut again = restarted(&kept);
+            again.taps(Tap::Play);
+            again.hears_on("a", 30, 40);
+            again.taps(Tap::Next);
+            assert_eq!(again.over(), ["a from 500000, 10 to 40"]);
+        }
+    }
+
+    #[test]
+    fn a_sign_out_says_what_was_heard_and_not_that_it_is_over() {
+        let mut bench = started_at_0();
+        bench.hears_on("a", 0, 10);
+        bench.does(Event::SignedOut);
+        assert_eq!((bench.hearing.map(|play| play.listened), bench.plays.len()), (Some(10.0), 0));
     }
 
     // ── What the page reads and writes ──────────────────────────────────────

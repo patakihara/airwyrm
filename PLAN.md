@@ -119,11 +119,14 @@ Each step from 8 on waits for a yes.
 - **Learn from What I Play,** in Settings under Library, turns this off. The server is then told nothing of the songs
   played, not even where they are, so Jellyfin does not count them and a streamed song is not added by itself. Books and
   podcasts still save their position.
-- **A file of the phone's own is not told,** as nothing says for certain which of the server's songs it is.
+- **A file of the phone's own is not told,** as nothing says for certain which of the server's songs it is. A song that
+  plays from Auralis's queue is told from its file too, as the queue names it.
 - **The app is moving to Auralis's play queue.** Music plays from it when `server_queue` in `auralis.json` is `true`,
   which is set by hand until the rest is built. `auralis/queue.rs` decides what plays, `auralis/shell.rs` runs it without
   the page, and `auralis/outside.rs` ties it to the engine and the database. `auralis/line.rs` says what the player's own
   commands make of the queue before the server has answered, and `auralis/log.rs` keeps each person's commands until it has.
+  Its commands are all that tells the server where a song is and that it was played, so `/api/play` is not asked. `queue.rs`
+  also tells `auralis/plays.rs` of each time a song is heard, marked as counted already but for the later rounds of Repeat one.
   Books, podcasts and songs that Auralis cannot name play from Audion's own queue, with the music paused.
 - **The server's address** comes from the repository secret `AURALIS_SERVER` at build time. The repo never names it.
 - **Changes to Audion's engine:** it seeks by seconds; it keeps its place when it reopens the output after a

@@ -11,9 +11,10 @@ use tokio::sync::oneshot;
 
 use super::library::{TRACK, stream_url};
 use super::line::{Entry, QueueType};
+use super::plays::{Play, Told};
 use super::queue::{Effect, Event, Snapshot, Sound, Tap, World};
 use super::shell::{self, Message, Outside, Who};
-use super::{Auralis, auralis, saved_as};
+use super::{Auralis, auralis};
 use crate::audio::worker::AudioCommand;
 use crate::audio::{AudioEvent, PlaybackStateSync};
 use crate::db::{Database, models::Track, queries};
@@ -144,7 +145,11 @@ fn commands(effect: Effect) -> Vec<AudioCommand> {
         Effect::Seek(to) => vec![AudioCommand::SeekAbsolute(to)],
         Effect::Stop => vec![AudioCommand::Stop],
         Effect::Loop(on) => vec![AudioCommand::SetRepeatOne(on)],
-        Effect::Log(_) | Effect::ReadSession { .. } | Effect::Wake { .. } | Effect::Show(_) => vec![],
+        Effect::Log(_)
+        | Effect::Heard { .. }
+        | Effect::ReadSession { .. }
+        | Effect::Wake { .. }
+        | Effect::Show(_) => vec![],
     }
 }
 
@@ -174,7 +179,6 @@ impl Here {
         if let Some(sync) = sync {
             let _ = tauri::async_runtime::block_on(crate::audio::resolve_audio_path(&url, Some(id), &db, &sync));
         }
-        saved_as(&url, &sound.path);
     }
 }
 
@@ -239,6 +243,10 @@ impl Outside for Here {
 
     fn show(&self, shown: Option<Box<Snapshot>>) {
         let _ = self.me.app.emit("auralis-queue", shown);
+    }
+
+    fn heard(&self, play: Play, over: bool) {
+        let _ = self.me.plays.send(if over { Told::Over(play) } else { Told::Playing(play) });
     }
 }
 
