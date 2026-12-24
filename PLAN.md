@@ -128,8 +128,8 @@ Each step from 8 on waits for a yes.
 - **The server's address** comes from the repository secret `AURALIS_SERVER` at build time. The repo never names it.
 - **Changes to Audion's engine:** it seeks by seconds; it keeps its place when it reopens the output after a
   pause of a minute; a file it saved on disk no longer shows a stopped clock; it tries Opus when the codec is
-  refused, as an Auralis address has no extension to know it by; and Repeat one starts a WebM song over, where it hung
-  at the song's end.
+  refused, as an Auralis address has no extension to know it by; Repeat one starts a WebM song over, where it hung
+  at the song's end; and a jump in an Opus song lands on the very place, where it could be some seconds late.
 - **Changes to its Android side:** earbuds' play and pause keys work, and one press of Next is one step, not two.
 - **In a book or an episode, Next and Back skip** 30 seconds forward and 15 back, wherever they are pressed: on each
   screen, in the notification, on the lock screen and on a headset. `play.ts` does it for all of them. A skip goes on into the
@@ -138,8 +138,6 @@ Each step from 8 on waits for a yes.
 - **Speed keeps the pitch** (`audio/stretch.rs`), from 0.8× to 3×. Books and podcasts share one that is remembered; music's own
   starts at 1× each time. The stretch sits behind the point where the engine counts what has played, so only what
   reckons a position from the clock has to know the speed.
-- **Known fault:** a jump into the last few seconds of a streamed song ends it. The engine's WebM reader stops there
-  after such a jump, though playing through to the end works.
 
 To try a change on a Linux computer without Rust, run "Fork desktop test build", then its program next to
 `npm run dev`, against `pnpm --filter @auralis/server e2e:serve` in the Auralis repo.
