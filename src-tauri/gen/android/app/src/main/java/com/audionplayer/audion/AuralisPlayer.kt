@@ -68,6 +68,10 @@ object AuralisPlayer {
     var sign: Sign? = null
         private set
 
+    /** The track that Audion's queue was last asked to play in the place of Auralis's, until that plays again. */
+    @Volatile var own: String? = null
+        private set
+
     fun start(context: Context) {
         app = context
         register()
@@ -99,7 +103,14 @@ object AuralisPlayer {
                     sign = null
                     service?.hide()
                 }
-                "playTrack" -> MediaNotificationService.playTrack(said.getString("id"))
+                "playTrack" -> {
+                    val id = said.getString("id")
+                    own = id
+                    MediaNotificationService.skipsByTime = false
+                    MediaNotificationService.playbackSpeed = 1f
+                    // a page that was asleep hears of it late
+                    MediaNotificationService.playTrack(id, "window.AndroidMediaNotification?.isOwn('$id')")
+                }
             }
         }
     }
@@ -108,6 +119,7 @@ object AuralisPlayer {
         sign = what
         // Audion's queue may have come to play since.
         if (!writes()) return
+        own = null
         val service = service
         if (service != null) return service.show(what)
         try {

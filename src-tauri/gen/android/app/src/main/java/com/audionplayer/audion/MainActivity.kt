@@ -434,6 +434,10 @@ class MainActivity : TauriActivity() {
 
   inner class AudioInterface(private val context: Context) {
 
+    /** Whether Audion's queue is still to play this track, which Auralis's could not. */
+    @JavascriptInterface
+    fun isOwn(mediaId: String): Boolean = AuralisPlayer.own == mediaId
+
     @JavascriptInterface
     fun setPlayback(skipsByTime: Boolean, speed: Float) {
         if (AuralisPlayer.writes()) return
