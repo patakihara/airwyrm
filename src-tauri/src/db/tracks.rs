@@ -143,6 +143,7 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
                 file_id = ?18,
                 mtime = ?19,
                 size = ?20,
+                listed_only = 0,
                 date_added = COALESCE(date_added, CURRENT_TIMESTAMP)
              WHERE id = ?14",
             params![
@@ -434,6 +435,7 @@ pub fn search_tracks(conn: &Connection, query: &str, limit: i32, offset: i32) ->
                 disc_number, metadata_json, date_added
          FROM tracks
          WHERE id IN (SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH ?1)
+           AND listed_only IS NOT 1
          ORDER BY artist, album, disc_number, track_number, title
          LIMIT {} OFFSET {}",
         limit, offset
@@ -538,12 +540,12 @@ pub fn search_related(
     };
     
     let playlist_sql = format!(
-        "SELECT DISTINCT p.id, p.name, p.cover_url, p.created_at, p.folder_path
+        "SELECT DISTINCT p.id, p.name, p.cover_url, p.created_at, p.folder_path, p.auralis_id
             FROM playlists p
             INNER JOIN playlist_tracks pt ON p.id = pt.playlist_id
             WHERE pt.track_id IN ({})
             UNION
-            SELECT DISTINCT p2.id, p2.name, p2.cover_url, p2.created_at, p2.folder_path
+            SELECT DISTINCT p2.id, p2.name, p2.cover_url, p2.created_at, p2.folder_path, p2.auralis_id
             FROM playlists p2 WHERE {}
             ORDER BY name",
         placeholders, name_conditions
@@ -562,6 +564,7 @@ pub fn search_related(
                 cover_url: row.get(2)?,
                 created_at: row.get(3)?,
                 folder_path: row.get(4)?,
+                auralis_id: row.get(5)?,
             }),
         )?
         .collect::<Result<Vec<_>>>()?;
@@ -576,6 +579,7 @@ pub fn get_tracks_paginated(conn: &Connection, limit: i32, offset: i32) -> Resul
     let mut stmt = conn.prepare(
         "SELECT id, path, title, artist, album, track_number, duration, album_id, format, bitrate, source_type, cover_url, external_id, local_src, track_cover_path, disc_number, metadata_json, date_added 
          FROM tracks 
+         WHERE listed_only IS NOT 1
          ORDER BY artist, album, disc_number, track_number, title
          LIMIT ?1 OFFSET ?2",
     )?;
@@ -618,7 +622,7 @@ pub fn get_all_tracks(conn: &Connection) -> Result<Vec<Track>> {
 
     let mut stmt = conn.prepare(
         "SELECT id, path, title, artist, album, track_number, duration, album_id, format, bitrate, source_type, cover_url, external_id, local_src, track_cover, track_cover_path, disc_number, metadata_json, date_added 
-         FROM tracks ORDER BY artist, album, disc_number, track_number, title",
+         FROM tracks WHERE listed_only IS NOT 1 ORDER BY artist, album, disc_number, track_number, title",
     )?;
 
     let prepare_time = query_start.elapsed();
@@ -672,7 +676,7 @@ pub fn get_all_tracks_lightweight(conn: &Connection) -> Result<Vec<Track>> {
 
     let mut stmt = conn.prepare(
         "SELECT id, path, title, artist, album, track_number, duration, album_id, format, bitrate, source_type, cover_url, external_id, local_src, disc_number, metadata_json, date_added 
-         FROM tracks ORDER BY artist, album, disc_number, track_number, title",
+         FROM tracks WHERE listed_only IS NOT 1 ORDER BY artist, album, disc_number, track_number, title",
     )?;
 
     let prepare_time = query_start.elapsed();
@@ -740,7 +744,7 @@ pub fn get_all_tracks_with_paths(conn: &Connection) -> Result<Vec<Track>> {
 
     let mut stmt = conn.prepare(
         "SELECT id, path, title, artist, album, track_number, duration, album_id, format, bitrate, source_type, cover_url, external_id, local_src, track_cover_path, disc_number, metadata_json, date_added 
-         FROM tracks ORDER BY artist, album, disc_number, track_number, title",
+         FROM tracks WHERE listed_only IS NOT 1 ORDER BY artist, album, disc_number, track_number, title",
     )?;
 
     let mut tracks = stmt
@@ -841,7 +845,7 @@ pub fn update_track_after_download(
     local_path: &str,
 ) -> Result<()> {
     conn.execute(
-        "UPDATE tracks SET path = ?1, local_src = ?1, source_type = 'local' WHERE id = ?2",
+        "UPDATE tracks SET path = ?1, local_src = ?1, source_type = 'local', listed_only = 0 WHERE id = ?2",
         params![local_path, track_id],
     )?;
     Ok(())

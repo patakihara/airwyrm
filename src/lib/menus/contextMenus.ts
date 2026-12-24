@@ -28,7 +28,8 @@ import {
     getTrackById,
 } from '$lib/api/tauri';
 import { playTracks, addToQueue, currentTrack, queue, removeFromQueue, dismissPlayer } from '$lib/stores/player';
-import { playlists, loadLibrary, loadPlaylists, adjustPlaylistTrackCount, addExternalTrackToLibrary } from '$lib/stores/library';
+import { counted, editError, firstError, isAuralisPlaylist, putOnPlaylist } from '$lib/auralis/lists';
+import { playlists, loadLibrary, loadPlaylists, addExternalTrackToLibrary } from '$lib/stores/library';
 import { get } from 'svelte/store';
 import { goToAlbumDetail, goToArtistDetail } from '$lib/stores/view';
 import { pinItem, unpinItem, isPinned, pinnedItems } from '$lib/stores/pinned';
@@ -570,18 +571,18 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
             try {
                 const results = await Promise.allSettled(
                     targetTracks.map(async (tr) => {
-                        const dbId = await ensureTrackPersisted(tr);
-                        return addTrackToPlaylist(pid, dbId);
+                        return putOnPlaylist(pid, tr, ensureTrackPersisted);
                     }),
                 );
                 const succeeded = results.filter((r) => r.status === 'fulfilled').length;
-                if (succeeded > 0) adjustPlaylistTrackCount(pid, succeeded);
+                if (succeeded > 0) counted(pid, succeeded);
                 const failed = results.length - succeeded;
                 if (failed > 0) {
                     console.error(
                         `[contextMenus] addTrackToPlaylist: ${failed} of ${results.length} tracks failed to add`,
                         results.filter((r) => r.status === 'rejected'),
                     );
+                    addToast(firstError(results, t)!, 'error');
                 }
             } catch (err) {
                 console.error('[contextMenus] addTrackToPlaylist failed:', err);
@@ -811,8 +812,8 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                         targetTracks.filter((_, i) => results[i].status === 'fulfilled').map((tr) => tr.id),
                     );
                     if (movedIds.size > 0) {
-                        adjustPlaylistTrackCount(targetPlaylistId, movedIds.size);
-                        adjustPlaylistTrackCount(playlistId, -movedIds.size);
+                        counted(targetPlaylistId, movedIds.size);
+                        counted(playlistId, -movedIds.size);
                         opts.onTracksUpdated?.(sortedTracks.filter((t) => !movedIds.has(t.id)));
                         if (bulkTracks) multiSelect.clearSelections();
                         addToast(t('contextMenu.trackMoved'), 'success');
@@ -823,7 +824,8 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                             `[contextMenus] moveTrackToPlaylist: ${failed} of ${results.length} tracks failed to move`,
                             results.filter((r) => r.status === 'rejected'),
                         );
-                        addToast(t('contextMenu.trackMoveFailed'), 'error');
+                        const auralis = isAuralisPlaylist(targetPlaylistId) || isAuralisPlaylist(playlistId);
+                        addToast(auralis ? firstError(results, t)! : t('contextMenu.trackMoveFailed'), 'error');
                     }
                 },
                 withCount(t('contextMenu.moveToPlaylist')),
@@ -839,7 +841,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                         targetTracks.filter((_, i) => results[i].status === 'fulfilled').map((tr) => tr.id),
                     );
                     if (removedIds.size > 0) {
-                        adjustPlaylistTrackCount(playlistId, -removedIds.size);
+                        counted(playlistId, -removedIds.size);
                         opts.onTracksUpdated?.(sortedTracks.filter((t) => !removedIds.has(t.id)));
                         if (bulkTracks) multiSelect.clearSelections();
                     }
@@ -849,6 +851,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                             `[contextMenus] removeTrackFromPlaylist: ${failed} of ${results.length} tracks failed to remove`,
                             results.filter((r) => r.status === 'rejected'),
                         );
+                        addToast(firstError(results, t)!, 'error');
                     }
                 },
             },
@@ -1043,13 +1046,12 @@ export function buildArtistContextMenu<A extends Artist | { name: string } = Art
             if (tracks.length === 0) return;
             const results = await Promise.allSettled(
                 tracks.map(async (track) => {
-                    const dbId = await ensureTrackPersisted(track);
-                    return addTrackToPlaylist(pid, dbId);
+                    return putOnPlaylist(pid, track, ensureTrackPersisted);
                 }),
             );
             const succeeded = results.filter((r) => r.status === 'fulfilled').length;
             if (succeeded > 0) {
-                adjustPlaylistTrackCount(pid, succeeded);
+                counted(pid, succeeded);
             }
             const failed = results.length - succeeded;
             if (failed > 0) {
@@ -1057,6 +1059,7 @@ export function buildArtistContextMenu<A extends Artist | { name: string } = Art
                     `[contextMenus] addArtistToPlaylist: ${failed} of ${results.length} tracks failed to add`,
                     results.filter((r) => r.status === 'rejected'),
                 );
+                addToast(firstError(results, t)!, 'error');
             }
         } catch (err) {
             console.error('[contextMenus] addArtistToPlaylist failed:', err);
@@ -1141,6 +1144,7 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
                         await loadPlaylists();
                     } catch (err) {
                         console.error('[contextMenus] renamePlaylist failed:', err);
+                        addToast(editError(err, t), 'error');
                     }
                 }
             },

@@ -139,6 +139,7 @@
     let slotBottom: HTMLDivElement;
 
     import { addToast } from "$lib/stores/toast";
+    import { editError, isAuralisPlaylist } from "$lib/auralis/lists";
     import { addTracksToPlaylist } from "$lib/services/playlistHelpers";
 
     // Sidebar draggable resizing & responsive breakpoint state
@@ -367,7 +368,7 @@
                     $_("playlist.addedTracks", { values: { count: result.success } }),
                     "success"
                 );
-                await loadPlaylists();
+                await loadPlaylists(isAuralisPlaylist(playlist.id));
                 if (typeof window !== "undefined") {
                     window.dispatchEvent(
                         new CustomEvent("audion:playlist-updated", {
@@ -378,7 +379,10 @@
             }
             if (result.failed > 0) {
                 addToast(
-                    $_("playlist.failedTracks", { values: { count: result.failed } }),
+                    [
+                        $_("playlist.failedTracks", { values: { count: result.failed } }),
+                        isAuralisPlaylist(playlist.id) && editError(result.reason, $_),
+                    ].filter(Boolean).join(". "),
                     "error"
                 );
             }
@@ -575,6 +579,7 @@
             }
         } catch (error) {
             console.error("Failed to delete playlist:", error);
+            addToast(editError(error, $_), "error");
         }
     }
 

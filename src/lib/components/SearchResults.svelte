@@ -50,6 +50,8 @@
 
     import EmptyState from "./EmptyState.svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import { addToast } from "$lib/stores/toast";
+    import { editError } from "$lib/auralis/lists";
 
     // live re-search on watcher events while this component (the
     // search results view) is actually mounted/visible - see search.ts
@@ -256,6 +258,7 @@
             await loadPlaylists();
         } catch (err) {
             console.error("Failed to delete playlist:", err);
+            addToast(editError(err, $_), "error");
         }
     }
 

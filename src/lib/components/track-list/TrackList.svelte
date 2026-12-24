@@ -35,6 +35,7 @@
   import { customArtworks } from "$lib/stores/customArtwork";
   import { pluginStore } from "$lib/stores/plugin-store";
   import { addToast } from "$lib/stores/toast";
+  import { editError, listsRead } from "$lib/auralis/lists";
   import { isOnline } from "$lib/stores/network";
   import { onDestroy, onMount, tick } from "svelte";
   import { fade } from "svelte/transition";
@@ -1009,7 +1010,9 @@
         addToast($_('trackList.tracksReordered'), "success");
       } catch (error) {
         console.error("Failed to reorder tracks:", error);
-        addToast($_('trackList.reorderTracksFailed', { values: { error: String(error) } }), "error");
+        addToast($_('trackList.reorderTracksFailed', { values: { error: editError(error, $_) } }), "error");
+        // the server may have had other songs on it than this page
+        listsRead.update((n) => n + 1);
       }
     }
 

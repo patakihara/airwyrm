@@ -148,6 +148,7 @@ impl PlaylistResponse {
             created_at: self.created_at.clone(),
             folder_path: None,
             cover_url,
+            auralis_id: None,
         }
     }
 }

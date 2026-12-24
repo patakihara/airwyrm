@@ -1,6 +1,17 @@
 // Playlist-related Tauri commands
+use crate::auralis::lists;
 use crate::db::queries;
+use crate::sync::provider::ProviderMode;
 use tauri::State;
+
+/// the Auralis list a playlist is, which is edited on the server first (see auralis::lists)
+fn auralis_list(sync_state: &crate::sync::SyncState, playlist_id: i64) -> Result<Option<String>, String> {
+    // in server mode the ids are another server's
+    if matches!(*sync_state.provider_mode.lock().unwrap(), ProviderMode::Server) {
+        return Ok(None);
+    }
+    lists::list_of(&sync_state.db, playlist_id)
+}
 
 #[tauri::command]
 pub async fn create_playlist(
@@ -44,6 +55,9 @@ pub async fn add_track_to_playlist(
     track_id: i64,
     sync_state: State<'_, crate::sync::SyncState>,
 ) -> Result<(), String> {
+    if let Some(list) = auralis_list(&sync_state, playlist_id)? {
+        return lists::mine(&sync_state.db)?.add_track(&list, track_id).await;
+    }
     let provider = sync_state.active_provider();
     provider.add_track_to_playlist(playlist_id, track_id).await
 }
@@ -54,6 +68,9 @@ pub async fn remove_track_from_playlist(
     track_id: i64,
     sync_state: State<'_, crate::sync::SyncState>,
 ) -> Result<(), String> {
+    if let Some(list) = auralis_list(&sync_state, playlist_id)? {
+        return lists::mine(&sync_state.db)?.remove_track(&list, track_id).await;
+    }
     let provider = sync_state.active_provider();
     provider.remove_track_from_playlist(playlist_id, track_id).await
 }
@@ -63,6 +80,9 @@ pub async fn delete_playlist(
     playlist_id: i64,
     sync_state: State<'_, crate::sync::SyncState>,
 ) -> Result<(), String> {
+    if let Some(list) = auralis_list(&sync_state, playlist_id)? {
+        return lists::mine(&sync_state.db)?.delete(&list).await;
+    }
     let provider = sync_state.active_provider();
     provider.delete_playlist(playlist_id).await
 }
@@ -73,6 +93,9 @@ pub async fn rename_playlist(
     new_name: String,
     sync_state: State<'_, crate::sync::SyncState>,
 ) -> Result<(), String> {
+    if let Some(list) = auralis_list(&sync_state, playlist_id)? {
+        return lists::mine(&sync_state.db)?.rename(&list, &new_name).await;
+    }
     let provider = sync_state.active_provider();
     provider.rename_playlist(playlist_id, &new_name).await
 }
@@ -122,6 +145,9 @@ pub async fn reorder_playlist_tracks(
     to_index: i64,
     sync_state: State<'_, crate::sync::SyncState>,
 ) -> Result<(), String> {
+    if let Some(list) = auralis_list(&sync_state, playlist_id)? {
+        return lists::mine(&sync_state.db)?.reorder(&list, playlist_id, from_index as usize, to_index as usize).await;
+    }
     let provider = sync_state.active_provider();
     provider.reorder_playlist_tracks(playlist_id, from_index, to_index).await
 }

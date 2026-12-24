@@ -150,6 +150,7 @@
 
     import { confirm } from "$lib/stores/dialogs";
     import { addToast } from "$lib/stores/toast";
+    import { editError } from "$lib/auralis/lists";
     import { isDragging, dragCounter, isDraggingLyrics } from "$lib/stores/dnd";
     import { importLyricsContent } from "$lib/stores/lyrics";
     import { get } from "svelte/store";
@@ -325,6 +326,7 @@
             pushPendingTrack(view.id, track);
         } catch (e) {
             console.warn("[DND] addTrackToPlaylist failed", e);
+            addToast(editError(e, $_), "error");
         }
     }
 

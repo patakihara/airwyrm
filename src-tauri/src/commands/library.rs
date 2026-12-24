@@ -1234,7 +1234,7 @@ pub async fn get_library_summary(
     tokio::task::spawn_blocking(move || {
         let conn = db_clone.conn.lock().map_err(|e| e.to_string())?;
         let track_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM tracks WHERE listed_only IS NOT 1", [], |row| row.get(0))
             .map_err(|e| e.to_string())?;
         let album_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM albums", [], |row| row.get(0))

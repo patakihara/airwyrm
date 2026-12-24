@@ -8,6 +8,7 @@
     import { loadPlaylists, playlists } from "$lib/stores/library";
     import { addTracksToPlaylist } from "$lib/services/playlistHelpers";
     import { addToast } from "$lib/stores/toast";
+    import { editError, isAuralisPlaylist } from "$lib/auralis/lists";
     import { isMobile, registerBackHandler } from "$lib/stores/mobile";
     import { searchQuery, clearSearch } from "$lib/stores/search";
     import Icon from "$lib/components/Icon.svelte";
@@ -84,15 +85,16 @@
 
             if (result.failed > 0) {
                 addToast(
-                    $_("playlist.failedTracks", { values: {
-                            count: result.failed,
-                        } }),
+                    [
+                        $_("playlist.failedTracks", { values: { count: result.failed } }),
+                        isAuralisPlaylist(playlistId) && editError(result.reason, $_),
+                    ].filter(Boolean).join(". "),
                     "error"
                 );
             }
 
             // Reload playlists to update the UI
-            await loadPlaylists();
+            await loadPlaylists(isAuralisPlaylist(playlistId));
 
             // Return to playlist detail
             multiSelect.deactivate();

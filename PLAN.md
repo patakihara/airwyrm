@@ -89,7 +89,14 @@ Each step from 8 on waits for a yes.
   so Discover and Library's Requests always say the same. The number on Requests counts those that wait for a choice.
 - **A YouTube channel is a podcast here.** Discover finds and follows it, Auralis makes its feed, and only the word YouTube
   beside its name tells it apart. When YouTube turns the server away, Discover and the player say so.
-- **Spotify playlists** can be imported only on Auralis's website.
+- **Auralis's playlists are Audion's playlists** (`auralis/lists.rs`), copied with the music, so every page and Android Auto
+  play them. The server is the truth: an edit is made there first, and here once it succeeded. While signed in a new
+  playlist is made in Auralis. One made on the phone stays there, untouched, and signing out removes only Auralis's.
+- **A playlist's song that is not in the library** gets a row marked `listed_only`, which the library's lists and search leave
+  out. It goes when no playlist holds it, unless it was added to the library or saved. A song that is only on
+  the phone can't go on an Auralis playlist.
+- **Spotify playlists** can be imported only on Auralis's website. An import is followed here every 15 seconds while the app
+  is looked at, and the playlist's page says how far it is and which songs were not found.
 
 ## Playing and saving the position
 

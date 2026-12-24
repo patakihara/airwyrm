@@ -888,6 +888,10 @@ async fn push_local_data_to_server(db: &Database, sync_state: &SyncState) -> Res
 
     // Playlists
     for (playlist, tracks) in &playlist_tracks_map {
+        // Auralis keeps its own
+        if playlist.auralis_id.is_some() {
+            continue;
+        }
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
         let playlist_local_id = playlist.id.to_string();
 
