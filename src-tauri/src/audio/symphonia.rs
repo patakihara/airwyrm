@@ -526,6 +526,8 @@ pub struct SymphoniaSource {
     pub diagnostics: Option<super::stream_source::StreamDiagnosticsHandle>,
     pub packets_decoded: u64,
     pub decoded_frames: u64,
+    /// Packets the decoder refused.
+    pub refused_packets: u64,
 }
 
 impl SymphoniaSource {
@@ -665,6 +667,7 @@ impl SymphoniaSource {
             diagnostics,
             packets_decoded: 0,
             decoded_frames: 0,
+            refused_packets: 0,
         })
     }
 
@@ -698,7 +701,23 @@ impl SymphoniaSource {
         self.done = false;
     }
 
+    /// The next packet's sound. A file none of which could be decoded has failed, not ended: as an end, the
+    /// next one would play, and the one after it.
     fn refill(&mut self) -> RefillResult {
+        let result = self.next_sound();
+        if result != RefillResult::Eof || self.decoded_frames > 0 || self.refused_packets == 0 {
+            return result;
+        }
+        let message = format!(
+            "Stream gave no sound: read as {}, {} packets refused",
+            self.codec_name, self.refused_packets
+        );
+        tracing::warn!("[AUDIO] {}", message);
+        let _ = self.event_tx.try_send(AudioEvent::Error { message });
+        RefillResult::Error
+    }
+
+    fn next_sound(&mut self) -> RefillResult {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(Some(p)) => p,
@@ -804,8 +823,14 @@ impl SymphoniaSource {
                     self.sample_pos = 0;
                     return RefillResult::Filled;
                 }
-                Err(SymphoniaError::DecodeError(_)) => continue,
-                Err(_) => return RefillResult::Eof,
+                Err(SymphoniaError::DecodeError(_)) => {
+                    self.refused_packets = self.refused_packets.saturating_add(1);
+                    continue;
+                }
+                Err(_) => {
+                    self.refused_packets = self.refused_packets.saturating_add(1);
+                    return RefillResult::Eof;
+                }
             }
         }
     }
@@ -903,5 +928,75 @@ impl Source for SymphoniaSource {
     }
     fn total_duration(&self) -> Option<Duration> {
         self.duration
+    }
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::*;
+
+    /// Silent 128 kbit/s MP3 frames after an ID3 tag with UTF-16 text, whose FF FE looks like an MP1 frame.
+    fn tagged_mp3(name: &str) -> std::path::PathBuf {
+        let mut text = vec![1u8, 0xff, 0xfe];
+        text.extend("2024".encode_utf16().flat_map(u16::to_le_bytes));
+        let mut frame = b"TDAT".to_vec();
+        frame.extend((text.len() as u32).to_be_bytes());
+        frame.extend([0, 0]);
+        frame.extend(&text);
+        let mut bytes = b"ID3\x03\0\0\0\0\0".to_vec();
+        bytes.push(frame.len() as u8);
+        bytes.extend(&frame);
+        for _ in 0..200 {
+            let mut mp3 = vec![0u8; 417];
+            mp3[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0x44]);
+            bytes.extend(mp3);
+        }
+        let path = std::env::temp_dir().join(format!("airwyrm-{name}-{}.mp3", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn open(path: &str) -> (SymphoniaSource, Receiver<AudioEvent>) {
+        let (event_tx, events) = crossbeam::channel::unbounded();
+        let source = SymphoniaSource::open(
+            path,
+            None,
+            crossbeam::channel::unbounded().1,
+            crossbeam::channel::unbounded().1,
+            event_tx,
+            1,
+            Arc::new(AtomicU32::new(1f32.to_bits())),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+            NonZero::new(2).unwrap(),
+        )
+        .unwrap();
+        (source, events)
+    }
+
+    #[test]
+    fn a_tag_in_utf16_is_not_taken_for_sound() {
+        let path = tagged_mp3("tag");
+        let (mut source, _events) = open(path.to_str().unwrap());
+        assert_eq!(source.codec_name, "MP3");
+        assert!(source.by_ref().take(44_100).count() == 44_100);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_file_that_gives_no_sound_fails_and_does_not_end() {
+        let path = tagged_mp3("mute");
+        let (mut source, events) = open(path.to_str().unwrap());
+        // An MP1 decoder refuses every packet of an MP3.
+        let mut params = symphonia::core::codecs::audio::AudioCodecParameters::new();
+        params.for_codec(symphonia::core::codecs::audio::well_known::CODEC_ID_MP1).with_sample_rate(44_100);
+        source.decoder = symphonia::default::get_codecs()
+            .make_audio_decoder(&params, &AudioDecoderOptions::default())
+            .unwrap();
+        assert_eq!(source.next(), None);
+        let told: Vec<_> = events.try_iter().collect();
+        assert!(told.iter().any(|e| matches!(e, AudioEvent::Error { .. })), "{told:?}");
+        assert!(!told.iter().any(|e| matches!(e, AudioEvent::TrackFinished { .. })), "{told:?}");
+        let _ = std::fs::remove_file(path);
     }
 }
