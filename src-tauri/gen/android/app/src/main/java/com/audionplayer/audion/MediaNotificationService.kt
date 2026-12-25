@@ -376,6 +376,8 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                         // art changed => force a reload by clearing the cached bitmap/url
                         if (artUrlForNotification != currentArtUrl) {
                             currentArtBitmap = null
+                            // or the same cover would not be loaded again after a song without one
+                            if (artUrlForNotification == null) currentArtUrl = null
                         }
                         applyNotificationState(artUrlForNotification)
                     }
