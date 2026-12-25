@@ -130,11 +130,13 @@ export async function initAndroidNotification() {
     unsubscribers.push(currentTrack.subscribe(async (track) => {
         const gen = ++trackChangeGen;
         if (!track) {
-            window.AndroidMediaNotification?.stopNotification();
             lastArtUrl = null;
             lastArtBase64 = null;
             lastProgressSecond = -1;
             lastDurationSecond = -1;
+            // Not for the instant without one when the queue goes over to another owner.
+            await new Promise((done) => setTimeout(done));
+            if (gen === trackChangeGen) window.AndroidMediaNotification?.stopNotification();
             return;
         }
 

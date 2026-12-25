@@ -35,3 +35,15 @@ it('all is shown anew once Audion’s queue has the notification again, which un
     expect(shell.setPlayback).toHaveBeenCalledWith(false, 1);
     expect(shell.updateNotification.mock.calls.at(-1)?.[0]).toBe('One');
 });
+
+it('is not stopped between two owners of the queue, where no song is current for an instant', async () => {
+    currentTrack.set({ id: 1, title: 'One', path: '/one.mp3' } as Track);
+    currentTrack.set(null);
+    await Promise.resolve();
+    currentTrack.set({ id: 2, title: 'Two', path: '/two.mp3' } as Track);
+    await new Promise((done) => setTimeout(done, 20));
+    expect(shell.stopNotification).not.toHaveBeenCalled();
+    expect(shell.startNotification.mock.calls.at(-1)?.[0]).toBe('Two');
+    currentTrack.set(null);
+    await vi.waitFor(() => expect(shell.stopNotification).toHaveBeenCalledOnce());
+});
