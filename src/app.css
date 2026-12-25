@@ -818,6 +818,20 @@ html.platform-android *::after {
   -webkit-backdrop-filter: none !important;
 }
 
+/* The bars of the playing song stand still on Android: moving, they have the whole screen drawn at each frame */
+html.platform-android .eq-bar,
+html.platform-android .playing-indicator .bar {
+  animation: none !important;
+}
+
+html.platform-android .playing-indicator .bar:nth-child(1) {
+  transform: scaleY(0.5);
+}
+
+html.platform-android .playing-indicator .bar:nth-child(3) {
+  transform: scaleY(0.7);
+}
+
 html.layout-mobile .mobile-menu-sheet::-webkit-scrollbar {
   display: none;
 }

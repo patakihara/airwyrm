@@ -673,7 +673,7 @@
             style="width: {Math.min(100, Math.max(0, $bufferedProgress * 100))}%"
           ></div>
         {/if}
-        <div class="mini-progress-fill" style="width: {$progress * 100}%"></div>
+        <div class="mini-progress-fill" style="width: {displayProgress * 100}%"></div>
       {/if}
     </div>
 

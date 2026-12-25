@@ -44,7 +44,7 @@
 
   const RETURN_MS = 260;
   /** still between two rounds, so that the screen need not be drawn all the time */
-  const REST_MS = 5000;
+  const REST_MS = 20000;
   let waitMs = pauseMs;
   let restTimer: ReturnType<typeof setTimeout> | null = null;
 

@@ -117,6 +117,8 @@
     height: 130%;
     opacity: 0.45;
     transition: background 0.6s ease;
+    /* a layer of its own, or it is painted anew with whatever changes above it */
+    will-change: transform;
     background:
       radial-gradient(circle at 20% 25%, var(--c0, #0a0a0a) 0%, transparent 60%),
       radial-gradient(circle at 80% 25%, var(--c1, #0a0a0a) 0%, transparent 60%),
