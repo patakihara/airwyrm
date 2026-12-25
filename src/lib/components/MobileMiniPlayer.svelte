@@ -117,7 +117,8 @@
   let seekStartSecs = 0;
   let seekPos = 0;
 
-  $: displayProgress = isSeeking ? seekPos : $progress;
+  // by the second: a finer step moves the bar less than a pixel, and has the screen drawn anew
+  $: displayProgress = isSeeking ? seekPos : $duration > 0 ? Math.min(1, Math.floor($currentTime) / $duration) : $progress;
   $: displayCurrentTime = isSeeking ? seekPos * ($duration || 0) : $currentTime;
 
   function updateSeekFromClientX(clientX: number) {

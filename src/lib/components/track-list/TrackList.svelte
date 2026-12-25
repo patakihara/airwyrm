@@ -2177,16 +2177,15 @@
   }
   :global(.eq-bar) {
     width: 2.5px;
-    height: 100%;
     transform-origin: bottom;
     background-color: var(--accent-primary);
     border-radius: 1px;
     animation: eq-bounce 1.1s ease-in-out infinite;
   }
-  :global(.eq-bar:nth-child(1)) { animation-delay: 0s; }
-  :global(.eq-bar:nth-child(2)) { animation-delay: 0.2s; }
-  :global(.eq-bar:nth-child(3)) { animation-delay: 0.4s; }
-  :global(.eq-bar:nth-child(4)) { animation-delay: 0.6s; }
+  :global(.eq-bar:nth-child(1)) { height: 60%; animation-delay: 0s; }
+  :global(.eq-bar:nth-child(2)) { height: 100%; animation-delay: 0.2s; }
+  :global(.eq-bar:nth-child(3)) { height: 40%; animation-delay: 0.4s; }
+  :global(.eq-bar:nth-child(4)) { height: 80%; animation-delay: 0.6s; }
 
   :global(html.layout-mobile) .list-toolbar { display: none; }
   :global(html.layout-mobile .list-header) { display: none; }
@@ -2274,10 +2273,10 @@
   :global(html.layout-mobile) .list-body.mobile-album :global(.equalizer-bars) { display: flex; align-items: flex-end; justify-content: center; gap: 2px; height: 16px; width: 16px; }
   :global(html.layout-mobile) .list-body.mobile-album :global(.playing-icon) { display: none; }
   :global(html.layout-mobile .eq-bar) { width: 3px; background-color: var(--accent-primary); border-radius: 1px; animation: eq-bounce 1.2s ease-in-out infinite; }
-  :global(html.layout-mobile .eq-bar:nth-child(1)) { animation-delay: 0s; }
-  :global(html.layout-mobile .eq-bar:nth-child(2)) { animation-delay: 0.2s; }
-  :global(html.layout-mobile .eq-bar:nth-child(3)) { animation-delay: 0.4s; }
-  :global(html.layout-mobile .eq-bar:nth-child(4)) { animation-delay: 0.6s; }
+  :global(html.layout-mobile .eq-bar:nth-child(1)) { height: 60%; animation-delay: 0s; }
+  :global(html.layout-mobile .eq-bar:nth-child(2)) { height: 100%; animation-delay: 0.2s; }
+  :global(html.layout-mobile .eq-bar:nth-child(3)) { height: 40%; animation-delay: 0.4s; }
+  :global(html.layout-mobile .eq-bar:nth-child(4)) { height: 80%; animation-delay: 0.6s; }
   @keyframes eq-bounce { 0%, 100% { transform: scaleY(0.2); } 50% { transform: scaleY(1); } }
   :global(html.layout-mobile) .list-body.mobile-album :global(.track-name) { font-size: 0.9375rem; font-weight: var(--font-weight-semibold); color: var(--text-primary); white-space: nowrap; flex-shrink: 0; }
   :global(html.layout-mobile) .list-body.mobile-album :global(.track-artist) { font-size: var(--font-size-xs); color: var(--text-subdued); }
