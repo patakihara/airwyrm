@@ -423,7 +423,7 @@
 
   .playing-indicator .bar {
     width: 4px;
-    height: 16px;
+    height: 20px;
     background-color: var(--text-on-accent, #fff);
     border-radius: 2px;
     animation: equalizer 0.8s ease-in-out infinite;
@@ -439,10 +439,10 @@
   @keyframes equalizer {
     0%,
     100% {
-      height: 6px;
+      transform: scaleY(0.3);
     }
     50% {
-      height: 20px;
+      transform: scaleY(1);
     }
   }
 

@@ -117,7 +117,8 @@
   let seekStartSecs = 0;
   let seekPos = 0;
 
-  $: displayProgress = isSeeking ? seekPos : $progress;
+  // by the second: a finer step moves the bar less than a pixel, and has the screen drawn anew
+  $: displayProgress = isSeeking ? seekPos : $duration > 0 ? Math.min(1, Math.floor($currentTime) / $duration) : $progress;
   $: displayCurrentTime = isSeeking ? seekPos * ($duration || 0) : $currentTime;
 
   function updateSeekFromClientX(clientX: number) {
@@ -672,7 +673,7 @@
             style="width: {Math.min(100, Math.max(0, $bufferedProgress * 100))}%"
           ></div>
         {/if}
-        <div class="mini-progress-fill" style="width: {$progress * 100}%"></div>
+        <div class="mini-progress-fill" style="width: {displayProgress * 100}%"></div>
       {/if}
     </div>
 
@@ -987,7 +988,6 @@
     position: relative;
     height: 100%;
     background: var(--accent-primary);
-    transition: width 100ms linear;
     border-radius: 0 2px 2px 0;
   }
 

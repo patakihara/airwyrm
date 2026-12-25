@@ -43,6 +43,10 @@
   let returnTimer: ReturnType<typeof setTimeout> | null = null;
 
   const RETURN_MS = 260;
+  /** still between two rounds, so that the screen need not be drawn all the time */
+  const REST_MS = 20000;
+  let waitMs = pauseMs;
+  let restTimer: ReturnType<typeof setTimeout> | null = null;
 
   function prefersReducedMotion(): boolean {
     return typeof window !== "undefined" &&
@@ -96,9 +100,14 @@
     offset = 0;
     phaseStart = 0;
     frozenSince = null;
+    waitMs = pauseMs;
   }
 
   function stopLoop() {
+    if (restTimer !== null) {
+      clearTimeout(restTimer);
+      restTimer = null;
+    }
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;
@@ -107,7 +116,7 @@
 
   function startLoop() {
     if (prefersReducedMotion()) return;
-    if (rafId === null) {
+    if (rafId === null && restTimer === null) {
       rafId = requestAnimationFrame(tick);
     }
   }
@@ -168,13 +177,26 @@
 
     if (phase === "pause-start") {
       offset = 0;
-      if (elapsed >= pauseMs) {
-        phase = "scrolling";
-        phaseStart = now;
+      if (elapsed < waitMs) {
+        rafId = null;
+        restTimer = setTimeout(() => {
+          restTimer = null;
+          rafId = requestAnimationFrame(tick);
+        }, waitMs - elapsed);
+        return;
       }
+      phase = "scrolling";
+      phaseStart = now;
     } else {
       const dist = (elapsed / 1000) * speed;
-      offset = loopDistance > 0 ? dist % loopDistance : 0;
+      if (dist < loopDistance) {
+        offset = dist;
+      } else {
+        offset = 0;
+        phase = "pause-start";
+        phaseStart = now;
+        waitMs = REST_MS;
+      }
     }
 
     rafId = requestAnimationFrame(tick);

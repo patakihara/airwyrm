@@ -95,7 +95,7 @@
 
 {#if lite}
   {#if $meshSettings.enabled}
-    <div class="mesh-fallback" class:paused={!$isPlaying} style={liteStyle}></div>
+    <div class="mesh-fallback" style={liteStyle}></div>
   {/if}
 {:else}
   <canvas bind:this={canvas} class="mesh-canvas" style={canvasStyle}></canvas>
@@ -117,7 +117,7 @@
     height: 130%;
     opacity: 0.45;
     transition: background 0.6s ease;
-    animation: meshSway 18s ease-in-out infinite alternate;
+    /* a layer of its own, or it is painted anew with whatever changes above it */
     will-change: transform;
     background:
       radial-gradient(circle at 20% 25%, var(--c0, #0a0a0a) 0%, transparent 60%),
@@ -125,18 +125,5 @@
       radial-gradient(circle at 20% 80%, var(--c2, #0a0a0a) 0%, transparent 60%),
       radial-gradient(circle at 80% 80%, var(--c3, #0a0a0a) 0%, transparent 60%),
       #0a0a0a;
-  }
-
-  .mesh-fallback.paused {
-    animation-play-state: paused;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .mesh-fallback {
-      animation: none !important;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-    }
   }
 </style>

@@ -345,6 +345,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                         applyNotificationState(null)
                     }
                     "playbackState" -> {
+                        catchUpPosition()
                         lastKnownIsPlaying = obj.optBoolean("isPlaying", lastKnownIsPlaying)
                         if (lastKnownIsPlaying) {
                             requestAppAudioFocus()
@@ -360,6 +361,14 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 Log.e(TAG, "onNativeAudioEvent: failed to parse $json", e)
             }
         }
+    }
+
+    /** The place is said only when it jumps. In between it is as far as the session has counted. */
+    private fun catchUpPosition() {
+        val state = mediaSession?.controller?.playbackState ?: return
+        if (state.state != PlaybackStateCompat.STATE_PLAYING || state.position < 0) return
+        val passed = android.os.SystemClock.elapsedRealtime() - state.lastPositionUpdateTime
+        currentPositionSecs = (state.position + passed * state.playbackSpeed) / 1000.0
     }
 
     private fun applyNotificationState(artUrlOverride: String?) {
@@ -712,7 +721,9 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                         currentArtBitmap = bitmap
                         // Re-update with the loaded bitmap
                         withContext(Dispatchers.Main) {
-                            updateNotification(title, artist, album, isPlaying, isLoved, null, currentTime, duration, isShuffled, repeatMode)
+                            // the song may have begun or moved on while the cover was read
+                            catchUpPosition()
+                            applyNotificationState(null)
                         }
                     } else {
                         Log.w(TAG, "Art load returned null bitmap for url: ${artUrl.take(120)}")
@@ -724,7 +735,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         }
 
         // Build notification
-        val notification = buildNotification(title, artist, album, isPlaying, isLoved, currentTime, duration)
+        val notification = buildNotification(title, artist, album, isPlaying, isLoved)
         startForeground(NOTIFICATION_ID, notification)
     }
 
@@ -733,9 +744,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         artist: String,
         album: String,
         isPlaying: Boolean,
-        isLoved: Boolean,
-        currentTime: String?,
-        duration: String?
+        isLoved: Boolean
     ): Notification {
         Log.d(TAG, "buildNotification: smallIcon=R.drawable.ic_notification hasLargeIconBitmap=${currentArtBitmap != null}${currentArtBitmap?.let { " (${it.width}x${it.height})" } ?: ""}")
 
@@ -769,14 +778,10 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val timeInfo = if (!currentTime.isNullOrEmpty() && !duration.isNullOrEmpty()) {
-            "$currentTime / $duration"
-        } else ""
-
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(artist)
-            .setSubText(if (timeInfo.isNotEmpty()) "$album  •  $timeInfo" else album)
+            .setSubText(album)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(contentIntent)
             .setDeleteIntent(stopIntent)

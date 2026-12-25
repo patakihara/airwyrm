@@ -60,27 +60,40 @@ describe('offstage window-hidden freeze & reckoning throttling', () => {
         offstage.isWindowHidden.set(false);
     });
 
-    it('reckoning pauses rAF while isWindowHidden is true and resumes + snaps on restore', async () => {
+    it('the place in the song counts on while the window shows, rests while it is hidden, and is right again after', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
         const offstage = await import('./offstage');
         const stores = await import('./player/stores');
         const reckoning = await import('./player/reckoning');
-
         stores.duration.set(200);
         stores.isPlaying.set(true);
         offstage.isWindowHidden.set(false);
+        const seen: number[] = [];
+        const stop = stores.currentTime.subscribe((t) => seen.push(t));
 
         reckoning._startReckoning(10);
-        expect(rafMock).toHaveBeenCalledTimes(1);
+        seen.length = 0;
+        vi.advanceTimersByTime(1000);
+        expect(seen.length).toBeLessThanOrEqual(5);
+        expect(seen.at(-1)).toBeCloseTo(11, 1);
 
-        // Minimizing / hiding cancels active rAF
         offstage.isWindowHidden.set(true);
-        expect(cancelRafMock).toHaveBeenCalled();
+        seen.length = 0;
+        vi.advanceTimersByTime(5000);
+        expect(seen).toEqual([]);
 
-        const callsWhileHidden = rafMock.mock.calls.length;
-        // Restoring snaps currentTime and restarts rAF
         offstage.isWindowHidden.set(false);
-        expect(rafMock.mock.calls.length).toBeGreaterThan(callsWhileHidden);
+        expect(seen.at(-1)).toBeCloseTo(16, 1);
 
+        reckoning.followLyrics(true);
+        vi.advanceTimersByTime(300);
+        seen.length = 0;
+        vi.advanceTimersByTime(1000);
+        expect(seen.length).toBeGreaterThanOrEqual(19);
+
+        reckoning.followLyrics(false);
         reckoning._stopReckoning();
+        stop();
+        vi.useRealTimers();
     });
 });
