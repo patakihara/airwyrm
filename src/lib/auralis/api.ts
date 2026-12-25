@@ -33,7 +33,10 @@ export interface Episode {
     publishedAt: number | null;
     duration: number | null;
     progress: number | null;
+    /** Finished now. Playing it again ends that. */
     finished: boolean;
+    /** Finished at least once, a replay under way or not. A server before 0.14.3 does not say. */
+    played?: boolean;
 }
 
 export interface Item extends Card {
@@ -231,6 +234,10 @@ export interface SearchAnswer {
     /** YouTube turned the server away lately, so no channel is found or followed for now. */
     youtubeResting?: boolean;
 }
+
+/** Marks an episode played or unplayed, for good and on every device. */
+export const markPlayed = (key: string, played: boolean) =>
+    send<{ ok: true }>(played ? 'PUT' : 'DELETE', `/api/played/${encodeURIComponent(key)}`);
 
 async function send<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
     const answer = await invoke<{ status: number; body: T & { error?: string } }>('auralis_request', { method, path, body });

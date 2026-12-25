@@ -1,6 +1,6 @@
 <script lang="ts">
   /** A book, a podcast or an episode, laid out as Audion's album page is. A podcast the library lacks too, to look at first. */
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { _ } from 'svelte-i18n';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import Icon from '$lib/components/Icon.svelte';
@@ -10,14 +10,17 @@
   import { isPlaying, togglePlay } from '$lib/stores/player';
   import { contextMenu } from '$lib/stores/ui';
   import { goBack, goToItem } from '$lib/stores/view';
-  import { artUrl, item, refKey, session, showPage, startSignIn, type Episode, type FoundShow, type Item, type ShowPage } from './api';
+  import { artUrl, item, markPlayed, refKey, session, showPage, startSignIn, type Episode, type FoundShow, type Item, type ShowPage } from './api';
   import { askFor, made, outside as rowsOf, rowWords } from './found';
   import { asked, watchRequests } from './requests';
   import { clock, day, length, words } from './format';
   import { chapterAt, itemTime, opening, playItem, playingKey, seekItem, skip } from './play';
-  import { itemMenu, playCard } from './spoken';
+  import { itemMenu, loadNext, playCard } from './spoken';
   import Cover from './Cover.svelte';
+  import EpisodeBar from './EpisodeBar.svelte';
   import EpisodeTools from './EpisodeTools.svelte';
+  import { underWay, wasPlayed } from './episodes';
+  import { addToast } from '$lib/stores/toast';
 
   export let key: string;
   /** The podcast as a search gave it, when the library lacks it. */
@@ -63,8 +66,12 @@
 
   let it: Item | null = null;
   let error = '';
+  /** The title has gone under the bar at the top, and then the play button has. */
   let scrolled = false;
-  let header: HTMLElement;
+  let past = false;
+  let bar: HTMLElement;
+  let title: HTMLElement;
+  let actions: HTMLElement;
   let more = false;
   let shown: Episode[] = [];
 
@@ -114,7 +121,40 @@
   }
 
   function episodeMenu(e: Episode, x: number, y: number) {
-    contextMenu.set({ visible: true, x, y, items: itemMenu({ ref: e.ref, kind: 'episode', progress: e.progress }, $_) });
+    const marks = e.played === undefined ? null : { finished: e.finished, played: e.played, set: (played: boolean) => void mark(e, played) };
+    contextMenu.set({ visible: true, x, y, items: itemMenu({ ref: e.ref, kind: 'episode', progress: underWay(e), marks }, $_) });
+  }
+
+  async function mark({ ref }: Episode, played: boolean) {
+    const of = key;
+    const episode = refKey(ref);
+    if (it) it.episodes = it.episodes.map((e) => (refKey(e.ref) === episode ? { ...e, played, finished: played, progress: null } : e));
+    try {
+      await markPlayed(episode, played);
+      void loadNext();
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : String(e), 'error');
+    }
+    if (of === key) await load(key);
+  }
+
+  // What was playing here has stopped being: where it got to is on the server, once its last report has landed.
+  let was: string | null = null;
+  let later: ReturnType<typeof setTimeout> | undefined;
+  $: moved($playingKey);
+  function moved(now: string | null) {
+    if (was && was !== now && it?.kind === 'show' && it.episodes.some((e) => refKey(e.ref) === was)) {
+      clearTimeout(later);
+      later = setTimeout(() => void load(key), 2000);
+    }
+    was = now;
+  }
+  onDestroy(() => clearTimeout(later));
+
+  function onScroll() {
+    const edge = bar.getBoundingClientRect().bottom;
+    scrolled = !!title && title.getBoundingClientRect().top < edge;
+    past = !!actions && actions.getBoundingClientRect().bottom <= edge;
   }
 
   // The colour behind the header is the cover's own, as on an album.
@@ -138,21 +178,21 @@
   <EmptyState icon="cloud-off" title={$_('auralis.notLoaded')} description={error}
     actionLabel={$_('auralis.tryAgain')} onAction={() => load(key)} />
 {:else}
-  <div class="page" on:scroll={(e) => (scrolled = e.currentTarget.scrollTop >= Math.max(120, (header?.offsetHeight ?? 236) - 56))}>
-    <div class="top" class:visible={scrolled}>
+  <div class="page" on:scroll={onScroll}>
+    <div class="top" class:visible={scrolled} bind:this={bar}>
       <button class="top-btn" on:click={goBack} aria-label={$_('common.back', { default: 'Back' })}><Icon name="arrow-left" size={22} /></button>
       <span class="top-title" class:revealed={scrolled}>{it?.title ?? ''}</span>
-      {#if scrolled && it && !outside}
+      {#if past && it && !outside}
         <button class="top-play" on:click={toggle} aria-label={playWord}><Icon name={running ? 'pause' : 'play'} size={18} /></button>
       {/if}
     </div>
 
-    <header bind:this={header} class:light style="--hero: {accent || 'var(--bg-surface)'}">
+    <header class:light style="--hero: {accent || 'var(--bg-surface)'}">
       <div class="art">{#if it}<Cover art={it.art} kind={it.kind} size={64} progress={show ? null : it.progress} />{/if}</div>
       <div class="info">
         {#if it}
           <span class="kind">{kindName}</span>
-          <h1>{it.title}</h1>
+          <h1 bind:this={title}>{it.title}</h1>
           <div class="meta">
             {#if it.sub}
               {#if it.episode}
@@ -165,7 +205,7 @@
               {#if i || it.sub}<span class="dot" aria-hidden="true">•</span>{/if}<span>{fact}</span>
             {/each}
           </div>
-          <div class="actions">
+          <div class="actions" bind:this={actions}>
             {#if outside}
               {#if row?.item}
                 <button class="btn-primary play" on:click={() => goToItem(refKey(row!.item!))}>{$_('auralis.goToPodcast')}</button>
@@ -229,22 +269,27 @@
             {@const now = $playingKey === episode}
             <li
               class:now
-              class:done={e.finished}
+              class:done={wasPlayed(e) && !underWay(e)}
               use:longpress={{ onLongPress: ({ clientX, clientY }) => episodeMenu(e, clientX, clientY) }}
               on:contextmenu|preventDefault={(ev) => episodeMenu(e, ev.clientX, ev.clientY)}
             >
-              <button class="row" aria-label={e.title} on:click={() => toEpisode(episode)}>
-                <span class="no" class:busy={$opening === episode}>
-                  <Icon name={now && $isPlaying ? 'pause' : e.finished ? 'check' : 'play'} size={18} />
-                </span>
+              <button class="row" on:click={() => goToItem(episode)}>
                 <span class="name">
                   <span class="truncate">{e.title}</span>
-                  <small class="truncate">
-                    {[day(e.publishedAt), length(e.duration),
-                      e.progress && !e.finished && e.duration ? $_('auralis.left', { values: { time: length(e.duration * (1 - e.progress)) } }) : '']
-                      .filter(Boolean).join(' • ')}
+                  <small>
+                    {#if wasPlayed(e)}<span class="check" role="img" aria-label={$_('auralis.played')}><Icon name="check-circle" size={14} /></span>{/if}
+                    <span class="truncate">
+                      {[day(e.publishedAt), length(e.duration),
+                        !now && underWay(e) && e.duration ? $_('auralis.left', { values: { time: length(e.duration * (1 - underWay(e)!)) } }) : '']
+                        .filter(Boolean).join(' • ')}
+                    </span>
                   </small>
+                  <EpisodeBar episode={e} {now} />
                 </span>
+              </button>
+              <button class="go" class:busy={$opening === episode} on:click={() => toEpisode(episode)}
+                aria-label={$_(now && $isPlaying ? 'auralis.pauseNamed' : 'auralis.playNamed', { values: { title: e.title } })}>
+                <Icon name={now && $isPlaying ? 'pause' : 'play'} size={20} />
               </button>
               <button class="more" aria-label={$_('playlist.moreOptions')} on:click={(ev) => {
                 ev.stopPropagation();
@@ -370,17 +415,23 @@
   li:hover { background: var(--bg-elevated); }
   .row { display: flex; flex: 1; align-items: center; gap: var(--spacing-md); min-width: 0; min-height: 56px; padding: var(--spacing-xs) var(--spacing-sm); border: none; background: none; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; }
   .no { display: flex; justify-content: center; flex-shrink: 0; width: 24px; color: var(--text-subdued); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
-  .busy { opacity: 0.4; }
+  .go.busy { opacity: 0.4; }
   .plain { min-height: 56px; padding: var(--spacing-xs) var(--spacing-sm); }
   .plain:hover { background: none; }
   .state { min-height: 44px; display: flex; align-items: center; color: var(--accent-primary); font-weight: var(--font-weight-semibold); }
   .state.failed { color: var(--error-color); }
   .name { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; font-size: 0.9375rem; font-weight: var(--font-weight-medium); }
   .name small { color: var(--text-secondary); font-size: var(--font-size-sm); font-weight: normal; }
+  .name small .truncate { min-width: 0; }
+  .row .name small { display: flex; align-items: center; gap: 5px; min-height: 1.4em; }
+  .check { display: flex; flex-shrink: 0; color: var(--accent-primary); }
   .time { color: var(--text-subdued); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
   .now .name > :first-child, .now .no { color: var(--accent-primary); }
   .done .name > :first-child { color: var(--text-secondary); }
-  .more { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 44px; height: 44px; border: none; background: none; color: var(--text-subdued); cursor: pointer; }
+  .more, .go { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 44px; height: 44px; border: none; background: none; color: var(--text-subdued); cursor: pointer; }
+  .go { color: var(--text-primary); }
+  .row:has(+ .go) { min-height: 68px; }
+  .now .go { color: var(--accent-primary); }
   .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   :global(html.layout-mobile) .top { height: calc(56px + var(--safe-area-top, 0px)); padding-top: var(--safe-area-top, 0px); }
   :global(html.layout-mobile) header { flex-direction: column; gap: var(--spacing-md); padding: calc(56px + var(--safe-area-top, 0px) + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm); }

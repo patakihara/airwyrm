@@ -71,10 +71,13 @@ export async function playCard(card: Pick<Card, 'ref' | 'kind'>): Promise<void> 
     }
 }
 
+/** An episode's marks: how it stands, and what to do with a new one. The server that has none leaves them out. */
+export interface Marks { finished: boolean; played: boolean; set: (played: boolean) => void }
+
 type Translate = (key: string, options?: { default?: string }) => string;
 
 /** What a book, a podcast or an episode offers on a long press or a right click. */
-export function itemMenu(card: Pick<Card, 'ref' | 'kind'> & { progress?: number | null; show?: Card['ref'] | null }, t: Translate): ContextMenuItem[] {
+export function itemMenu(card: Pick<Card, 'ref' | 'kind'> & { progress?: number | null; show?: Card['ref'] | null; marks?: Marks | null }, t: Translate): ContextMenuItem[] {
     const key = refKey(card.ref);
     const play: ContextMenuItem = {
         label: card.progress && card.progress < 1 ? t('common.resume', { default: 'Resume' }) : t('common.play', { default: 'Play' }),
@@ -89,5 +92,11 @@ export function itemMenu(card: Pick<Card, 'ref' | 'kind'> & { progress?: number 
     const show: ContextMenuItem[] = card.kind === 'episode' && card.show
         ? [{ label: t('auralis.goToPodcast'), icon: 'mic-2', action: () => goToItem(refKey(card.show!)) }]
         : [];
-    return [play, { type: 'separator' }, page, ...show];
+    // Finished before and under way again, it can be marked either way.
+    const { marks } = card;
+    const mark: ContextMenuItem[] = !marks ? [] : [
+        ...(marks.finished ? [] : [{ label: t('auralis.markPlayed'), icon: 'check-circle', action: () => marks.set(true) } as ContextMenuItem]),
+        ...(marks.played ? [{ label: t('auralis.markUnplayed'), icon: 'x', action: () => marks.set(false) } as ContextMenuItem] : []),
+    ];
+    return [play, ...mark, { type: 'separator' }, page, ...show];
 }

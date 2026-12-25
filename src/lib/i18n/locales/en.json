@@ -1479,6 +1479,11 @@
     "goToBook": "Go to audiobook",
     "goToPodcast": "Go to podcast",
     "goToEpisode": "Go to episode",
+    "markPlayed": "Mark as Played",
+    "markUnplayed": "Mark as Unplayed",
+    "played": "Played",
+    "playNamed": "Play {title}",
+    "pauseNamed": "Pause {title}",
     "episodes": {
       "search": "Search episodes",
       "clear": "Clear search",
