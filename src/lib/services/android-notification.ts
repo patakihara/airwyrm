@@ -147,11 +147,7 @@ export async function initAndroidNotification() {
             return;
         }
 
-        const playing = get(isPlaying);
-        const loved = get(currentTrackLiked);
         const artUrl = resolveTrackCover(track);
-        const pos = get(currentTime);
-        const dur = get(duration);
 
         console.log('[Android Notification][Art] track changed:', {
             title: track.title,
@@ -198,15 +194,16 @@ export async function initAndroidNotification() {
 
         if (gen !== trackChangeGen) return;
 
+        // read only now, as playback may have begun while the cover was read
         window.AndroidMediaNotification?.startNotification(
             track.title || 'Unknown Title',
             track.artist || 'Unknown Artist',
             track.album || '',
-            playing,
-            loved,
+            get(isPlaying),
+            get(currentTrackLiked),
             artData,
-            formatDuration(pos),
-            formatDuration(dur),
+            formatDuration(get(currentTime)),
+            formatDuration(get(duration)),
             get(shuffle),
             get(repeat)
         );

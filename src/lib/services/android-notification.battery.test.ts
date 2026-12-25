@@ -39,3 +39,17 @@ it('Android is told of a jump, and not of each second that passes', async () => 
     expect(told).toHaveBeenCalledOnce();
     currentTrack.set(null);
 });
+
+it('a song that began while its cover was read is shown as playing', async () => {
+    const started = vi.fn();
+    (window as Window).AndroidMediaNotification = { setPlayback: vi.fn(), startNotification: started, updateNotification: vi.fn(), stopNotification: vi.fn() };
+    let cover: (r: Response) => void = () => {};
+    vi.stubGlobal('fetch', () => new Promise<Response>((r) => { cover = r; }));
+    isPlaying.set(false);
+    currentTrack.set({ id: 2, title: 'Two', path: '/two.mp3', cover_url: 'asset://two.jpg' } as Track);
+    isPlaying.set(true);
+    cover(new Response(null, { status: 404 }));
+    await vi.waitFor(() => expect(started).toHaveBeenCalled());
+    expect(started.mock.calls.at(-1)?.[3]).toBe(true);
+    currentTrack.set(null);
+});
