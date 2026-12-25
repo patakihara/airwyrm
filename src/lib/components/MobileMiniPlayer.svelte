@@ -987,7 +987,6 @@
     position: relative;
     height: 100%;
     background: var(--accent-primary);
-    transition: width 100ms linear;
     border-radius: 0 2px 2px 0;
   }
 

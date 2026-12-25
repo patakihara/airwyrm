@@ -2373,6 +2373,15 @@
     -webkit-mask-image: none;
   }
 
+  /* these would have the screen draw at each frame for as long as the player is open */
+  .fullscreen-player.android-lite .progress-shimmer {
+    display: none;
+  }
+
+  .fullscreen-player.android-lite .progress-fill {
+    transition: none;
+  }
+
   .fullscreen-player.android-lite .compact-line {
     transition: opacity 0.2s ease;
   }

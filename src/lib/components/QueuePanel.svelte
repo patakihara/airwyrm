@@ -1084,7 +1084,7 @@
 
     .playing-indicator .bar {
         width: 3px;
-        height: 12px;
+        height: 14px;
         background-color: var(--accent-primary);
         animation: equalizer 0.8s ease-in-out infinite;
     }
@@ -1100,10 +1100,10 @@
     @keyframes equalizer {
         0%,
         100% {
-            height: 4px;
+            transform: scaleY(0.29);
         }
         50% {
-            height: 14px;
+            transform: scaleY(1);
         }
     }
 

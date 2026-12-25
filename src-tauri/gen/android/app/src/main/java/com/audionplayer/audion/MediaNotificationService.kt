@@ -724,7 +724,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         }
 
         // Build notification
-        val notification = buildNotification(title, artist, album, isPlaying, isLoved, currentTime, duration)
+        val notification = buildNotification(title, artist, album, isPlaying, isLoved)
         startForeground(NOTIFICATION_ID, notification)
     }
 
@@ -733,9 +733,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         artist: String,
         album: String,
         isPlaying: Boolean,
-        isLoved: Boolean,
-        currentTime: String?,
-        duration: String?
+        isLoved: Boolean
     ): Notification {
         Log.d(TAG, "buildNotification: smallIcon=R.drawable.ic_notification hasLargeIconBitmap=${currentArtBitmap != null}${currentArtBitmap?.let { " (${it.width}x${it.height})" } ?: ""}")
 
@@ -769,14 +767,10 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val timeInfo = if (!currentTime.isNullOrEmpty() && !duration.isNullOrEmpty()) {
-            "$currentTime / $duration"
-        } else ""
-
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(artist)
-            .setSubText(if (timeInfo.isNotEmpty()) "$album  •  $timeInfo" else album)
+            .setSubText(album)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(contentIntent)
             .setDeleteIntent(stopIntent)

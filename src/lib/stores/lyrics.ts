@@ -1,6 +1,7 @@
 // Lyrics store — manages lyrics state, source selection, and sync with the player.
 import { writable, derived, get } from 'svelte/store';
 import { currentTrack, currentTime } from './player';
+import { followLyrics } from './player/reckoning';
 import { appSettings } from './settings';
 import {
     lyricsManager,
@@ -27,6 +28,7 @@ export { PRIORITY_TOKENS, DELETABLE_PRIORITY_TOKENS, type PriorityToken };
 
 /** Whether the lyrics panel is open. */
 export const lyricsVisible = writable(false);
+lyricsVisible.subscribe(followLyrics);
 
 /** The currently displayed lyrics result. */
 export const lyricsData = writable<LyricsResult | null>(null);

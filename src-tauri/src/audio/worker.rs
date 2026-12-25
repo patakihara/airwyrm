@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use crossbeam::channel::{unbounded, Receiver, Sender};
 use tauri::Emitter;
@@ -213,14 +213,19 @@ impl PlaybackStateSync {
 
             // Offload periodic CPAL output device enumeration from the audio command thread
             // so slow OS driver queries never stall transport commands or auto-crossfades.
+            let output_rests = Arc::new(AtomicBool::new(false));
             let (device_watch_tx, device_watch_rx) = crossbeam::channel::bounded::<DeviceList>(1);
             {
                 let device_list_bg = Arc::clone(&device_list_clone);
+                let output_rests = Arc::clone(&output_rests);
                 let _ = std::thread::Builder::new()
                     .name("audion-device-watch".to_string())
                     .spawn(move || {
                         loop {
                             std::thread::sleep(std::time::Duration::from_millis(2500));
+                            if output_rests.load(Ordering::Relaxed) {
+                                continue;
+                            }
                             if let Ok(new_list) = crate::audio::audio_list_output_devices() {
                                 let changed = {
                                     if let Ok(guard) = device_list_bg.lock() {
@@ -243,7 +248,10 @@ impl PlaybackStateSync {
 
             // drives AudioEngine::maybe_auto_crossfade
             // 100ms is cheap enough to run unconditionally even when nothing is playing
-            let crossfade_tick = crossbeam::channel::tick(std::time::Duration::from_millis(100));
+            const TICK: std::time::Duration = std::time::Duration::from_millis(100);
+            const RESTING_TICK: std::time::Duration = std::time::Duration::from_secs(2);
+            let mut crossfade_tick = crossbeam::channel::tick(TICK);
+            let mut ticks_slowly = false;
 
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { loop {
                 crossbeam::select! {
@@ -300,6 +308,21 @@ impl PlaybackStateSync {
                             // if so, promote next=>current and emit TrackAdvanced
                             poll_and_apply(engine, &emit);
                             show_auralis(engine);
+
+                            // only a phone sleeps with its screen off
+                            #[cfg(target_os = "android")]
+                            if engine.rest_output() {
+                                let device = engine.selected_device_id.clone();
+                                if let Err(e) = engine.set_output_device(device, &mut event_rx, &mut gated_open_result_rx) {
+                                    tracing::warn!("[AUDIO] Output did not open again: {}", e);
+                                }
+                            }
+                            let rests = engine.output_rests();
+                            output_rests.store(rests, Ordering::Relaxed);
+                            if rests != ticks_slowly {
+                                ticks_slowly = rests;
+                                crossfade_tick = crossbeam::channel::tick(if rests { RESTING_TICK } else { TICK });
+                            }
 
                             if engine.exclusive_active {
                                 let reason = engine.exclusive_health_failure().or_else(|| {
@@ -377,6 +400,16 @@ impl PlaybackStateSync {
 
                         match cmd {
                             AudioCommand::Play(path, rg) => {
+                                if engine.output_rests() {
+                                    // or what was paused would be opened again too
+                                    engine.stop();
+                                    let device = engine.selected_device_id.clone();
+                                    if let Err(e) = engine.set_output_device(device, &mut event_rx, &mut gated_open_result_rx) {
+                                        tracing::error!("[AUDIO] Play: output reopen failed: {}", e);
+                                        emit(AudioEvent::Error { message: e });
+                                        continue;
+                                    }
+                                }
                                 // exclusive streams at the track's own rate: rebuild first
                                 ensure_exclusive_format(
                                     engine,

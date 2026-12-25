@@ -55,8 +55,19 @@ declare global {
 let notificationInitialized = false;
 let lastArtUrl: string | null = null;
 let lastArtBase64: string | null = null;
-let lastProgressSecond = -1;
-let lastDurationSecond = -1;
+let told: { pos: number; dur: number; playing: boolean; speed: number; at: number } | null = null;
+
+/** Whether Android, which counts on from what it was last told, still shows the right place. */
+function countsOn(pos: number, dur: number): boolean {
+    const now = { pos: pos || 0, dur: Math.floor(dur || 0), playing: get(isPlaying), speed: get(playbackSpeed), at: performance.now() };
+    if (told && told.dur === now.dur && told.playing === now.playing && told.speed === now.speed) {
+        const shown = told.pos + (told.playing ? ((now.at - told.at) / 1000) * told.speed : 0);
+        // it is told whole seconds
+        if (Math.abs(shown - now.pos) < 1.5) return true;
+    }
+    told = now;
+    return false;
+}
 let trackChangeGen = 0;
 let unsubscribers: (() => void)[] = [];
 
@@ -132,8 +143,7 @@ export async function initAndroidNotification() {
             window.AndroidMediaNotification?.stopNotification();
             lastArtUrl = null;
             lastArtBase64 = null;
-            lastProgressSecond = -1;
-            lastDurationSecond = -1;
+            told = null;
             return;
         }
 
@@ -228,15 +238,7 @@ export async function initAndroidNotification() {
         if (!track) return;
 
         const dur = get(duration);
-        const posSecond = Math.floor(pos || 0);
-        const durSecond = Math.floor(dur || 0);
-
-        if (posSecond === lastProgressSecond && durSecond === lastDurationSecond) {
-            return;
-        }
-
-        lastProgressSecond = posSecond;
-        lastDurationSecond = durSecond;
+        if (countsOn(pos, dur)) return;
 
         window.AndroidMediaNotification?.updateNotification(
             track.title || 'Unknown Title',
@@ -257,15 +259,7 @@ export async function initAndroidNotification() {
         if (!track) return;
 
         const pos = get(currentTime);
-        const posSecond = Math.floor(pos || 0);
-        const durSecond = Math.floor(dur || 0);
-
-        if (posSecond === lastProgressSecond && durSecond === lastDurationSecond) {
-            return;
-        }
-
-        lastProgressSecond = posSecond;
-        lastDurationSecond = durSecond;
+        if (countsOn(pos, dur)) return;
 
         window.AndroidMediaNotification?.updateNotification(
             track.title || 'Unknown Title',
