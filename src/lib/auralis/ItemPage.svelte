@@ -14,7 +14,7 @@
   import { askFor, made, outside as rowsOf, rowWords } from './found';
   import { asked, watchRequests } from './requests';
   import { clock, day, length, words } from './format';
-  import { chapterAt, itemTime, opening, playItem, playingKey, seekItem, skip } from './play';
+  import { chapterAt, itemTime, opening, playItem, playingKey, seekItem, stepByTime } from './play';
   import { itemMenu, loadNext, playCard } from './spoken';
   import Cover from './Cover.svelte';
   import EpisodeBar from './EpisodeBar.svelte';
@@ -218,8 +218,8 @@
             {:else if $isMobile}
               <div class="left">
                 {#if here}
-                  <button class="round" aria-label={$_('auralis.back15')} on:click={() => skip(-15)}><Icon name="back-15" size={22} /></button>
-                  <button class="round" aria-label={$_('auralis.forward30')} on:click={() => skip(30)}><Icon name="forward-30" size={22} /></button>
+                  <button class="round" aria-label={$_('auralis.timeBack')} on:click={() => stepByTime(-1)}><Icon name="time-back" size={22} /></button>
+                  <button class="round" aria-label={$_('auralis.timeForward')} on:click={() => stepByTime(1)}><Icon name="time-forward" size={22} /></button>
                 {/if}
               </div>
               <button class="fab" disabled={$opening !== null} on:click={toggle} aria-label={playWord} title={playWord}>
@@ -228,8 +228,8 @@
             {:else}
               <button class="btn-primary play" disabled={$opening !== null} on:click={toggle}><Icon name={running ? 'pause' : 'play'} size={24} />{playWord}</button>
               {#if here}
-                <button class="round" aria-label={$_('auralis.back15')} on:click={() => skip(-15)}><Icon name="back-15" size={22} /></button>
-                <button class="round" aria-label={$_('auralis.forward30')} on:click={() => skip(30)}><Icon name="forward-30" size={22} /></button>
+                <button class="round" aria-label={$_('auralis.timeBack')} on:click={() => stepByTime(-1)}><Icon name="time-back" size={22} /></button>
+                <button class="round" aria-label={$_('auralis.timeForward')} on:click={() => stepByTime(1)}><Icon name="time-forward" size={22} /></button>
               {/if}
             {/if}
           </div>

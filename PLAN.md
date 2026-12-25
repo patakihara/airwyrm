@@ -134,10 +134,10 @@ Steps 8 and 10 wait for a yes.
 - **Changes to its Android side:** earbuds' play and pause keys work, and one press of Next is one step, not two.
 - **A podcast's episodes sort and filter as in Audiobookshelf** (`episodes.ts`): by date, either way, and all, incomplete, in
   progress or complete, each podcast keeping its own choice. "Downloaded" waits for an offline mode (Sofia, 24 December 2026).
-- **In a book or an episode, Next and Back skip** 30 seconds forward and 15 back, wherever they are pressed: on each
-  screen, in the notification, on the lock screen and on a headset. `play.ts` does it for all of them. A skip goes on into the
-  next file of a book, stops at the book's ends, and adds to one that has not landed yet. The chapter list and the
-  arrows beside the chapter's name change chapter. Music keeps its next and previous song.
+- **In a book or an episode, Next and Back skip** 30 seconds back and 15 forward (Sofia, 25 December 2026), wherever
+  they are pressed: on each screen, in the notification, on the lock screen and on a headset. `play.ts` does it for all
+  of them. A skip goes on into the next file of a book, stops at the book's ends, and adds to one that has not landed
+  yet. The chapter list and the arrows beside the chapter's name change chapter. Music keeps its next and previous song.
 - **Speed keeps the pitch** (`audio/stretch.rs`), from 0.8× to 3×. Books and podcasts share one that is remembered; music's own
   starts at 1× each time. The stretch sits behind the point where the engine counts what has played, so only what
   reckons a position from the clock has to know the speed.

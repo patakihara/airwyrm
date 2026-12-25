@@ -54,10 +54,10 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         const val ACTION_PLAY_PAUSE = "com.audionplayer.audion.PLAY_PAUSE"
         const val ACTION_PREVIOUS = "com.audionplayer.audion.PREVIOUS"
         const val ACTION_NEXT = "com.audionplayer.audion.NEXT"
-        const val ACTION_BACK = "com.audionplayer.audion.BACK_15"
-        const val ACTION_FORWARD = "com.audionplayer.audion.FORWARD_30"
+        const val ACTION_BACK = "com.audionplayer.audion.TIME_BACK"
+        const val ACTION_FORWARD = "com.audionplayer.audion.TIME_FORWARD"
 
-        /** A book or an episode plays: every way to go back or on skips 15 s back or 30 s forward. */
+        /** A book or an episode plays: every way to go back or on skips 30 s back or 15 s forward. */
         @Volatile var skipsByTime = false
         @Volatile var playbackSpeed = 1f
         const val ACTION_LOVE = "com.audionplayer.audion.LOVE"
@@ -711,8 +711,8 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         // the system fills the places of previous and next with these, as the session lists neither
         if (skipsByTime) {
             stateBuilder
-                .addCustomAction(ACTION_BACK, "Back 15 seconds", R.drawable.ic_back_15)
-                .addCustomAction(ACTION_FORWARD, "Forward 30 seconds", R.drawable.ic_forward_30)
+                .addCustomAction(ACTION_BACK, "Back 30 seconds", R.drawable.ic_time_back)
+                .addCustomAction(ACTION_FORWARD, "Forward 15 seconds", R.drawable.ic_time_forward)
         }
 
         mediaSession?.setPlaybackState(stateBuilder.build())
@@ -800,8 +800,8 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
             .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .addAction(
-                if (skipsByTime) R.drawable.ic_back_15 else R.drawable.ic_skip_previous,
-                if (skipsByTime) "Back 15 seconds" else "Previous",
+                if (skipsByTime) R.drawable.ic_time_back else R.drawable.ic_skip_previous,
+                if (skipsByTime) "Back 30 seconds" else "Previous",
                 previousIntent
             )
             .addAction(
@@ -810,8 +810,8 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 playPauseIntent
             )
             .addAction(
-                if (skipsByTime) R.drawable.ic_forward_30 else R.drawable.ic_skip_next,
-                if (skipsByTime) "Forward 30 seconds" else "Next",
+                if (skipsByTime) R.drawable.ic_time_forward else R.drawable.ic_skip_next,
+                if (skipsByTime) "Forward 15 seconds" else "Next",
                 nextIntent
             )
             .setStyle(
@@ -898,7 +898,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
             evaluateJs("window.__audionMediaAction?.('${if (forward) "next" else "previous"}')")
         } else if (skipsByTime) {
             val end = currentDurationSecs?.minus(1) ?: Double.MAX_VALUE
-            AudionLibraryBridge.seek((currentPositionSecs + if (forward) 30 else -15).coerceIn(0.0, maxOf(0.0, end)))
+            AudionLibraryBridge.seek((currentPositionSecs + if (forward) 15 else -30).coerceIn(0.0, maxOf(0.0, end)))
         } else if (forward) {
             AudionLibraryBridge.next()
         } else {

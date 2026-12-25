@@ -215,7 +215,7 @@ export async function seekItem(time: number): Promise<void> {
 }
 
 /** Skips by time through the whole item, and no further than its ends. */
-export async function skip(seconds: number): Promise<void> {
+async function skip(seconds: number): Promise<void> {
     const key = get(playingKey);
     if (!key) return;
     const from = here(key);
@@ -227,9 +227,10 @@ export async function skip(seconds: number): Promise<void> {
 /** Whether Next and Back skip by time now, as they do in a book or an episode, and not by song. */
 export const skipsByTime = derived(currentTrack, (track) => track?.spoken === true && itemOf(track) !== null);
 
-function stepByTime(direction: 1 | -1): boolean {
+/** Skips 30 seconds back or 15 forward in a book or an episode, and says whether one plays. */
+export function stepByTime(direction: 1 | -1): boolean {
     if (!get(skipsByTime)) return false;
-    void skip(direction > 0 ? 30 : -15);
+    void skip(direction > 0 ? 15 : -30);
     return true;
 }
 

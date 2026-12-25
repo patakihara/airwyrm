@@ -573,10 +573,10 @@
                 <button
                     class="icon-btn"
                     on:click={previousTrack}
-                    title={$_($skipsByTime ? 'auralis.back15' : 'player.previous')}
-                    aria-label={$_($skipsByTime ? 'auralis.back15' : 'player.previous')}
+                    title={$_($skipsByTime ? 'auralis.timeBack' : 'player.previous')}
+                    aria-label={$_($skipsByTime ? 'auralis.timeBack' : 'player.previous')}
                 >
-                    <Icon name={$skipsByTime ? "back-15" : "skip-back"} size={24} />
+                    <Icon name={$skipsByTime ? "time-back" : "skip-back"} size={24} />
                 </button>
                 <button
                     class="play-btn"
@@ -595,10 +595,10 @@
                 <button
                     class="icon-btn"
                     on:click={nextTrack}
-                    title={$_($skipsByTime ? 'auralis.forward30' : 'player.next')}
-                    aria-label={$_($skipsByTime ? 'auralis.forward30' : 'player.next')}
+                    title={$_($skipsByTime ? 'auralis.timeForward' : 'player.next')}
+                    aria-label={$_($skipsByTime ? 'auralis.timeForward' : 'player.next')}
                 >
-                    <Icon name={$skipsByTime ? "forward-30" : "skip-forward"} size={24} />
+                    <Icon name={$skipsByTime ? "time-forward" : "skip-forward"} size={24} />
                 </button>
                 <button
                     class="icon-btn btn-repeat"
