@@ -45,6 +45,7 @@
     import { goToArtistDetail } from "$lib/stores/view";
     import { onMount, onDestroy } from "svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import ComingUp from "$lib/auralis/ComingUp.svelte";
     
     export let hideheader: boolean = false;
     export let forceVisible: boolean = false;
@@ -696,6 +697,8 @@
                     </div>
                 </section>
             {/if}
+
+            <ComingUp />
 
             {#if historyTracks.length > 0}
                 <section class="queue-section history history-section">

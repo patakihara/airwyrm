@@ -8,11 +8,11 @@ import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/api/tauri';
 import {
     activeBackend, addToQueue, currentTime, currentTrack, duration, isPlaying, isTrackLoading, pause, playbackSpeed, playFromQueue,
-    playTracks, queue, registerItemHooks, seek, shuffle, toggleShuffle,
+    playTracks, queue, queueIndex, registerItemHooks, seek, shuffle, toggleShuffle,
 } from '$lib/stores/player';
 import { appSettings } from '$lib/stores/settings';
 import { addToast } from '$lib/stores/toast';
-import { artUrl, byline, pickAfter, plan, refKey, type Chapter, type Item, type Plan } from './api';
+import { artUrl, byline, followingOf, item, plan, refKey, reordered, type Card, type Chapter, type Item, type Plan } from './api';
 import { artPath, AURALIS, isQueuedEpisode, streamUrl, trackPath } from './paths';
 
 /** Ids above Subsonic's range, so a track never looks like one of the phone's own. */
@@ -53,7 +53,7 @@ interface Playing {
 }
 const playing = writable<Playing | null>(null);
 /** What the queue was started with: what follows it plays once the queue, and what was added to it, ran out. */
-let main: Playing | null = null;
+const main = writable<Playing | null>(null);
 
 /** The item `track` is a file of. A song of the library is none: only what `playItem` queued has a file's number. */
 function itemOf(track: Track | null): string | null {
@@ -117,7 +117,7 @@ export async function playItem(key: string, from: From = {}): Promise<boolean> {
             follow({ key, plan: p, guest: held[0] > 0 });
             void playFromQueue(held[index], start);
         } else {
-            main = { key, plan: p };
+            main.set({ key, plan: p });
             playTracks(tracks, index, undefined, start);
         }
         return true;
@@ -131,10 +131,14 @@ export async function playItem(key: string, from: From = {}): Promise<boolean> {
 
 const queued = (key: string) => get(queue).some((track) => itemOf(track) === key);
 
+/** What an episode's track says it is by: its podcast. */
+const showOf = ({ plan: { meta } }: Playing) => byline(meta.sub, meta.youtube);
+
 /** What is reached in the queue is gone on from when nothing else is, or when it is of the same podcast. */
 function follow(now: Playing): void {
-    if (!main || !queued(main.key)) main = now;
-    else if (main.plan.meta.sub !== null && main.plan.meta.sub === now.plan.meta.sub) main = { ...now, guest: main.guest };
+    const from = get(main);
+    if (!from || !queued(from.key)) main.set(now);
+    else if (showOf(from) !== null && showOf(from) === showOf(now)) main.set({ ...now, guest: from.guest });
 }
 
 /** Puts an episode in the queue, after what was put there before. */
@@ -249,24 +253,65 @@ function restart(track: Track): boolean {
     return true;
 }
 
+// ── What follows by itself ──
+
+/** The book or episode whose end is gone on from once the queue ran out, as the queue is now; null when none is. */
+const leading = derived([main, queue, queueIndex], ([from, tracks, index]) => {
+    if (!from || from.plan.meta.variant === 'music' || !tracks.some((track) => itemOf(track) === from.key)) return null;
+    // One of the same podcast still ahead takes over when it is reached.
+    const ahead = tracks.slice(index + 1).filter((track) => isQueuedEpisode(track) && track.artist === showOf(from)).at(-1);
+    const key = itemOf(ahead ?? null) ?? from.key;
+    return from.guest && itemOf(tracks.at(-1) ?? null) !== key ? null : key;
+});
+
+const looked = writable<{ after: string; cards: Card[] } | null>(null);
+/** What plays by itself once the queue ran out, the next one first. The next one is what `playNextItem` plays. */
+export const comingUp = derived([leading, looked], ([key, now]) => (now && now.after === key ? now.cards : []));
+
+/** Asks Auralis what follows the item, and keeps it for the queue to show. */
+async function lookAhead(key: string): Promise<Card[]> {
+    let cards: Card[];
+    try {
+        cards = await followingOf(key);
+    } catch {
+        // A server without the way to say it names the next one with the plan.
+        const from = get(main);
+        const next = from?.key === key ? from.plan.next : undefined;
+        const known = get(looked);
+        if (known?.after === key) cards = known.cards;
+        else cards = next ? [await item(refKey(next)).then((it) => ({ ...it, sub: byline(it.sub, it.youtube) }), () => ({ ref: next, kind: 'episode' as const, title: '', sub: null, art: null, progress: null }))] : [];
+    }
+    if (get(leading) === key || get(main)?.key === key) looked.set({ after: key, cards });
+    return cards;
+}
+
+/** Brings what the queue shows up to date. */
+export function refreshComing(): void {
+    const key = get(leading);
+    if (key) void lookAhead(key);
+}
+
 /** The queue ran out: what Auralis says follows a book or an episode plays, and after music if Autoplay is on. */
 function playNextItem(failed: boolean): Promise<boolean> | null {
     const ended = get(currentTrack);
-    if (!main || !queued(main.key)) {
+    const from = get(main);
+    if (!from || !queued(from.key)) {
         // A queue put back from before the app closed has no plan to go on from.
         return itemOf(ended) ? Promise.resolve(false) : null;
     }
-    const from = main;
     if (from.guest && itemOf(ended) !== from.key) return null;
     if (failed || (from.plan.meta.variant === 'music' && !get(appSettings).autoplay)) return Promise.resolve(false);
     return (async () => {
-        const next = (await pickAfter(from.key).catch(() => null)) ?? from.plan.next;
-        const still = () => get(currentTrack)?.id === ended?.id && main === from;
+        const music = from.plan.meta.variant === 'music';
+        const next = music ? from.plan.next : (await lookAhead(from.key))[0]?.ref;
+        const still = () => get(currentTrack)?.id === ended?.id && get(main) === from;
         return !!next && still() && playItem(refKey(next), { still });
     })();
 }
 
 export function initAuralisPlayback(): void {
+    leading.subscribe(refreshComing);
+    reordered.subscribe(refreshComing);
     registerItemHooks({ step: stepByTime, ended: playNextItem, restart, reached });
     reportWebviewPlayback();
 }

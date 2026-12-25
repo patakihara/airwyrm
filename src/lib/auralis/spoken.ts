@@ -7,7 +7,7 @@ import { goToItem } from '$lib/stores/view';
 import type { ContextMenuItem } from '$lib/stores/ui';
 import { addToast } from '$lib/stores/toast';
 import { item, library, refKey, session, upNext, type Card } from './api';
-import { tellSorts } from './episodes';
+import { tellSorts, underWay as begunOf, wasPlayed } from './episodes';
 import { playItem, queueEpisode } from './play';
 
 export type Spoken = 'books' | 'podcasts';
@@ -59,24 +59,26 @@ session.subscribe((s) => {
     }
 });
 
-/** Plays a card. A podcast plays the episode under way, else the newest one not heard. */
+/** Plays a card. A podcast plays the episode under way, else the first one not heard, in the order chosen for it. */
 export async function playCard(card: Pick<Card, 'ref' | 'kind'>): Promise<void> {
     const key = refKey(card.ref);
     if (card.kind !== 'show') return void (await playItem(key));
     try {
         const { episodes } = await item(key);
-        const left = episodes.filter((e) => !e.finished);
-        const pick = left.find((e) => e.progress) ?? left[0] ?? episodes[0];
+        const pick = episodes.find(begunOf) ?? episodes.find((e) => !wasPlayed(e)) ?? episodes[0];
         if (pick) await playItem(refKey(pick.ref));
     } catch (e) {
         addToast(e instanceof Error ? e.message : String(e), 'error');
     }
 }
 
+/** An episode's marks: how it stands, and what to do with a new one. The server that has none leaves them out. */
+export interface Marks { finished: boolean; played: boolean; set: (played: boolean) => void }
+
 type Translate = (key: string, options?: { default?: string; values?: Record<string, string> }) => string;
 
 /** What a book, a podcast or an episode offers on a long press or a right click. */
-export function itemMenu(card: Pick<Card, 'ref' | 'kind'> & { progress?: number | null; show?: Card['ref'] | null }, t: Translate): ContextMenuItem[] {
+export function itemMenu(card: Pick<Card, 'ref' | 'kind'> & { progress?: number | null; show?: Card['ref'] | null; marks?: Marks | null }, t: Translate): ContextMenuItem[] {
     const key = refKey(card.ref);
     const play: ContextMenuItem = {
         label: card.progress && card.progress < 1 ? t('common.resume', { default: 'Resume' }) : t('common.play', { default: 'Play' }),
@@ -104,5 +106,11 @@ export function itemMenu(card: Pick<Card, 'ref' | 'kind'> & { progress?: number 
     const show: ContextMenuItem[] = card.kind === 'episode' && card.show
         ? [{ label: t('auralis.goToPodcast'), icon: 'mic-2', action: () => goToItem(refKey(card.show!)) }]
         : [];
-    return [play, ...queue, { type: 'separator' }, page, ...show];
+    // Finished before and under way again, it can be marked either way.
+    const { marks } = card;
+    const mark: ContextMenuItem[] = !marks ? [] : [
+        ...(marks.finished ? [] : [{ label: t('auralis.markPlayed'), icon: 'check-circle', action: () => marks.set(true) } as ContextMenuItem]),
+        ...(marks.played ? [{ label: t('auralis.markUnplayed'), icon: 'x', action: () => marks.set(false) } as ContextMenuItem] : []),
+    ];
+    return [play, ...queue, ...mark, { type: 'separator' }, page, ...show];
 }

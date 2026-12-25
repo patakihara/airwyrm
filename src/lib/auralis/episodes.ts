@@ -55,11 +55,16 @@ export function tellSorts(): void {
     for (const [show, { sort }] of Object.entries(read())) if (sort) void tellSort(show, sort);
 }
 
+/** Whether it was ever finished, as far as the server says. */
+export const wasPlayed = (e: Episode) => e.played ?? e.finished;
+/** How far through it is, or null when it is not under way: not begun, or finished. */
+export const underWay = (e: Episode) => (!e.finished && e.progress && e.progress < 1 ? e.progress : null);
+
 const PASSES: Record<Filter, (e: Episode) => boolean> = {
     all: () => true,
-    incomplete: (e) => !e.finished,
-    inProgress: (e) => !e.finished && !!e.progress,
-    complete: (e) => e.finished,
+    incomplete: (e) => !wasPlayed(e),
+    inProgress: (e) => underWay(e) !== null,
+    complete: wasPlayed,
 };
 
 /** An episode without a date goes last, whichever way the list runs. */

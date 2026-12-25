@@ -33,14 +33,17 @@ export interface Episode {
     publishedAt: number | null;
     duration: number | null;
     progress: number | null;
+    /** Finished now. Playing it again ends that. */
     finished: boolean;
+    /** Finished at least once, a replay under way or not. A server before 0.14.2 does not say. */
+    played?: boolean;
 }
 
 export interface Item extends Card {
     duration: number | null;
     chapters: Chapter[];
     episodes: Episode[];
-    episode?: { show: MediaRef; description: string | null; publishedAt: number | null; finished: boolean };
+    episode?: { show: MediaRef; description: string | null; publishedAt: number | null; finished: boolean; played?: boolean };
 }
 
 export interface Plan {
@@ -122,18 +125,23 @@ const said = (cards: Card[]) => cards.map((card) => ({ ...card, sub: byline(card
 export const library = async (medium: Medium) =>
     said((await read<{ items: Card[] }>(`/api/library/${medium}?sort=title`)).items);
 
+/** Counts the changes made here to what follows an episode. */
+export const reordered = writable(0);
+async function reorders<T>(change: Promise<T>): Promise<T> {
+    const done = await change;
+    reordered.update((n) => n + 1);
+    return done;
+}
+
 /** Has a podcast's episodes come in this order on every device, and follow each other in it; null for its own. */
 export const sortEpisodes = (show: string, sort: 'newest' | 'oldest' | null) =>
-    send<unknown>('PUT', `/api/items/${encodeURIComponent(show)}/sort`, { sort });
+    reorders(send<unknown>('PUT', `/api/items/${encodeURIComponent(show)}/sort`, { sort }));
 
 export const item = (key: string) => read<Item>(`/api/items/${encodeURIComponent(key)}`);
 
-/** What Auralis picks by now to follow the book or episode `ref`, while that is what it has playing. */
-export async function pickAfter(ref: string): Promise<MediaRef | null> {
-    const { current, autoplay } = await read<{ current: { ref: MediaRef } | null; autoplay: { ref: MediaRef } | null }>('/api/queues/spoken');
-    // A book's own next chapter is no other item.
-    return current && autoplay && refKey(current.ref) === ref && refKey(autoplay.ref) !== ref ? autoplay.ref : null;
-}
+/** What plays by itself after the book or episode `ref`, the first of these first. */
+export const followingOf = async (ref: string) =>
+    said((await read<{ items: Card[] }>(`/api/items/${encodeURIComponent(ref)}/following`)).items);
 
 /** What to go on with: books and episodes under way, and the next ones. */
 export const upNext = async () =>
@@ -242,6 +250,10 @@ export interface SearchAnswer {
     /** YouTube turned the server away lately, so no channel is found or followed for now. */
     youtubeResting?: boolean;
 }
+
+/** Marks an episode played or unplayed, for good and on every device. */
+export const markPlayed = (key: string, played: boolean) =>
+    reorders(send<{ ok: true }>(played ? 'PUT' : 'DELETE', `/api/played/${encodeURIComponent(key)}`));
 
 async function send<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
     const answer = await invoke<{ status: number; body: T & { error?: string } }>('auralis_request', { method, path, body });
