@@ -140,6 +140,9 @@ symphonia = { version = "0.6", default-features = false, features = [
     "aiff",     # AIFF
     "caf",      # CAF (Apple Core Audio)
 
+    # Tags. Without this reader an MP3's tag is searched for audio, and its text (FF FE) passes for an MP1 stream.
+    "id3v2",
+
     # Codecs
     "aac",      # AAC-LC (for MP4/M4A)
     "mp3",      # MP3
