@@ -21,6 +21,9 @@ export function streamUrl(path: string): string {
 
 export const trackPath = (item: string) => `${TRACK}${item}`;
 
+/** Whether `track` is an episode put in the queue, which is asked for once it is reached. */
+export const isQueuedEpisode = (track: { spoken?: boolean; path?: string | null }) => !!track.spoken && !!track.path?.startsWith(TRACK);
+
 /** What keeps an address the server gave for a picture, such as a streamed song's. */
 export const artPath = (art: string | null) => (art ? `${COVER}${art}` : null);
 

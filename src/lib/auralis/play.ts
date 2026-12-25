@@ -7,12 +7,13 @@ import { derived, get, writable } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/api/tauri';
 import {
-    activeBackend, currentTime, currentTrack, duration, isPlaying, isTrackLoading, pause, playbackSpeed, playFromQueue,
+    activeBackend, addToQueue, currentTime, currentTrack, duration, isPlaying, isTrackLoading, pause, playbackSpeed, playFromQueue,
     playTracks, queue, registerItemHooks, seek, shuffle, toggleShuffle,
 } from '$lib/stores/player';
+import { appSettings } from '$lib/stores/settings';
 import { addToast } from '$lib/stores/toast';
-import { artUrl, byline, plan, refKey, type Chapter, type Plan } from './api';
-import { AURALIS, streamUrl } from './paths';
+import { artUrl, byline, pickAfter, plan, refKey, type Chapter, type Item, type Plan } from './api';
+import { artPath, AURALIS, isQueuedEpisode, streamUrl, trackPath } from './paths';
 
 /** Ids above Subsonic's range, so a track never looks like one of the phone's own. */
 function trackId(url: string): number {
@@ -44,8 +45,15 @@ function tracksOf(key: string, p: Plan): Track[] {
     });
 }
 
-interface Playing { key: string; plan: Plan }
+interface Playing {
+    key: string;
+    plan: Plan;
+    /** Put in a queue that something else started: only at its own end is it gone on from. */
+    guest?: boolean;
+}
 const playing = writable<Playing | null>(null);
+/** What the queue was started with: what follows it plays once the queue, and what was added to it, ran out. */
+let main: Playing | null = null;
 
 /** The item `track` is a file of. A song of the library is none: only what `playItem` queued has a file's number. */
 function itemOf(track: Track | null): string | null {
@@ -58,7 +66,7 @@ function itemOf(track: Track | null): string | null {
 export const playingKey = derived(currentTrack, itemOf);
 
 function offsetOf(track: Track | null): number {
-    if (!itemOf(track)) return 0;
+    if (!itemOf(track) || isQueuedEpisode(track!)) return 0;
     return Number(new URL(track!.path).searchParams.get('at') ?? 0);
 }
 
@@ -75,28 +83,90 @@ export function chapterAt(list: Chapter[], time: number): number {
 let asked = 0;
 export const opening = writable<string | null>(null);
 
-/** Plays an item from where the person left it, or from `at` seconds in. */
-export async function playItem(key: string, from: { at?: number } = {}): Promise<void> {
+/** Where in the whole item playing it starts: where the person left it, or its start when it was finished. */
+function leftAt(p: Plan): number {
+    const last = p.tracks[p.tracks.length - 1];
+    return p.startAt >= last.offset + last.duration - 5 ? 0 : p.startAt;
+}
+
+interface From {
+    at?: number;
+    /** Keeps the queue around the item, which is in it. */
+    inQueue?: boolean;
+    /** Asked again before it plays: whether it still should. */
+    still?: () => boolean;
+}
+
+/** Plays an item from where the person left it, or from `at` seconds in. Answers whether it did. */
+export async function playItem(key: string, from: From = {}): Promise<boolean> {
     const mine = ++asked;
     opening.set(key);
     try {
         const p = await plan(key);
-        if (mine !== asked) return;
+        if (mine !== asked || from.still?.() === false) return false;
         const tracks = tracksOf(key, p);
         if (p.meta.variant === 'spoken' && get(shuffle)) toggleShuffle();
-        // An item finished before starts again.
-        const last = p.tracks[p.tracks.length - 1];
-        const length = last.offset + last.duration;
-        const at = from.at ?? (p.startAt >= length - 5 ? 0 : p.startAt);
+        const at = from.at ?? leftAt(p);
         let index = p.tracks.findIndex((t) => at < t.offset + t.duration);
         if (index < 0) index = 0;
+        const start = Math.max(0, at - p.tracks[index].offset);
         playing.set({ key, plan: p });
-        playTracks(tracks, index, undefined, Math.max(0, at - p.tracks[index].offset));
+        const held = from.inQueue ? filesOf(key).map((f) => f.index) : [];
+        if (held.length === tracks.length && get(queue).length > held.length) {
+            queue.update((q) => q.map((track, i) => tracks[held.indexOf(i)] ?? track));
+            follow({ key, plan: p, guest: held[0] > 0 });
+            void playFromQueue(held[index], start);
+        } else {
+            main = { key, plan: p };
+            playTracks(tracks, index, undefined, start);
+        }
+        return true;
     } catch (e) {
         if (mine === asked) addToast(String(e instanceof Error ? e.message : e), 'error');
+        return false;
     } finally {
         if (mine === asked) opening.set(null);
     }
+}
+
+const queued = (key: string) => get(queue).some((track) => itemOf(track) === key);
+
+/** What is reached in the queue is gone on from when nothing else is, or when it is of the same podcast. */
+function follow(now: Playing): void {
+    if (!main || !queued(main.key)) main = now;
+    else if (main.plan.meta.sub !== null && main.plan.meta.sub === now.plan.meta.sub) main = { ...now, guest: main.guest };
+}
+
+/** Puts an episode in the queue, after what was put there before. */
+export function queueEpisode(it: Item): void {
+    const key = refKey(it.ref);
+    addToQueue([{
+        id: trackId(key),
+        path: trackPath(key),
+        title: it.title,
+        artist: byline(it.sub, it.youtube),
+        album: it.title,
+        track_number: 1,
+        duration: it.duration,
+        album_id: null,
+        format: null,
+        bitrate: null,
+        cover_url: artPath(it.art),
+        source_type: AURALIS,
+        spoken: true,
+        external_id: `${key}#0`,
+    } as Track]);
+}
+
+/** A queued episode's turn: it plays from where the person left it. */
+async function reached(track: Track): Promise<{ url: string; at: number }> {
+    const key = itemOf(track)!;
+    const p = await plan(key);
+    if (get(currentTrack)?.id === track.id) {
+        playing.set({ key, plan: p });
+        follow({ key, plan: p, guest: true });
+    }
+    return { url: p.tracks[0].url, at: leftAt(p) };
 }
 
 /** Where the last seek is going, until playback has had time to get there: a skip pressed meanwhile adds to it. */
@@ -130,7 +200,7 @@ export async function seekItem(time: number): Promise<void> {
     const within = time - start;
     if (within >= 0 && within < length && !get(isTrackLoading)) return seek(within / length);
     const file = filesOf(key).find((f) => time < f.end);
-    if (!file) return playItem(key, { at: Math.max(0, time) });
+    if (!file) return void (await playItem(key, { at: Math.max(0, time), inQueue: true }));
     // A file starts by playing. One moved to while paused is paused again, however many skips it took.
     staysPaused ||= !get(isPlaying) && !get(isTrackLoading);
     const jump = ++jumps;
@@ -175,21 +245,29 @@ export function stepChapter(direction: 1 | -1): void {
 function restart(track: Track): boolean {
     const key = track.spoken ? itemOf(track) : null;
     if (!key) return false;
-    void playItem(key);
+    void playItem(key, { inQueue: true });
     return true;
 }
 
-/** The queue ran out on something of Auralis: what it says comes next plays, or nothing does. */
-function playNextItem(): boolean {
-    const key = get(playingKey);
-    if (!key) return false;
-    const now = get(playing);
-    if (now?.key === key && now.plan.next) void playItem(refKey(now.plan.next));
-    return true;
+/** The queue ran out: what Auralis says follows a book or an episode plays, and after music if Autoplay is on. */
+function playNextItem(failed: boolean): Promise<boolean> | null {
+    const ended = get(currentTrack);
+    if (!main || !queued(main.key)) {
+        // A queue put back from before the app closed has no plan to go on from.
+        return itemOf(ended) ? Promise.resolve(false) : null;
+    }
+    const from = main;
+    if (from.guest && itemOf(ended) !== from.key) return null;
+    if (failed || (from.plan.meta.variant === 'music' && !get(appSettings).autoplay)) return Promise.resolve(false);
+    return (async () => {
+        const next = (await pickAfter(from.key).catch(() => null)) ?? from.plan.next;
+        const still = () => get(currentTrack)?.id === ended?.id && main === from;
+        return !!next && still() && playItem(refKey(next), { still });
+    })();
 }
 
 export function initAuralisPlayback(): void {
-    registerItemHooks({ step: stepByTime, ended: playNextItem, restart });
+    registerItemHooks({ step: stepByTime, ended: playNextItem, restart, reached });
     reportWebviewPlayback();
 }
 

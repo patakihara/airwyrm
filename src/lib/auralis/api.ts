@@ -122,7 +122,18 @@ const said = (cards: Card[]) => cards.map((card) => ({ ...card, sub: byline(card
 export const library = async (medium: Medium) =>
     said((await read<{ items: Card[] }>(`/api/library/${medium}?sort=title`)).items);
 
+/** Has a podcast's episodes come in this order on every device, and follow each other in it; null for its own. */
+export const sortEpisodes = (show: string, sort: 'newest' | 'oldest' | null) =>
+    send<unknown>('PUT', `/api/items/${encodeURIComponent(show)}/sort`, { sort });
+
 export const item = (key: string) => read<Item>(`/api/items/${encodeURIComponent(key)}`);
+
+/** What Auralis picks by now to follow the book or episode `ref`, while that is what it has playing. */
+export async function pickAfter(ref: string): Promise<MediaRef | null> {
+    const { current, autoplay } = await read<{ current: { ref: MediaRef } | null; autoplay: { ref: MediaRef } | null }>('/api/queues/spoken');
+    // A book's own next chapter is no other item.
+    return current && autoplay && refKey(current.ref) === ref && refKey(autoplay.ref) !== ref ? autoplay.ref : null;
+}
 
 /** What to go on with: books and episodes under way, and the next ones. */
 export const upNext = async () =>

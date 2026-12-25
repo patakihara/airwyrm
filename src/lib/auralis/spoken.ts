@@ -7,7 +7,8 @@ import { goToItem } from '$lib/stores/view';
 import type { ContextMenuItem } from '$lib/stores/ui';
 import { addToast } from '$lib/stores/toast';
 import { item, library, refKey, session, upNext, type Card } from './api';
-import { playItem } from './play';
+import { tellSorts } from './episodes';
+import { playItem, queueEpisode } from './play';
 
 export type Spoken = 'books' | 'podcasts';
 
@@ -50,6 +51,7 @@ session.subscribe((s) => {
         void loadSpoken('books');
         void loadSpoken('podcasts');
         void loadNext();
+        tellSorts();
     } else {
         books.set(null);
         podcasts.set(null);
@@ -60,7 +62,7 @@ session.subscribe((s) => {
 /** Plays a card. A podcast plays the episode under way, else the newest one not heard. */
 export async function playCard(card: Pick<Card, 'ref' | 'kind'>): Promise<void> {
     const key = refKey(card.ref);
-    if (card.kind !== 'show') return playItem(key);
+    if (card.kind !== 'show') return void (await playItem(key));
     try {
         const { episodes } = await item(key);
         const left = episodes.filter((e) => !e.finished);
@@ -71,7 +73,7 @@ export async function playCard(card: Pick<Card, 'ref' | 'kind'>): Promise<void> 
     }
 }
 
-type Translate = (key: string, options?: { default?: string }) => string;
+type Translate = (key: string, options?: { default?: string; values?: Record<string, string> }) => string;
 
 /** What a book, a podcast or an episode offers on a long press or a right click. */
 export function itemMenu(card: Pick<Card, 'ref' | 'kind'> & { progress?: number | null; show?: Card['ref'] | null }, t: Translate): ContextMenuItem[] {
@@ -81,6 +83,19 @@ export function itemMenu(card: Pick<Card, 'ref' | 'kind'> & { progress?: number 
         icon: 'play',
         action: () => void playCard(card),
     };
+    const queue: ContextMenuItem[] = card.kind === 'episode' ? [{
+        label: t('contextMenu.addToQueue'),
+        icon: 'queue',
+        action: async () => {
+            try {
+                const it = await item(key);
+                queueEpisode(it);
+                addToast(t('trackList.addedToQueueWithTitle', { values: { title: it.title } }), 'success');
+            } catch (e) {
+                addToast(e instanceof Error ? e.message : String(e), 'error');
+            }
+        },
+    }] : [];
     const page: ContextMenuItem = {
         label: { book: t('auralis.goToBook'), show: t('auralis.goToPodcast'), episode: t('auralis.goToEpisode'), album: t('contextMenu.goToAlbum', { default: 'Go to album' }) }[card.kind],
         icon: card.kind === 'book' ? 'headphones' : 'mic-2',
@@ -89,5 +104,5 @@ export function itemMenu(card: Pick<Card, 'ref' | 'kind'> & { progress?: number 
     const show: ContextMenuItem[] = card.kind === 'episode' && card.show
         ? [{ label: t('auralis.goToPodcast'), icon: 'mic-2', action: () => goToItem(refKey(card.show!)) }]
         : [];
-    return [play, { type: 'separator' }, page, ...show];
+    return [play, ...queue, { type: 'separator' }, page, ...show];
 }

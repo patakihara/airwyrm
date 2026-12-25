@@ -63,7 +63,9 @@ The imported history leaves them out.
    1. **Home, Library and Discover hold what Auralis has,** and the Listen tab goes. Built.
    2. **Shelves on Home that recommend** (from M4): Up next, quick picks, and things not in the library, each card
       with its reason. They start from ready-made "people also liked" lists, ranked simply. Customize lists them too. Built.
-6. **Skips by time and playback speed,** which Sofia asked for on 24 December 2026. Built.
+6. **Skips by time and playback speed,** which Sofia asked for on 24 December 2026. Built. An episode's next one
+   follows by itself, whatever Autoplay says, in the order chosen on the podcast's page, which Auralis keeps; episodes can be
+   added to the queue, and play first.
 7. **Home learns from the songs played:** Auralis is told of each, with how much was heard. The coordinating Claude session
    decided this on 24 December 2026, on this thread's advice; Sofia has not been asked. Built.
 8. **Android Auto:** Books and Podcasts tabs.

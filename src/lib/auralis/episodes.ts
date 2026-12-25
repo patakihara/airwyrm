@@ -1,14 +1,15 @@
 /**
  * Which of a podcast's episodes its page lists, and in what order: Audiobookshelf's own choices, but for the
- * downloaded ones, which wait for an offline mode. Each podcast remembers its own choice.
+ * downloaded ones, which wait for an offline mode. Each podcast remembers its own choice: the order in Auralis,
+ * where the next episode follows in it too, and the filter here.
  */
-import type { Episode } from './api';
+import { sortEpisodes, type Episode } from './api';
 
 export const SORTS = ['newest', 'oldest'] as const;
 export const FILTERS = ['all', 'incomplete', 'inProgress', 'complete'] as const;
 export type Sort = (typeof SORTS)[number];
 export type Filter = (typeof FILTERS)[number];
-/** `sort` is null for the podcast's own order. */
+/** `sort` is null for the order the episodes come in, which is the one Auralis keeps. */
 export interface Choice { sort: Sort | null; filter: Filter }
 
 const KEY = 'airwyrm_episode_lists';
@@ -25,11 +26,33 @@ export function choiceOf(show: string): Choice {
     return { sort: SORTS.find((s) => s === sort) ?? null, filter: FILTERS.find((f) => f === filter) ?? 'all' };
 }
 
-export function keepChoice(show: string, choice: Choice): void {
+function keepChoice(show: string, choice: Choice): void {
     const all = read();
     if (choice.sort === null && choice.filter === 'all') delete all[show];
     else all[show] = choice;
     localStorage.setItem(KEY, JSON.stringify(all));
+}
+
+/** Has Auralis keep the order chosen. It stays here until it did, as a server without the way to does not. */
+async function tellSort(show: string, sort: Sort): Promise<void> {
+    try {
+        await sortEpisodes(show, sort);
+    } catch {
+        return;
+    }
+    const now = choiceOf(show);
+    if (now.sort === sort) keepChoice(show, { ...now, sort: null });
+}
+
+/** Keeps what the person chose for the podcast's list. */
+export function choose(show: string, choice: Choice): void {
+    keepChoice(show, choice);
+    if (choice.sort) void tellSort(show, choice.sort);
+}
+
+/** Tells Auralis the orders it does not have yet. */
+export function tellSorts(): void {
+    for (const [show, { sort }] of Object.entries(read())) if (sort) void tellSort(show, sort);
 }
 
 const PASSES: Record<Filter, (e: Episode) => boolean> = {

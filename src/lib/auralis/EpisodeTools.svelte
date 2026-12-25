@@ -3,7 +3,7 @@
   import { _ } from 'svelte-i18n';
   import Icon from '$lib/components/Icon.svelte';
   import type { Episode } from './api';
-  import { choiceOf, FILTERS, keepChoice, listed, ownSort, type Choice } from './episodes';
+  import { choiceOf, choose as keep, FILTERS, listed, ownSort, type Choice } from './episodes';
 
   /** The podcast's key, which its choice is kept under. */
   export let show: string;
@@ -24,7 +24,7 @@
 
   function choose(change: Partial<Choice>) {
     choice = { ...choice, ...change };
-    keepChoice(show, choice);
+    keep(show, choice);
   }
 
   $: sort = choice.sort ?? ownSort(episodes);

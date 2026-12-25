@@ -64,7 +64,7 @@ import { _advanceQueueIndex, shuffleArray, registerReorderCallback } from './que
 import { sendRemoteCommand, throttledRemoteCommand } from './remote';
 import { wsStore } from '$lib/stores/websocket';
 import { globalProviders } from '$lib/plugins/providers';
-import { streamUrl as auralisStreamUrl } from '$lib/auralis/paths';
+import { isQueuedEpisode, streamUrl as auralisStreamUrl } from '$lib/auralis/paths';
 import {
     registerPlayerDirectiveHandler, playerSyncQueue, playerAdvance,
     playerNativeStarted, playerHtml5CrossfadeCommitted, playerHtml5Ended,
@@ -110,8 +110,11 @@ let _sleepTimerExpire: (() => Promise<void>) | null = null;
  */
 let _itemHooks: {
     step(direction: 1 | -1): boolean;
-    ended(): boolean;
+    /** The queue ran out, on a track that failed if `failed`: whether something follows, once that is known. Null leaves it to Autoplay. */
+    ended(failed: boolean): Promise<boolean> | null;
     restart(track: Track): boolean;
+    /** Where a queued episode plays from, asked for as it is reached. */
+    reached(track: Track): Promise<{ url: string; at: number }>;
 } | null = null;
 
 export function registerItemHooks(hooks: NonNullable<typeof _itemHooks>): void {
@@ -196,7 +199,7 @@ async function _triggerHtml5Crossfade(): Promise<void> {
     }
 
     const nextTrackObj = q[nextIdx];
-    if (!nextTrackObj) return;
+    if (!nextTrackObj || isQueuedEpisode(nextTrackObj)) return;
     _ensureNumericId(nextTrackObj);
 
     const settings = get(appSettings);
@@ -304,6 +307,29 @@ function _stopAtQueueEnd(): void {
     broadcastState(true);
 }
 
+/** What Auralis says follows plays, whatever Autoplay says, else a song of the library's if it is on. */
+function _queueRanOut(): void {
+    const failed = _skippingFromError;
+    _skippingFromError = false;
+    if (_sleepTimerCheck?.()) {
+        _stopAtQueueEnd();
+        _sleepTimerExpire?.().catch(console.error);
+        return;
+    }
+    const follows = _itemHooks?.ended(failed);
+    if (follows) {
+        const ended = _currentSessionId;
+        isTrackLoading.set(true);
+        void follows.then((plays) => {
+            if (!plays && ended === _currentSessionId) _stopAtQueueEnd();
+        });
+    } else if (get(appSettings).autoplay) {
+        playRandomFromLibrary();
+    } else {
+        _stopAtQueueEnd();
+    }
+}
+
 registerPlayerDirectiveHandler((directive: PlayerDirective) => {
     if (directive.type === 'QueueExhausted') {
         const lastTrack = get(currentTrack);
@@ -311,12 +337,7 @@ registerPlayerDirectiveHandler((directive: PlayerDirective) => {
 
         // player.rs has no library/DB access
         // so autoplay from library fallback stays here
-        const settings = get(appSettings);
-        if (settings.autoplay) {
-            playRandomFromLibrary();
-        } else {
-            _stopAtQueueEnd();
-        }
+        _queueRanOut();
         return;
     }
 
@@ -903,7 +924,13 @@ export async function playTrack(
                 throw new Error(`Failed to get Subsonic stream URL: ${err instanceof Error ? err.message : String(err)}`);
             }
         }
-        if (audioPath && (skipLocalSrc || !track.local_src)) audioPath = auralisStreamUrl(audioPath);
+        if (_itemHooks && isQueuedEpisode(track)) {
+            const from = await _itemHooks.reached(track);
+            if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+            audioPath = from.url;
+            startTime ||= from.at;
+            currentTime.set(startTime);
+        } else if (audioPath && (skipLocalSrc || !track.local_src)) audioPath = auralisStreamUrl(audioPath);
         if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
 
         // Resolve server tracks before checking/preparing backends
@@ -1578,10 +1605,8 @@ function playNext(): void {
         if (nextIdx !== null && q[nextIdx]) {
             queueIndex.set(nextIdx);
             playTrack(q[nextIdx], false, 0, 'next').catch(console.error);
-        } else if (settings.autoplay) {
-            playRandomFromLibrary();
         } else {
-            _stopAtQueueEnd();
+            _queueRanOut();
         }
         return;
     }
@@ -1596,10 +1621,6 @@ function playNext(): void {
 }
 
 function playRandomFromLibrary(): void {
-    if (_itemHooks?.ended()) {
-        _stopAtQueueEnd();
-        return;
-    }
     const allTracks = get(libraryTracks);
     if (allTracks.length === 0) {
         isPlaying.set(false);
@@ -1976,10 +1997,8 @@ export function handleTrackEnd(): void {
         if (nextIdx !== null && q[nextIdx]) {
             queueIndex.set(nextIdx);
             playTrack(q[nextIdx], false, 0, 'next').catch(console.error);
-        } else if (get(appSettings).autoplay) {
-            playRandomFromLibrary();
         } else {
-            _stopAtQueueEnd();
+            _queueRanOut();
         }
         return;
     }
@@ -2055,7 +2074,8 @@ export function _schedulePreload(): void {
     if (nextIdx === null || nextIdx >= q.length) return;
 
     const nextTrackObj = q[nextIdx];
-    if (!nextTrackObj) return;
+    // Where a queued episode starts is known only once it is reached.
+    if (!nextTrackObj || isQueuedEpisode(nextTrackObj)) return;
 
     if (!isStreaming(nextTrackObj)) {
         const nextPath = nextTrackObj.local_src || nextTrackObj.path;
@@ -2209,7 +2229,7 @@ async function _scheduleHtml5Preload(): Promise<void> {
     if (nextIdx === null || nextIdx >= q.length) return;
 
     const nextTrackObj = q[nextIdx];
-    if (!nextTrackObj) return;
+    if (!nextTrackObj || isQueuedEpisode(nextTrackObj)) return;
     _ensureNumericId(nextTrackObj);
 
     // prefer a full stream resolved earlier this session over the persisted preview path
