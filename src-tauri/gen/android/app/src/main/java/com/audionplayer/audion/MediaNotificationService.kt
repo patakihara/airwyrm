@@ -127,6 +127,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 if (wakeLock?.isHeld == false) {
                     wakeLock?.acquire()
                 }
+                keepPageAwake()
             } else {
                 if (wakeLock?.isHeld == true) {
                     wakeLock?.release()
@@ -135,6 +136,15 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         } catch (e: Exception) {
             Log.w(TAG, "Failed to update WakeLock", e)
         }
+    }
+
+    /**
+     * The page decides what plays once the queue ran out. Leaving the app while paused puts it to sleep, and
+     * MainActivity.onPause only keeps it up when something played then: playing on from here has to wake it.
+     */
+    private fun keepPageAwake() {
+        webViewRef?.onResume()
+        webViewRef?.resumeTimers()
     }
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->

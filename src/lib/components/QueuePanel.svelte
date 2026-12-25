@@ -974,7 +974,6 @@
         will-change: transform;
         display: flex;
         flex-direction: column;
-        gap: var(--spacing-xs);
     }
 
     .queue-track {

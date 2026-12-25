@@ -38,7 +38,8 @@
 {/if}
 
 <style>
-  section { flex-shrink: 0; }
+  section { flex: 0 1 auto; min-height: 108px; margin-top: var(--spacing-md); overflow-y: auto; }
+  :global(.layout-mobile) section { flex-shrink: 0; }
   h4 { margin: 0 0 var(--spacing-sm); color: var(--text-subdued); font-size: 0.6875rem; font-weight: var(--font-weight-bold); letter-spacing: 0.1em; text-transform: uppercase; }
   ul { margin: 0; padding: 0; list-style: none; }
   li { border-radius: var(--radius-md); -webkit-touch-callout: none; }
@@ -48,5 +49,5 @@
   .words { display: flex; flex: 1; flex-direction: column; min-width: 0; }
   .title, small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .title { font-size: var(--font-size-base); font-weight: var(--font-weight-medium); }
-  small { color: var(--text-secondary); font-size: var(--font-size-xs); }
+  small { color: var(--text-secondary); font-size: var(--font-size-sm); }
 </style>
