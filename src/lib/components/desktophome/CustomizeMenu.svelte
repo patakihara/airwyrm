@@ -42,6 +42,8 @@
             case 'continue': return $_('home.sections.continue');
             case 'upNext': return $_('home.sections.upNext');
             case 'quickPicks': return $_('home.sections.quickPicks');
+            case 'features1': case 'features2': case 'features3':
+                return $_('home.sections.features', { values: { n: id.slice(-1) } });
             case 'because': return $_('home.sections.because');
             case 'newAlbums': return $_('home.sections.newAlbums');
             case 'moreBooks': return $_('home.sections.moreBooks');

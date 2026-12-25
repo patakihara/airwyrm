@@ -281,8 +281,18 @@ export interface PickShelf {
     shows: (FoundShow & { because: Why })[];
 }
 
-/** The shelves, and the order of Home's rows. */
-export const recommended = () => read<{ shelves: PickShelf[]; rows: string[] }>('/api/feed/shelves');
+/** A book the library lacks, with what there is to tell of it. `released` is null where only its `year` is known. */
+export type Feature = FoundBook & { because: Why; description: string; released: string | null; duration: number };
+
+/** The shelves, the books to feature, and the order of Home's rows. An older server features none. */
+export const recommended = () => read<{ shelves: PickShelf[]; features?: Feature[]; rows: string[] }>('/api/feed/shelves');
+
+/** An album, a book or a podcast that was played; `ref` is null for an album the library lacks. */
+export interface HomeCard {
+    ref: MediaRef | null; kind: 'album' | 'book' | 'show'; title: string; sub: string | null; art: string | null; progress: number | null;
+}
+/** What was played last and most lately, and what was left. */
+export const home = () => read<{ quick: HomeCard[]; forgotten: HomeCard[] }>('/api/feed/home');
 
 export type TopPeriod = 'halfYear' | 'all';
 /** A song played much; `ref` is null when it was found nowhere. */

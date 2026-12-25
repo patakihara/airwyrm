@@ -64,7 +64,6 @@
     import {
         getCachedCharts,
         getHomeGreetingKey,
-        selectQuickPlayAlbums,
         dedupeRecentlyAddedAlbums,
     } from "$lib/stores/home";
     import type { ChartData, AudionApiTrack } from "$lib/api/audion-api";
@@ -78,8 +77,10 @@
     import { refKey, session, startSignIn, type Card } from "$lib/auralis/api";
     import { playingKey } from "$lib/auralis/play";
     import { books, following, itemMenu, playCard, podcasts, underWay } from "$lib/auralis/spoken";
-    import { actionIcon, actionWords, isSection, loadPicks, picks, shelfTitle, whyWords, type Shelf } from "$lib/auralis/picks";
+    import { actionIcon, actionWords, features, isFeatures, isSection, loadPicks, picks, shelfTitle, whyWords, type Shelf } from "$lib/auralis/picks";
+    import { forgotten, loadHome, quick, tileIcon, tileWords, type Tile } from "$lib/auralis/home";
     import Cover from "$lib/auralis/Cover.svelte";
+    import Features from "$lib/auralis/Features.svelte";
     import HomeNotice from "$lib/auralis/HomeNotice.svelte";
     import NewMark from "$lib/auralis/NewMark.svelte";
     import SongRows from "$lib/auralis/SongRows.svelte";
@@ -101,10 +102,12 @@
         if (document.hidden) return;
         void loadPicks();
         void loadTop();
+        void loadHome();
     };
 
     onMount(async () => {
         void loadPicks();
+        void loadHome();
         loadActivityData();
         try {
             charts = await getCachedCharts();
@@ -119,8 +122,9 @@
     $: pausedAlbumId = !playing ? playingAlbumId : null;
     $: pausedTrackId = !playing ? playingTrackId : null;
 
-    $: quickPlayAlbums = selectQuickPlayAlbums($topAlbums, $albums, 6);
-    $: displayAddedAlbums = dedupeRecentlyAddedAlbums($recentlyAddedAlbums, quickPlayAlbums);
+    $: displayAddedAlbums = dedupeRecentlyAddedAlbums($recentlyAddedAlbums, $quick.flatMap(({ album }) => album ?? []));
+    // What was left long ago is in Jump Back In.
+    $: begun = $underWay.filter(({ ref }) => !$forgotten?.some(({ key }) => key === refKey(ref)));
     $: topTrackList = $topTracks.map((t) => t.track);
 
     $: pinnedAlbums = $pinnedItems.albums
@@ -193,6 +197,18 @@
         } catch (err) {
             console.error("Failed to play album:", err);
         }
+    }
+
+    function playTile({ album, card, here, open }: Tile) {
+        if (album) void playAlbum(album);
+        else if (here) togglePlay();
+        else if (card) void playCard(card);
+        else open();
+    }
+
+    function openTileMenu({ album, card }: Tile, x: number, y: number) {
+        if (album) openAlbumMenu(album, x, y);
+        else if (card) openCardMenu(card, x, y);
     }
 
     async function playPlaylist(playlist: Playlist) {
@@ -388,6 +404,48 @@
                         </div>
                         <span class="card-title truncate-text" class:accent={here}>{card.title}</span>
                         <span class="card-subtitle truncate-text">{card.sub ?? ""}</span>
+                    </div>
+                {/each}
+            </div>
+        </section>
+    {/if}
+{/snippet}
+
+<!-- Albums, books and podcasts together -->
+{#snippet tileShelf(title: string, tiles: Tile[])}
+    {#if tiles.length > 0}
+        <section class="carousel-section">
+            <h2 class="section-title">{title}</h2>
+            <div class="carousel-container">
+                {#each tiles as tile (tile.key)}
+                    {@const art = tile.album && getAlbumArt(tile.album)}
+                    <div
+                        class="spotify-card"
+                        role="button"
+                        tabindex="0"
+                        aria-label={tile.title}
+                        use:longpress={{ onLongPress: ({ clientX, clientY }) => openTileMenu(tile, clientX, clientY) }}
+                        on:click={(e) => handleContainerClick(e, tile.open)}
+                        on:keydown={(e) => handleKeydown(e, tile.open)}
+                    >
+                        <div class="card-art">
+                            {#if art}
+                                <img src={art} alt="" loading="lazy" decoding="async" />
+                            {:else}
+                                <Cover art={tile.art} kind={tile.kind} progress={tile.progress} />
+                            {/if}
+                            <button
+                                type="button"
+                                class="card-play-btn"
+                                class:active={tile.here}
+                                aria-label={tileWords(tile, playing, $_)}
+                                on:click|stopPropagation={() => playTile(tile)}
+                            >
+                                <Icon name={tileIcon(tile, playing)} size={18} />
+                            </button>
+                        </div>
+                        <span class="card-title truncate-text" class:accent={tile.here}>{tile.title}</span>
+                        <span class="card-subtitle truncate-text">{tile.sub ?? $_(`auralis.${tile.kind === "show" ? "podcast" : tile.kind === "book" ? "audiobook" : "album"}`)}</span>
                     </div>
                 {/each}
             </div>
@@ -666,51 +724,51 @@
                         </section>
                     {/if}
                 {:else if section.id === "quickplay"}
-                    {#if quickPlayAlbums.length > 0}
+                    {#if $quick.length > 0}
                         <div class="quick-play-grid">
-                            {#each quickPlayAlbums as album (album.id)}
-                                {@const isNowPlaying = playingAlbumId === album.id && playing}
-                                {@const isPaused = pausedAlbumId === album.id}
+                            {#each $quick as tile (tile.key)}
+                                {@const isNowPlaying = tile.here && playing}
+                                {@const art = tile.album && getAlbumArt(tile.album)}
                                 <div
                                     class="quick-play-card"
                                     class:now-playing={isNowPlaying}
-                                    class:paused={isPaused}
+                                    class:paused={tile.here && !playing}
                                     role="button"
                                     tabindex="0"
-                                    aria-label={album.name}
+                                    aria-label={tile.title}
                                     use:longpress={{
-                                        onLongPress: ({ clientX, clientY }) => openAlbumMenu(album, clientX, clientY),
+                                        onLongPress: ({ clientX, clientY }) => openTileMenu(tile, clientX, clientY),
                                     }}
-                                    on:click={(e) => handleContainerClick(e, () => goToAlbumDetail(album.id))}
-                                    on:keydown={(e) => handleKeydown(e, () => goToAlbumDetail(album.id))}
+                                    on:click={(e) => handleContainerClick(e, tile.open)}
+                                    on:keydown={(e) => handleKeydown(e, tile.open)}
                                 >
                                     <button
                                         type="button"
                                         class="quick-play-art"
-                                        style:view-transition-name={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : "none"}
-                                        aria-label={isNowPlaying ? $_("common.pause") : $_("common.play")}
-                                        on:click|stopPropagation={() => playAlbum(album)}
+                                        style:view-transition-name={tile.album && $activeHeroKey === `album:${tile.album.id}` ? "active-hero-art" : "none"}
+                                        aria-label={tileWords(tile, playing, $_)}
+                                        on:click|stopPropagation={() => playTile(tile)}
                                     >
-                                        {#if getAlbumArt(album)}
-                                            <img src={getAlbumArt(album)} alt={album.name} loading="lazy" decoding="async" />
+                                        {#if art}
+                                            <img src={art} alt="" loading="lazy" decoding="async" />
                                         {:else}
-                                            <div class="art-placeholder-sm">
-                                                <Icon name="disc" size={16} />
-                                            </div>
+                                            <Cover art={tile.art} kind={tile.kind} size={16} progress={tile.progress} />
                                         {/if}
-                                        <span class="quick-play-overlay" class:visible={isNowPlaying || isPaused} aria-hidden="true">
-                                            <Icon name={isNowPlaying ? "pause" : "play"} size={14} />
+                                        <span class="quick-play-overlay" class:visible={tile.here} aria-hidden="true">
+                                            <Icon name={tileIcon(tile, playing)} size={14} />
                                         </span>
                                     </button>
-                                    <span class="quick-play-name truncate-text" class:accent={isNowPlaying || isPaused}>
-                                        {album.name}
+                                    <span class="quick-play-name truncate-text" class:accent={tile.here}>
+                                        {tile.title}
                                     </span>
                                 </div>
                             {/each}
                         </div>
                     {/if}
                 {:else if section.id === "recent"}
-                    {#if $recentlyPlayed.length > 0}
+                    {#if $forgotten}
+                        {@render tileShelf($_("home.jumpBackIn"), $forgotten)}
+                    {:else if !$session.signed_in && $recentlyPlayed.length > 0}
                         <section class="carousel-section wide-cards">
                             <h2 class="section-title">{$_("home.jumpBackIn")}</h2>
                             <div class="carousel-container">
@@ -759,11 +817,11 @@
                         </section>
                     {/if}
                 {:else if section.id === "continue"}
-                    {#if $underWay.length > 0 || $continueListening.length > 0}
+                    {#if begun.length > 0 || $continueListening.length > 0}
                         <section class="carousel-section wide-cards">
                             <h2 class="section-title">{$_("home.continueListening")}</h2>
                             <div class="carousel-container">
-                                {#each $underWay as card (refKey(card.ref))}
+                                {#each begun as card (refKey(card.ref))}
                                     {@const key = refKey(card.ref)}
                                     {@const here = $playingKey === key}
                                     <div
@@ -825,6 +883,8 @@
                     {/if}
                 {:else if section.id === "upNext"}
                     {@render cardShelf($_("auralis.upNext"), $following)}
+                {:else if isFeatures(section.id)}
+                    <Features books={$features[section.id]} />
                 {:else if isSection(section.id)}
                     {#each $picks.filter((shelf) => shelf.section === section.id) as shelf (shelf.key)}
                         {@render pickShelf(shelf)}

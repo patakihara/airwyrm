@@ -45,7 +45,6 @@
     import {
         getCachedCharts,
         getHomeGreetingKey,
-        selectQuickPlayAlbums,
         dedupeRecentlyAddedAlbums,
     } from "$lib/stores/home";
     import { _, locale } from "svelte-i18n";
@@ -63,8 +62,10 @@
     import { refKey, session, startSignIn, type Card } from "$lib/auralis/api";
     import { playingKey } from "$lib/auralis/play";
     import { books, following, itemMenu, playCard, podcasts, underWay } from "$lib/auralis/spoken";
-    import { actionIcon, actionWords, isSection, loadPicks, picks, shelfTitle, whyWords, type Shelf } from '$lib/auralis/picks';
+    import { actionIcon, actionWords, features, isFeatures, isSection, loadPicks, picks, shelfTitle, whyWords, type Shelf } from '$lib/auralis/picks';
+    import { forgotten, loadHome, quick, tileIcon, tileWords, type Tile } from "$lib/auralis/home";
     import Cover from "$lib/auralis/Cover.svelte";
+    import Features from "$lib/auralis/Features.svelte";
     import HomeNotice from '$lib/auralis/HomeNotice.svelte';
     import NewMark from '$lib/auralis/NewMark.svelte';
     import SongRows from '$lib/auralis/SongRows.svelte';
@@ -91,6 +92,7 @@
 
     onMount(async () => {
         void loadPicks();
+        void loadHome();
         loadActivityData();
         const saved = getScroll("home");
         if (saved > 0 && homeEl) {
@@ -112,8 +114,9 @@
     $: pausedTrackId = !playing ? playingTrackId : null;
 
     // Derived lists
-    $: quickPlayAlbums = selectQuickPlayAlbums($topAlbums, $libraryAlbums, 6);
-    $: displayAddedAlbums = dedupeRecentlyAddedAlbums($recentlyAddedAlbums, quickPlayAlbums);
+    $: displayAddedAlbums = dedupeRecentlyAddedAlbums($recentlyAddedAlbums, $quick.flatMap(({ album }) => album ?? []));
+    // What was left long ago is in Jump Back In.
+    $: begun = $underWay.filter(({ ref }) => !$forgotten?.some(({ key }) => key === refKey(ref)));
     $: isLibraryEmpty = $libraryTracks.length === 0 && $libraryAlbums.length === 0 && !$session.signed_in;
 
     $: topTrackList = $topTracks.map((t) => t.track);
@@ -207,6 +210,19 @@
         } catch (err) {
             console.error("Failed to play album:", err);
         }
+    }
+
+    function playTile({ album, card, here, open }: Tile) {
+        if (album) void playAlbum(album);
+        else if (here) togglePlay();
+        else if (card) void playCard(card);
+        else open();
+    }
+
+    function tileMenu({ album, card }: Tile, e: MouseEvent) {
+        if (album) return albumContextMenu(album, e);
+        e.preventDefault();
+        if (card) contextMenu.set({ visible: true, x: e.clientX, y: e.clientY, items: itemMenu(card, $_) });
     }
 
     function playRecentTrack(track: Track, index: number) {
@@ -334,6 +350,45 @@
     {/if}
 {/snippet}
 
+<!-- Albums, books and podcasts together -->
+{#snippet tileShelf(title: string, tiles: Tile[])}
+    {#if tiles.length > 0}
+        <section class="home-section">
+            <h2 class="section-title">{title}</h2>
+            <div class="carousel-row">
+                {#each tiles as tile (tile.key)}
+                    {@const art = tile.album && getAlbumCoverFromTracks(tile.album.id)}
+                    <!-- svelte-ignore a11y_no_static_element_interactions -->
+                    <div class="carousel-card-wrapper" role="listitem" on:contextmenu={(e) => tileMenu(tile, e)}>
+                        <MediaCard
+                            isNowPlaying={tile.here && playing}
+                            isPaused={tile.here && !playing}
+                            playIcon={tileIcon(tile, false)}
+                            playTooltip={tileWords(tile, false, $_)}
+                            resumeTooltip={$_('common.resume')}
+                            pauseTooltip={$_('common.pause')}
+                            primaryText={tile.title}
+                            secondaryText={tile.sub ?? $_(`auralis.${tile.kind === 'show' ? 'podcast' : tile.kind === 'book' ? 'audiobook' : 'album'}`)}
+                            ariaLabel={tile.title}
+                            on:play={() => playTile(tile)}
+                            on:pause={togglePlay}
+                            on:click={tile.open}
+                        >
+                            <svelte:fragment slot="cover">
+                                {#if art}
+                                    <img src={art} alt="" loading="lazy" decoding="async" />
+                                {:else}
+                                    <Cover art={tile.art} kind={tile.kind} progress={tile.progress} />
+                                {/if}
+                            </svelte:fragment>
+                        </MediaCard>
+                    </div>
+                {/each}
+            </div>
+        </section>
+    {/if}
+{/snippet}
+
 <!-- What the library lacks: a song plays, a book or a podcast is asked for -->
 {#snippet pickShelf(shelf: Shelf)}
     <section class="home-section">
@@ -380,6 +435,7 @@
         if (document.hidden) return;
         void loadPicks();
         void loadTop();
+        void loadHome();
     }}
 />
 
@@ -557,19 +613,12 @@
                     </section>
                 {/if}
             {:else if section.id === 'quickplay'}
-                {#if quickPlayAlbums.length > 0}
-                    <QuickPlayGrid
-                        albums={quickPlayAlbums}
-                        {playingAlbumId}
-                        {playing}
-                        {pausedAlbumId}
-                        {playAlbum}
-                        {albumContextMenu}
-                    />
-                {/if}
+                <QuickPlayGrid tiles={$quick} {playing} play={playTile} menu={tileMenu} />
             {:else if section.id === 'recent'}
                 <!-- Recently Played -->
-                {#if $recentlyPlayed.length > 0}
+                {#if $forgotten}
+                    {@render tileShelf($_('home.jumpBackIn'), $forgotten)}
+                {:else if !$session.signed_in && $recentlyPlayed.length > 0}
                     <section class="home-section">
                         <h2 class="section-title">{$_('home.jumpBackIn')}</h2>
                         <div class="carousel-row">
@@ -633,11 +682,11 @@
                 {/if}
             {:else if section.id === 'continue'}
                 <!-- Continue Listening -->
-                {#if $underWay.length > 0 || $continueListening.length > 0}
+                {#if begun.length > 0 || $continueListening.length > 0}
                     <section class="home-section">
                         <h2 class="section-title">{$_('home.continueListening')}</h2>
                         <div class="carousel-row">
-                            {#each $underWay as card (refKey(card.ref))}
+                            {#each begun as card (refKey(card.ref))}
                                 {@render itemCard(card)}
                             {/each}
                             {#each $continueListening.slice(0, 10) as track, i}
@@ -689,6 +738,8 @@
                 {/if}
             {:else if section.id === 'upNext'}
                 {@render cardShelf($_('auralis.upNext'), $following)}
+            {:else if isFeatures(section.id)}
+                <Features books={$features[section.id]} />
             {:else if isSection(section.id)}
                 {#each $picks.filter((shelf) => shelf.section === section.id) as shelf (shelf.key)}
                     {@render pickShelf(shelf)}

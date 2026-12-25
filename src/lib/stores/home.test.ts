@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { Album, AlbumWithCount } from "$lib/api/tauri";
+import type { Album } from "$lib/api/tauri";
 import type { ChartData } from "$lib/api/audion-api";
 
 vi.mock("$lib/api/audion-api", () => ({
@@ -12,7 +12,6 @@ import {
     clearChartsCache,
     getHomeGreetingKey,
     formatListeningTime,
-    selectQuickPlayAlbums,
     dedupeRecentlyAddedAlbums,
 } from "./home";
 
@@ -41,16 +40,6 @@ describe("home helpers", () => {
         expect(formatListeningTime(45 * 60)).toBe("45m");
         expect(formatListeningTime(120 * 60)).toBe("2h");
         expect(formatListeningTime(135 * 60)).toBe("2h 15m");
-    });
-
-    it("selects unique quick play albums prioritizing topAlbums", () => {
-        const top: AlbumWithCount[] = [
-            { album: makeAlbum(10), play_count: 8 },
-            { album: makeAlbum(20), play_count: 5 },
-        ];
-        const library = [makeAlbum(1), makeAlbum(10), makeAlbum(2), makeAlbum(3), makeAlbum(4), makeAlbum(5)];
-        const result = selectQuickPlayAlbums(top, library, 6);
-        expect(result.map((a) => a.id)).toEqual([10, 20, 1, 2, 3, 4]);
     });
 
     it("deduplicates recently added albums against quick play when extras exist", () => {

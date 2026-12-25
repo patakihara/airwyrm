@@ -7,8 +7,9 @@ import type { Track } from '$lib/api/tauri';
 import { playTracks } from '$lib/stores/player';
 import { setHomeRows } from '$lib/stores/homeLayout';
 import { goToDiscover, goToItem, goToOutsideAlbum, goToRequests, goToShow } from '$lib/stores/view';
-import { artUrl, recommended, refKey, session, type PickShelf, type RequestRef, type SearchAnswer, type Why } from './api';
+import { artUrl, recommended, refKey, session, type Feature, type PickShelf, type Request, type RequestRef, type SearchAnswer, type Why } from './api';
 import { askFor, made, outside, rowOf, rowWords, type Outside } from './found';
+import { day, length, words } from './format';
 import { kept } from './kept';
 import { songTrack } from './provider';
 import { asked as underWay } from './requests';
@@ -31,8 +32,9 @@ export interface Pick {
 
 /** The server's rows, as Home's sections name them. */
 const ROWS: Record<string, string> = {
-    pinned: 'pinned', quickPlay: 'quickplay', recent: 'recent', continue: 'continue', 'quick-picks': 'quickPicks', because: 'because',
+    pinned: 'pinned', quickPlay: 'quickplay', forgotten: 'recent', continue: 'continue', 'quick-picks': 'quickPicks', because: 'because',
     topSongs: 'topTracks', albums: 'newAlbums', topAlbums: 'topAlbums', upNext: 'upNext', added: 'added',
+    features1: 'features1', features2: 'features2', features3: 'features3',
     ownBooks: 'audiobooks', ownShows: 'podcasts', books: 'moreBooks', podcasts: 'morePodcasts', lucky: 'lucky',
 };
 const SHELVES = ['quickPicks', 'because', 'newAlbums', 'moreBooks', 'morePodcasts', 'lucky'] as const;
@@ -55,16 +57,16 @@ export interface Shelf {
 
 const HOUR = 3_600_000;
 const feed = kept('recommendations', HOUR, async () => {
-    const { shelves, rows } = await recommended();
+    const { shelves, features = [], rows } = await recommended();
     setHomeRows(rows.flatMap((row) => ROWS[row] ?? []));
-    return shelves;
+    return { shelves, features };
 });
 /** Reads the shelves, unless they were read within the hour and nothing `changed` since. */
 export const loadPicks = feed.load;
 
 /** What there is to say of the shelves, when there are none to show and it is known why. */
 export const missing = derived([session, feed.value, feed.going], ([s, all, going]): 'empty' | 'failed' | null =>
-    !s.signed_in || all?.length || going === 'loading' ? null : going === 'ready' ? 'empty' : 'failed');
+    !s.signed_in || all?.shelves.length || all?.features.length || going === 'loading' ? null : going === 'ready' ? 'empty' : 'failed');
 
 // A request that leaves the list is done or cancelled: what arrived is no longer for asking.
 let before = 0;
@@ -96,24 +98,27 @@ const KINDS = { albums: 'album', books: 'book', podcasts: 'show' } as const;
 const openAlbum = ({ title, art, ref: { target } }: { title: string; art: string | null; ref: RequestRef }) =>
     goToOutsideAlbum({ id: target.ids.youtubeAlbumId ?? target.ids.mbid, title, artist: target.creator ?? '', cover_url: artUrl(art) ?? undefined });
 
-export const picks = derived([feed.value, underWay, made], ([all, list, mine]): Shelf[] =>
-    (all ?? []).filter((shelf) => ROWS[shelf.id]).map((shelf) => {
-        const asked = (which: Outside): Pick[] => {
-            const from = which === 'albums' ? shelf.albums : which === 'books' ? shelf.books : shelf.shows;
-            const found = { albums: shelf.albums, books: shelf.books, podcasts: shelf.shows } as unknown as SearchAnswer;
-            return outside(which, found, list, mine).map((row, i) => {
-                const going = !!row.status && row.status !== 'failed';
-                const { item } = row;
-                return {
-                    key: rowOf(row.ref), kind: KINDS[which], title: row.title, art: row.art,
-                    sub: row.ref.target.creator ?? '', why: from[i].because,
-                    status: rowWords(row),
-                    act: going ? 'watch' : 'ask',
-                    go: () => (!going ? askForPick(row.ref) : row.show ? goToShow(row.show) : goToRequests()),
-                    open: () => (item ? goToItem(refKey(item)) : which === 'albums' ? openAlbum(row) : row.show ? goToShow(row.show) : goToDiscover(row.title)),
-                };
-            });
+/** The picks that are asked for, with how their requests stand. */
+function asking(which: Outside, from: Partial<PickShelf>, list: Request[] | null, mine: Record<string, string>): Pick[] {
+    const { albums = [], books = [], shows = [] } = from;
+    const all = which === 'albums' ? albums : which === 'books' ? books : shows;
+    return outside(which, { albums, books, podcasts: shows } as unknown as SearchAnswer, list, mine).map((row, i) => {
+        const going = !!row.status && row.status !== 'failed';
+        const { item } = row;
+        return {
+            key: rowOf(row.ref), kind: KINDS[which], title: row.title, art: row.art,
+            sub: row.ref.target.creator ?? '', why: all[i].because,
+            status: rowWords(row),
+            act: going ? 'watch' : 'ask',
+            go: () => (!going ? askForPick(row.ref) : row.show ? goToShow(row.show) : goToRequests()),
+            open: () => (item ? goToItem(refKey(item)) : which === 'albums' ? openAlbum(row) : row.show ? goToShow(row.show) : goToDiscover(row.title)),
         };
+    });
+}
+
+export const picks = derived([feed.value, underWay, made], ([all, list, mine]): Shelf[] =>
+    (all?.shelves ?? []).filter((shelf) => ROWS[shelf.id]).map((shelf) => {
+        const asked = (which: Outside) => asking(which, shelf, list, mine);
         const others = [...asked('albums'), ...asked('books'), ...asked('podcasts')];
         return {
             key: `${shelf.id} ${shelf.because?.title ?? ''}`, section: sectionOf(shelf), because: shelf.because,
@@ -121,6 +126,34 @@ export const picks = derived([feed.value, underWay, made], ([all, list, mine]): 
         };
     }),
 );
+
+export interface Featured extends Pick {
+    /** Who it is by, when it came out and how long it is. */
+    line: string;
+    description: string;
+}
+
+/** `2024-03-12` as its day here, whatever the time zone. */
+const dayOf = (date: string) => day(new Date(`${date}T12:00`).getTime());
+
+const featured = derived([feed.value, underWay, made], ([all, list, mine]): Featured[] => {
+    const books: Feature[] = all?.features ?? [];
+    return asking('books', { books }, list, mine).map((pick, i) => {
+        const { author, released, year, duration, description } = books[i];
+        return {
+            ...pick,
+            // Its paragraphs follow each other in the two lines there are.
+            description: words(description.replace(/<\/p>|<br\s*\/?>/gi, '$& ')),
+            line: [author, released ? dayOf(released) : year, length(duration)].filter(Boolean).join(' • '),
+        };
+    });
+});
+
+/** Home's rows of books to feature, two in each. */
+const FEATURES = ['features1', 'features2', 'features3'];
+export const isFeatures = (id: string) => FEATURES.includes(id);
+export const features = derived(featured, (all): Record<string, Featured[]> =>
+    Object.fromEntries(FEATURES.map((id, i) => [id, all.slice(i * 2, i * 2 + 2)])));
 
 type Translate = (key: string, options?: { values?: Record<string, string> }) => string;
 

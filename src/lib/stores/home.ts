@@ -1,5 +1,5 @@
 import { fetchAllLatestCharts, type ChartData } from '$lib/api/audion-api';
-import type { Album, AlbumWithCount } from '$lib/api/tauri';
+import type { Album } from '$lib/api/tauri';
 
 const CHART_CACHE_TTL_MS = 10 * 60 * 1000;
 
@@ -60,37 +60,6 @@ export function formatListeningTime(totalSeconds: number): string {
     const hours = Math.floor(totalMinutes / 60);
     const minutes = totalMinutes % 60;
     return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
-}
-
-/**
- * Selects up to `limit` unique albums for Quick Play, prioritizing most-played
- * albums and filling any remaining slots from the library list.
- */
-export function selectQuickPlayAlbums(
-    topAlbums: AlbumWithCount[],
-    libraryAlbums: Album[],
-    limit = 6
-): Album[] {
-    const picked: Album[] = [];
-    const seen = new Set<number>();
-
-    for (const entry of topAlbums) {
-        if (picked.length >= limit) break;
-        if (entry?.album && !seen.has(entry.album.id)) {
-            seen.add(entry.album.id);
-            picked.push(entry.album);
-        }
-    }
-
-    for (const album of libraryAlbums) {
-        if (picked.length >= limit) break;
-        if (!seen.has(album.id)) {
-            seen.add(album.id);
-            picked.push(album);
-        }
-    }
-
-    return picked;
 }
 
 /**
