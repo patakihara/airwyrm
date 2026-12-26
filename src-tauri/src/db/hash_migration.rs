@@ -106,7 +106,7 @@ fn user_data_score(conn: &Connection, id: i64) -> Result<i64> {
 
 // move likes, playlist entries, plays, sync mappings and pending sync changes to the keeper before the loser goes
 // (every child table cascades on delete, so skipping this would wipe the history)
-fn merge_into(conn: &Connection, keeper: i64, loser: i64) -> Result<()> {
+pub(super) fn merge_into(conn: &Connection, keeper: i64, loser: i64) -> Result<()> {
     let album_id: Option<i64> = conn.query_row(
         "SELECT album_id FROM tracks WHERE id = ?1",
         params![loser],

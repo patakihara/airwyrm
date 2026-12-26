@@ -845,6 +845,11 @@ pub fn update_track_after_download(
     track_id: i64,
     local_path: &str,
 ) -> Result<()> {
+    // the watcher may have seen the file first, and made it a song of its own
+    let seen = "SELECT id FROM tracks WHERE path = ?1 AND id != ?2";
+    if let Some(seen) = conn.query_row(seen, params![local_path, track_id], |row| row.get(0)).optional()? {
+        super::hash_migration::merge_into(conn, track_id, seen)?;
+    }
     conn.execute(
         "UPDATE tracks SET path = ?1, local_src = ?1, source_type = 'local', listed_only = 0 WHERE id = ?2",
         params![local_path, track_id],
@@ -1126,6 +1131,26 @@ mod tests {
         assert_eq!(track.external_id.as_deref(), Some("jellyfin:a"));
         assert_eq!(track.local_src.as_deref(), Some("/music/a.flac"));
         assert_eq!(track.cover_url.as_deref(), Some("auralis-cover://jellyfin:m"));
+    }
+
+    #[test]
+    fn a_file_the_watcher_saw_before_its_download_was_noted_is_that_song() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO tracks (id, path, title, source_type, external_id)
+             VALUES (7, 'auralis://jellyfin:a', 'A', 'auralis', 'jellyfin:a')",
+            [],
+        )
+        .unwrap();
+        let file = TrackInsert { path: "/music/a.flac".into(), ..TrackInsert::default() };
+        let (seen, _) = insert_or_update_track(&conn, &file).unwrap();
+        conn.execute("INSERT INTO liked_tracks (track_id) VALUES (?1)", [seen]).unwrap();
+
+        update_track_after_download(&conn, 7, "/music/a.flac").unwrap();
+        assert_eq!(get_track_by_id(&conn, 7).unwrap().unwrap().path, "/music/a.flac");
+        assert!(get_track_by_id(&conn, seen).unwrap().is_none());
+        assert_eq!(conn.query_row("SELECT track_id FROM liked_tracks", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
     }
 
     #[test]
