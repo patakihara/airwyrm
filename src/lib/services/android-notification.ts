@@ -151,7 +151,8 @@ export async function initAndroidNotification() {
             told = null;
             // Not for the instant without one when the queue goes over to another owner.
             await new Promise((done) => setTimeout(done));
-            if (gen === trackChangeGen) window.AndroidMediaNotification?.stopNotification();
+            // At the start there may be one of something that played without the page, which is not the page's to stop.
+            if (gen === trackChangeGen && gen > 1) window.AndroidMediaNotification?.stopNotification();
             return;
         }
 

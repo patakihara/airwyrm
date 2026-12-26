@@ -25,11 +25,16 @@ const shell = { setPlayback: vi.fn(), startNotification: vi.fn(), updateNotifica
 
 beforeEach(() => vi.clearAllMocks());
 
-it('all is shown anew once Audion’s queue has the notification again, which until then had been Auralis’s', async () => {
+it('what plays as the page starts, which that does not know, keeps its notification', async () => {
     (window as Window).AndroidMediaNotification = shell;
+    await initAndroidNotification();
+    await new Promise((done) => setTimeout(done, 5));
+    expect(shell.stopNotification).not.toHaveBeenCalled();
+});
+
+it('all is shown anew once Audion’s queue has the notification again, which until then had been Auralis’s', () => {
     queueOwned.set(true);
     currentTrack.set({ id: 1, title: 'One', path: '/one.mp3' } as Track);
-    await initAndroidNotification();
     vi.clearAllMocks();
     queueOwned.set(false);
     expect(shell.setPlayback).toHaveBeenCalledWith(false, 1);

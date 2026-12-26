@@ -73,7 +73,8 @@ pub fn get_playback_and_player() -> Option<(PlaybackStateSync, PlayerStateSync)>
 // ==================================================
 
 static JVM: OnceLock<JavaVM> = OnceLock::new();
-static NOTIFICATION_CALLBACK: OnceLock<GlobalRef> = OnceLock::new();
+/// the service that is up now, a new one after each stop
+static NOTIFICATION_CALLBACK: std::sync::Mutex<Option<GlobalRef>> = std::sync::Mutex::new(None);
 
 /// Java_com_audion_app_AudionLibraryBridge_registerNotificationCallbackNative
 /// called once from MediaNotificationService.onCreate with 'this'
@@ -121,11 +122,8 @@ fn register_notification_callback_impl<'local>(
     }
     match env.new_global_ref(callback) {
         Ok(global) => {
-            if NOTIFICATION_CALLBACK.set(global).is_err() {
-                tracing::info!("[android_auto] notification callback already registered, keeping the existing one");
-            } else {
-                tracing::info!("[android_auto] notification callback registered, native->kotlin sync is live");
-            }
+            *NOTIFICATION_CALLBACK.lock().unwrap_or_else(|e| e.into_inner()) = Some(global);
+            tracing::info!("[android_auto] notification callback registered, native->kotlin sync is live");
         }
         Err(e) => {
             tracing::error!("[android_auto] failed to create global ref for notification callback: {e}");
@@ -137,7 +135,8 @@ fn register_notification_callback_impl<'local>(
 /// (this is called from worker.rs's audio thread and player.rs's actor thread)
 /// and invokes NativeNotificationCallback.onNativeAudioEvent(json) on the kotlin side
 fn notify_kotlin(json: &str) {
-    let (Some(jvm), Some(callback)) = (JVM.get(), NOTIFICATION_CALLBACK.get()) else {
+    let callback = NOTIFICATION_CALLBACK.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (Some(jvm), Some(callback)) = (JVM.get(), callback) else {
         // silent by design at debug level
         tracing::debug!("[android_auto] notify_kotlin: callback not registered yet, dropping: {json}");
         return;
@@ -749,7 +748,8 @@ pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_playTrac
                 id: t.id,
                 path: resolve_local_path(t),
                 duration_secs: t.duration.map(|d| d as f64),
-                is_streaming: matches!(t.source_type.as_deref(), Some("server" | "auralis")),
+                // a downloaded one plays on by itself when the page is not up yet
+                is_streaming: t.local_src.is_none() && matches!(t.source_type.as_deref(), Some("server" | "auralis")),
             })
             .collect();
         let (repeat, shuffle) = *LAST_REPEAT_SHUFFLE.lock().unwrap_or_else(|e| {
@@ -761,12 +761,15 @@ pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_playTrac
             index,
             repeat,
             shuffle,
-            // shuffle order isn't tracked here => reset the ordering rather
-            // than emitting a stale one
+            // shuffle order isn't tracked here => it is made anew below
             shuffled_indices: Vec::new(),
             shuffled_index: 0,
         }) {
             tracing::error!("[android_auto] failed to send PlayerCommand::SyncQueue: {e}");
+        }
+        if shuffle {
+            // makes an order, without which nothing follows
+            let _ = pl.send(PlayerCommand::SetShuffleMode(true));
         }
         if let Err(e) = pl.send(PlayerCommand::SetCurrent { index }) {
             tracing::error!("[android_auto] failed to send PlayerCommand::SetCurrent: {e}");

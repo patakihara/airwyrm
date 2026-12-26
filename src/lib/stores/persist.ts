@@ -123,8 +123,8 @@ export function initializeFromPersistedState(pendingJumpListTrackId: number | nu
     volume.set(state.volume);
     lyricsVisible.set(state.lyricsVisible);
 
-    // Restore queue and playback state
-    if (!ownsQueue() && state.queue && state.queue.length > 0) {
+    // Restore queue and playback state, unless the page goes on with what plays already
+    if (!ownsQueue() && !get(currentTrack) && state.queue && state.queue.length > 0) {
         queue.set(state.queue);
         queueIndex.set(state.queueIndex || 0);
         userQueueCount.set(state.userQueueCount || 0);

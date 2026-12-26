@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{Emitter, Manager, State};
 use tokio::sync::oneshot;
@@ -21,8 +21,9 @@ use super::rules::Luck;
 use super::shell::{self, Message, Outside, Who};
 use super::{Auralis, auralis, media_base};
 use crate::android_auto::{resolve_leaf, resolve_playback_context};
-use crate::audio::worker::AudioCommand;
-use crate::audio::{AudioEvent, PlaybackStateSync};
+use crate::audio::player::QueueMirror;
+use crate::audio::worker::{AudioCommand, Place};
+use crate::audio::{AudioEvent, PlaybackStateSync, PlayerStateSync};
 use crate::db::{Database, models::Track, queries};
 use crate::sync::SyncState;
 
@@ -562,6 +563,36 @@ pub fn auralis_queue_speeds(spoken: f32, music: f32) -> Result<(), String> {
     let mut manner = auralis()?.manner.lock().unwrap();
     *manner = Manner { spoken, music, ..*manner };
     Ok(())
+}
+
+/// What Audion's own queue plays already as the page starts, or has paused: a car may have started it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnPlays {
+    #[serde(flatten)]
+    queue: QueueMirror,
+    /// The library's of them.
+    tracks: Vec<Track>,
+    position: f64,
+    playing: bool,
+}
+
+/// None when it has nothing, or not the engine.
+#[tauri::command]
+pub async fn auralis_own_plays(app: tauri::AppHandle) -> Result<Option<OwnPlays>, String> {
+    if super::queue_plays() {
+        return Ok(None);
+    }
+    let read = tauri::async_runtime::spawn_blocking(move || {
+        let Some(Place { position, playing }) = app.state::<PlaybackStateSync>().place()? else { return Ok(None) };
+        let queue = app.state::<PlayerStateSync>().mirror()?;
+        let db = app.state::<Database>();
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        let tracks: rusqlite::Result<Vec<_>> = queue.ids.iter().map(|id| queries::get_track_by_id(&conn, *id)).collect();
+        let tracks = tracks.map_err(|e| e.to_string())?.into_iter().flatten().collect();
+        Ok(Some(OwnPlays { queue, tracks, position, playing }))
+    });
+    read.await.map_err(|e| e.to_string())?
 }
 
 /// The library's tracks for the refs `keys`, those it has.

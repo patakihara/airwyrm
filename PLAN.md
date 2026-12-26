@@ -203,6 +203,8 @@ Steps 8 and 10 wait for a yes.
   headset, a car, calls and unplugged headphones. `MediaNotificationService.kt` asks `AuralisPlayer.kt` first for each. A song
   tapped in a car plays with its album, from Audion's queue if Auralis cannot name all of it. On the desktop the page has
   the media controls.
+- **A song that a car started with the app closed is Audion's queue's,** and stays that once the app is opened: the page shows
+  it, and Auralis's queue waits until something of it, or a list, is tapped. With the app closed only what is on the phone plays.
 
 ### Downloads
 

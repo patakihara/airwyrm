@@ -208,5 +208,22 @@ export const setOutOfSight = (on: boolean) => invoke<void>('auralis_out_of_sight
 /** The network is there again. On Android the app hears of that by itself. */
 export const sayOnline = () => invoke<void>('auralis_online');
 
+/** What Audion's own queue has the engine play or has paused, by the ids of its tracks. */
+export interface OwnPlays {
+    ids: number[];
+    index: number;
+    repeat: 'off' | 'all' | 'one';
+    shuffle: boolean;
+    shuffledIndices: number[];
+    shuffledIndex: number;
+    /** Those the library has. */
+    tracks: Track[];
+    position: number;
+    playing: boolean;
+}
+
+/** That, or null when it has nothing, or not the engine. */
+export const ownPlays = () => invoke<OwnPlays | null>('auralis_own_plays');
+
 /** The library's own tracks for these refs, those it has. */
 export const libraryTracks = (keys: string[]) => invoke<Track[]>('auralis_queue_tracks', { keys });

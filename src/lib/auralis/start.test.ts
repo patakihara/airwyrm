@@ -16,6 +16,8 @@ const { rust, kept } = vi.hoisted(() => {
         kept,
         rust: {
             status: {} as Record<string, unknown>, now: null as unknown, did: [] as unknown[], engine: null as string[] | null,
+            /** What Audion's own queue plays already. */
+            own: null as unknown,
             tell: (_: { payload: unknown }) => {},
         },
     };
@@ -26,6 +28,8 @@ vi.mock('@tauri-apps/api/core', () => ({
         if (command === 'player_sync_queue') rust.engine = given!.tracks!.map((track) => track.path);
         if (command === 'auralis_status') return rust.status;
         if (command === 'auralis_queue_now') return rust.now;
+        if (command === 'auralis_own_plays') return rust.own;
+        if (/^audio_(play|pause|resume|stop)$/.test(command)) rust.did.push(command);
         if (command === 'auralis_queue') rust.did.push(given!.tap);
         if (command === 'auralis_queue_aside') rust.did.push(`aside, ${given!.clear ? 'cleared' : 'kept'}`);
         return command === 'auralis_queue_tracks' ? [] : null;
@@ -91,7 +95,7 @@ async function starts(saved: object | null, owner?: string, more: object = {}) {
 beforeEach(() => {
     vi.stubGlobal('window', { __TAURI_INTERNALS__: {}, addEventListener: () => {} });
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    Object.assign(rust, { now: null, did: [], engine: null });
+    Object.assign(rust, { now: null, did: [], engine: null, own: null });
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -109,6 +113,56 @@ it('the phone’s own is the phone’s still, paused where it was, and Auralis�
     expect(rust.engine).toHaveLength(2);
     await app.tells(theirs);
     expect([app.owner(), app.shows()[1], app.marked()]).toEqual(['own', 's2', 'own']);
+});
+
+describe('a song that a car started before the page was there', () => {
+    const mine = (id: string) => ({ ...song(id), local_src: `/music/${id}.mp3` });
+    const own = (more: object = {}) => ({
+        ids: [1, 2, 3], index: 1, repeat: 'all', shuffle: false, shuffledIndices: [], shuffledIndex: 0,
+        tracks: [mine('s1'), mine('s2'), mine('s3')], position: 31, playing: true, ...more,
+    });
+
+    it.each([['auralis', state([])], ['own', state([song('s8'), song('s9')])], [undefined, state([song('s8'), song('s9')])]])(
+        'plays on from the phone’s own queue, with Auralis’s aside, when that was %s before', async (owner, saved) => {
+            rust.now = theirs;
+            rust.own = own();
+            const app = await starts(saved, owner);
+            expect([app.owner(), app.shows(), app.marked()]).toEqual(['own', [['s1', 's2', 's3'], 's2', true], 'own']);
+            expect([get(app.player.activeBackend), get(app.player.duration), get(app.player.repeat)]).toEqual(['native', 200, 'all']);
+            expect(get(app.player.currentTime)).toBeGreaterThanOrEqual(31);
+            expect(get(app.player.volume)).toBe(0.5);
+            expect(rust.engine).toEqual(['/music/s1.mp3', '/music/s2.mp3', '/music/s3.mp3']);
+            // Nothing is told to stop or start over.
+            await app.tells(theirs);
+            expect([app.owner(), rust.did.filter((did) => did !== 'aside, kept')]).toEqual(['own', []]);
+            await app.player.togglePlay();
+            expect([get(app.player.isPlaying), rust.did.at(-1)]).toEqual([false, 'audio_pause']);
+            // A list has Auralis's queue again.
+            app.player.playTracks([song('s4'), song('s5')], 0, { type: 'album', albumId: 5 });
+            await settled();
+            expect([app.owner(), rust.did.at(-1)]).toEqual(['auralis', expect.objectContaining({ type: 'playList', from: 0 })]);
+        });
+
+    it('and paused is there to go on', async () => {
+        rust.own = own({ playing: false });
+        const app = await starts(state([]), 'auralis');
+        expect([app.owner(), app.shows()[1], app.shows()[2], get(app.player.currentTime)]).toEqual(['own', 's2', false, 31]);
+        await app.player.togglePlay();
+        expect(rust.did.at(-1)).toBe('audio_resume');
+    });
+
+    it('is left alone when the page does not know all of it', async () => {
+        rust.own = own({ tracks: [mine('s1'), mine('s2')] });
+        rust.now = theirs;
+        const app = await starts(state([]), 'auralis');
+        expect([app.owner(), app.shows()[1], rust.did]).toEqual(['auralis', 'web', []]);
+    });
+
+    it('is there too for who has no queue on Auralis', async () => {
+        rust.own = own();
+        const app = await starts(null, undefined, { signed_in: false, owns_queue: false });
+        expect([app.owner(), app.shows()[1], app.shows()[2], app.marked(), rust.did]).toEqual(['own', 's2', true, undefined, []]);
+    });
 });
 
 describe('a server without a queue', () => {

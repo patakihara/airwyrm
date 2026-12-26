@@ -22,6 +22,8 @@ pub enum AudioCommand {
     ClearPreload,
     /// clears the preload too, unless its transition is already under way, and replies whether it is
     Settle(Sender<bool>),
+    /// replies with where it is in what it plays or has paused, without opening an output for that
+    Where(Sender<Option<Place>>),
     Pause,
     Resume,
     Stop,
@@ -44,6 +46,12 @@ pub enum AudioCommand {
     SetOutputDevice(Option<String>),
     SetCrossfadeSeconds(u32),
     TriggerCrossfade,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    pub position: f64,
+    pub playing: bool,
 }
 
 #[derive(Clone)]
@@ -395,6 +403,15 @@ impl PlaybackStateSync {
                             speed = *v;
                             continue;
                         }
+                        if let AudioCommand::Where(reply) = cmd {
+                            let place = engine_opt.as_ref().and_then(|engine| {
+                                let position = engine.position_secs()?;
+                                let ended = engine.current_info.as_ref()?.duration.is_some_and(|d| position >= d.as_secs_f64());
+                                (!ended).then(|| Place { position, playing: !engine.paused_flag.load(Ordering::Relaxed) })
+                            });
+                            let _ = reply.send(place);
+                            continue;
+                        }
 
                         if engine_opt.is_none() {
                             let mut last_err = String::new();
@@ -485,6 +502,8 @@ impl PlaybackStateSync {
                                 }
                                 let _ = reply.send(changing);
                             }
+                            // answered above
+                            AudioCommand::Where(_) => {}
                             AudioCommand::Pause => engine.pause(),
                             AudioCommand::Resume => {
                                 #[cfg(target_os = "ios")]
@@ -1058,6 +1077,13 @@ impl PlaybackStateSync {
 
     pub fn send(&self, cmd: AudioCommand) -> Result<(), String> {
         self.command_tx.send(cmd).map_err(|e| e.to_string())
+    }
+
+    /// Err when it does not answer
+    pub fn place(&self) -> Result<Option<Place>, String> {
+        let (reply, place) = crossbeam::channel::bounded(1);
+        self.send(AudioCommand::Where(reply))?;
+        place.recv_timeout(Duration::from_secs(2)).map_err(|e| e.to_string())
     }
 
     /// what audion's own queue does to playback: dropped while auralis's queue has the engine

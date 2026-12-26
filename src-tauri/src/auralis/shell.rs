@@ -175,7 +175,7 @@ pub struct Shell<O> {
     talk: mpsc::UnboundedSender<Word>,
     /// The player's `changes`, for the task to say with its answers.
     changes: Arc<AtomicU64>,
-    /// None until it was first looked.
+    /// None until it was first looked, unless Audion's queue plays then.
     owns: Option<bool>,
     aside: bool,
     passing: Option<Passing>,
@@ -244,8 +244,14 @@ pub fn way() -> (Sender<Message>, Receiver<Message>) {
     channel::unbounded()
 }
 
-/// The two that run the player: `Shell` on a thread of its own, and `Talk` as a task.
-pub fn new<O: Outside>(outside: O, dir: PathBuf, (say, inbox): (Sender<Message>, Receiver<Message>)) -> (Shell<O>, Talk) {
+/// The two that run the player: `Shell` on a thread of its own, and `Talk` as a task. Audion's queue has the engine when
+/// it `plays_already`.
+pub fn new<O: Outside>(
+    outside: O,
+    dir: PathBuf,
+    (say, inbox): (Sender<Message>, Receiver<Message>),
+    plays_already: bool,
+) -> (Shell<O>, Talk) {
     let (talk, words) = mpsc::unbounded_channel();
     let changes = Arc::new(AtomicU64::new(0));
     let online = Arc::new(Notify::new());
@@ -256,7 +262,7 @@ pub fn new<O: Outside>(outside: O, dir: PathBuf, (say, inbox): (Sender<Message>,
         inbox,
         talk,
         changes: changes.clone(),
-        owns: None,
+        owns: plays_already.then_some(false),
         aside: false,
         passing: None,
         overheard: None,
@@ -1172,9 +1178,13 @@ mod tests {
         }
 
         fn of(app: App, folder: &Folder) -> Bench {
+            Bench::taking_over(app, folder, false)
+        }
+
+        fn taking_over(app: App, folder: &Folder, own_plays: bool) -> Bench {
             let way = way();
             app.0.lock().unwrap().inbox = Some(way.0.clone());
-            let (shell, talk) = new(app.clone(), folder.0.clone(), way);
+            let (shell, talk) = new(app.clone(), folder.0.clone(), way, own_plays);
             let mut bench = Bench { app, shell, talk };
             bench.shell.look();
             bench
@@ -1699,6 +1709,24 @@ mod tests {
         assert_eq!(bench.looks(), ["not ours"]);
         bench.answers(session());
         assert_eq!(bench.taps(Tap::Play), ["ours", "stop", "loop(false)", "play a from 0"]);
+    }
+
+    #[test]
+    fn a_song_that_plays_before_this_starts_is_audion_s_until_a_tap() {
+        let folder = Folder::new();
+        let app = App::default();
+        app.is(true, Some("kara"));
+        let mut bench = Bench::taking_over(app, &folder, true);
+        assert_eq!(bench.app.done(), ["not ours"]);
+        bench.answers(session());
+        // The buttons and the engine's word are for the queue that plays, which is only heard and told of.
+        assert_eq!(bench.presses("pause"), [""; 0]);
+        assert_eq!(bench.presses("next"), [""; 0]);
+        bench.overhears("x", 1.0);
+        bench.shell.hear(Message::Overheard(None));
+        assert_eq!(bench.app.heard(), ["x for 1, playing", "x for 1, over"]);
+        assert_eq!((bench.app.done(), bench.signs()), (vec![], vec![]));
+        assert_eq!(bench.taps(Tap::Next), ["ours", "stop", "loop(false)", "play b from 0"]);
     }
 
     // ── Audion's own queue ──────────────────────────────────────────────────

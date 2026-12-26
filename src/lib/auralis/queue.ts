@@ -38,7 +38,7 @@ import { aside, bringOwnBack, dropFromAside, dropFromOwn, dropOwnAside, hold, ow
 import { chapterEnd, opening, queueOwned, registerQueueOwner, snapshot as onPage, whole, type QueueOwner } from './owner';
 import { coverPath, isCover, trackPath } from './paths';
 import {
-    handedOver, handOver, libraryTracks, onSnapshot, onTaken, readSnapshot, sayOnline, setAside, setElsewhere, setLoudness, setOutOfSight,
+    handedOver, handOver, libraryTracks, onSnapshot, onTaken, ownPlays, readSnapshot, sayOnline, setAside, setElsewhere, setLoudness, setOutOfSight,
     setSpeeds, tap, type Handed, type Page, type Repeat, type Row, type Snapshot, type Song, type Tap,
 } from './player';
 import { songTrack } from './provider';
@@ -332,9 +332,39 @@ function mark(): void {
     if (get(session).owns_queue && !kept) localStorage.setItem(OWNER, get(queueOwned) ? 'auralis' : 'own');
 }
 
-/** Has the queue be whose it was when the app ended. */
+/**
+ * Has the page go on with what Audion's own queue plays already, as when a car started it. False when there is nothing,
+ * or when it holds something the page does not know.
+ */
+async function goOnWithOwn(): Promise<boolean> {
+    const own = await ownPlays().catch((e) => console.warn('[Auralis] What plays could not be asked:', e));
+    if (!own) return false;
+    const by = new Map([...loadPersistedState().queue, ...own.tracks].map((track) => [track.id, track]));
+    const tracks = own.ids.map((id) => by.get(id));
+    const track = tracks[own.index];
+    if (!track || track.spoken || !tracks.every((track) => track !== undefined)) return false;
+    hold({
+        queue: tracks, queueIndex: own.index, userQueueCount: 0, shuffle: own.shuffle, shuffledIndices: own.shuffledIndices,
+        shuffledIndex: own.shuffledIndex, repeat: own.repeat === 'off' ? 'none' : own.repeat, playbackContext: null,
+        currentTime: own.position,
+    });
+    currentTrack.set(track);
+    duration.set(track.duration ?? 0);
+    activeBackend.set('native');
+    isPlaying.set(own.playing);
+    place(own.position);
+    void syncPlayerQueue();
+    adoptPlayback(own.playing ? Date.now() - own.position * 1000 : 0);
+    showTrack(track);
+    updateMediaSessionPlaybackState(state());
+    return true;
+}
+
+/** Has the queue be whose it was when the app ended, or whose music plays already. */
 async function startAsLeft(): Promise<void> {
+    const goesOn = await goOnWithOwn();
     if (!get(session).owns_queue) return;
+    if (goesOn) return give(true, true);
     const owner = localStorage.getItem(OWNER);
     const saved = loadPersistedState();
     if (owner !== 'own' && (owner || saved.queue.length === 0)) return give(true, false);
