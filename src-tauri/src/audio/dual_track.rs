@@ -647,7 +647,7 @@ mod tests {
         let mut saw_track_finished = false;
         while let Ok(evt) = event_rx_probe.try_recv() {
             match evt {
-                AudioEvent::StateChanged { position } if position == 0.0 => saw_loop_reset = true,
+                AudioEvent::StateChanged { position, .. } if position == 0.0 => saw_loop_reset = true,
                 AudioEvent::TrackFinished { .. } => saw_track_finished = true,
                 _ => {}
             }

@@ -846,7 +846,9 @@ pub fn update_track_after_download(
     local_path: &str,
 ) -> Result<()> {
     // the watcher may have seen the file first, and made it a song of its own
-    let seen = "SELECT id FROM tracks WHERE path = ?1 AND id != ?2";
+    // one that was downloaded is another song under the same file name, and stays itself
+    let seen = "SELECT id FROM tracks WHERE path = ?1 AND id != ?2 AND external_id IS NULL";
+    let whole = conn.unchecked_transaction()?;
     if let Some(seen) = conn.query_row(seen, params![local_path, track_id], |row| row.get(0)).optional()? {
         super::hash_migration::merge_into(conn, track_id, seen)?;
     }
@@ -854,7 +856,7 @@ pub fn update_track_after_download(
         "UPDATE tracks SET path = ?1, local_src = ?1, source_type = 'local', listed_only = 0 WHERE id = ?2",
         params![local_path, track_id],
     )?;
-    Ok(())
+    whole.commit()
 }
 
 pub fn update_track_cover_url(
@@ -1150,6 +1152,26 @@ mod tests {
         update_track_after_download(&conn, 7, "/music/a.flac").unwrap();
         assert_eq!(get_track_by_id(&conn, 7).unwrap().unwrap().path, "/music/a.flac");
         assert!(get_track_by_id(&conn, seen).unwrap().is_none());
+        assert_eq!(conn.query_row("SELECT track_id FROM liked_tracks", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
+    }
+
+    #[test]
+    fn a_download_named_as_another_takes_nothing_from_that_song() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        for (id, external) in [(7, "jellyfin:single"), (8, "jellyfin:album")] {
+            conn.execute(
+                "INSERT INTO tracks (id, path, title, source_type, external_id) VALUES (?1, 'auralis://' || ?2, 'A', 'auralis', ?2)",
+                params![id, external],
+            )
+            .unwrap();
+        }
+        update_track_after_download(&conn, 7, "/music/a.flac").unwrap();
+        conn.execute("INSERT INTO liked_tracks (track_id) VALUES (7)", []).unwrap();
+
+        assert!(update_track_after_download(&conn, 8, "/music/a.flac").is_err());
+        assert_eq!(get_track_by_id(&conn, 7).unwrap().unwrap().external_id.as_deref(), Some("jellyfin:single"));
+        assert_eq!(get_track_by_id(&conn, 8).unwrap().unwrap().path, "auralis://jellyfin:album");
         assert_eq!(conn.query_row("SELECT track_id FROM liked_tracks", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
     }
 

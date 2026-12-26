@@ -759,7 +759,8 @@ impl SymphoniaSource {
 
     fn fail(&self, message: String) -> RefillResult {
         let place = self.jumped_to.as_secs_f64() + self.frames_since_jump as f64 / self.sample_rate.get() as f64;
-        tell_failure(&self.event_tx, (self.decoded_frames > 0).then_some(place), message);
+        // not one of no sound and no jump: where it is to start may still be on its way here
+        tell_failure(&self.event_tx, &self.seek_rx, self.generation, (place > 0.0).then_some(place), message);
         RefillResult::Error
     }
 
@@ -877,13 +878,22 @@ impl SymphoniaSource {
 }
 
 /// Says that a track failed, after saying how far its sound came: the clock runs on while a stream hangs, so
-/// only the decoder knows where to go on from. `None` when it never gave a sound.
-pub(super) fn tell_failure(event_tx: &Sender<AudioEvent>, place: Option<f64>, message: String) {
-    tracing::warn!("[AUDIO] {}", message);
-    if let Some(position) = place {
-        let _ = event_tx.try_send(AudioEvent::StateChanged { position });
-    }
-    let _ = event_tx.try_send(AudioEvent::Error { message });
+/// only the decoder knows where to go on from. A jump asked for during the hang is where to go on instead.
+pub(super) fn tell_failure(
+    event_tx: &Sender<AudioEvent>,
+    seek_rx: &Receiver<Duration>,
+    generation: u64,
+    place: Option<f64>,
+    message: String,
+) {
+    tracing::warn!("[AUDIO] {} (gen {})", message, generation);
+    let place = match seek_rx.try_iter().last() {
+        // it was told to stop
+        Some(Duration::MAX) => return,
+        Some(jump) => Some(jump.as_secs_f64()),
+        None => place,
+    };
+    let _ = event_tx.try_send(AudioEvent::SourceFailed { generation, place, message });
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -912,7 +922,7 @@ impl Iterator for SymphoniaSource {
                 let secs = pos.as_secs_f64();
                 let _ = self
                     .event_tx
-                    .try_send(AudioEvent::StateChanged { position: secs });
+                    .try_send(AudioEvent::StateChanged { generation: self.generation, position: secs });
             }
             while let Ok(v) = self.repeat_one_rx.try_recv() {
                 self.repeat_one = v;
@@ -949,7 +959,7 @@ impl Iterator for SymphoniaSource {
                         self.seek(Duration::ZERO);
                         let _ = self
                             .event_tx
-                            .try_send(AudioEvent::StateChanged { position: 0.0 });
+                            .try_send(AudioEvent::StateChanged { generation: self.generation, position: 0.0 });
                         continue;
                     }
                     self.done = true;
@@ -1078,9 +1088,44 @@ mod tag_tests {
         assert_eq!(source.by_ref().take(44_100).count(), 44_100);
         source.fail("Stream I/O error".into());
         let told: Vec<_> = events.try_iter().collect();
-        let [.., AudioEvent::StateChanged { position }, AudioEvent::Error { .. }] = told[..] else { panic!("{told:?}") };
-        assert!((position - 2.5).abs() < 0.05, "{position}");
+        let [.., AudioEvent::SourceFailed { generation: 1, place: Some(place), .. }] = told[..] else { panic!("{told:?}") };
+        assert!((place - 2.5).abs() < 0.05, "{place}");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_failure_before_the_first_sound_says_where_it_was_to_start() {
+        let path = mp3_after("start", &[]);
+        let (mut source, events) = open(path.to_str().unwrap());
+        source.fail("Stream I/O error".into());
+        source.seek(Duration::from_secs(3));
+        source.fail("Stream I/O error".into());
+        let places: Vec<_> = events.try_iter().filter_map(|e| match e {
+            AudioEvent::SourceFailed { place, .. } => Some(place),
+            _ => None,
+        }).collect();
+        assert_eq!(places, [None, Some(3.0)]);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_failure_goes_on_from_a_jump_made_meanwhile_and_is_not_told_of_a_track_that_was_left() {
+        let (event_tx, events) = crossbeam::channel::unbounded();
+        let (seek_tx, seek_rx) = crossbeam::channel::unbounded();
+        let places = |events: &Receiver<AudioEvent>| -> Vec<Option<f64>> {
+            events.try_iter().map(|e| match e {
+                AudioEvent::SourceFailed { place, .. } => place,
+                other => panic!("{other:?}"),
+            }).collect()
+        };
+        for jump in [40, 90] {
+            seek_tx.send(Duration::from_secs(jump)).unwrap();
+        }
+        tell_failure(&event_tx, &seek_rx, 1, Some(12.0), "Stream I/O error".into());
+        assert_eq!(places(&events), [Some(90.0)]);
+        seek_tx.send(Duration::MAX).unwrap();
+        tell_failure(&event_tx, &seek_rx, 1, Some(12.0), "Stream I/O error".into());
+        assert!(places(&events).is_empty());
     }
 
     #[test]
@@ -1095,7 +1140,7 @@ mod tag_tests {
             .unwrap();
         assert_eq!(source.next(), None);
         let told: Vec<_> = events.try_iter().collect();
-        assert!(told.iter().any(|e| matches!(e, AudioEvent::Error { .. })), "{told:?}");
+        assert!(told.iter().any(|e| matches!(e, AudioEvent::SourceFailed { .. })), "{told:?}");
         assert!(!told.iter().any(|e| matches!(e, AudioEvent::TrackFinished { .. })), "{told:?}");
         let _ = std::fs::remove_file(path);
     }

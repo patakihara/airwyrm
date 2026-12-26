@@ -7,6 +7,7 @@ import type { Album, AlbumWithCount } from '$lib/api/tauri';
 import { currentAlbumId, currentTrack } from '$lib/stores/player';
 import { topAlbums } from '$lib/stores/activity';
 import { albums, tracks } from '$lib/stores/library';
+import { homeLayout } from '$lib/stores/homeLayout';
 import { goToAlbumDetail, goToItem } from '$lib/stores/view';
 import { byline, home, refKey, session, type Card, type HomeCard } from './api';
 import { kept } from './kept';
@@ -95,15 +96,22 @@ const now = derived([playingKey, currentAlbumId, currentTrack], ([key, album, tr
         : tile.kind === 'show' ? key !== null && [tile.title, byline(tile.title, true)].includes(track?.artist ?? null)
             : tile.card !== null && tile.key === key);
 
+/** Whether the top is made here: signed out, or the server had no answer and none is kept, as from an older one. */
+export const madeHere = derived([lists, session, feed.going], ([got, s, going]) => !got && (!s.signed_in || going === 'failed'));
+
 /** The tiles. */
-export const quick = derived([lists, session, feed.going, topAlbums, now], ([got, s, going, top, isNow]): Tile[] => {
-    const own = !s.signed_in || going === 'failed' ? top.slice(0, 6).map(({ album }: AlbumWithCount) => albumTile(album)) : [];
+export const quick = derived([lists, madeHere, topAlbums, now], ([got, here, top, isNow]): Tile[] => {
+    const own = here ? top.slice(0, 6).map(({ album }: AlbumWithCount) => albumTile(album)) : [];
     return (got?.quick ?? own).map((tile) => ({ ...tile, here: isNow(tile) }));
 });
 
 /** What was much played or begun, and then left; null when Auralis has not said. */
 export const forgotten = derived([lists, now], ([got, isNow]): Tile[] | null =>
     got && got.forgotten.map((tile) => ({ ...tile, here: isNow(tile) })));
+
+/** What was begun and is shown in Jump Back In, unless that is hidden. */
+export const inJumpBackIn = derived([lists, homeLayout], ([got, sections]) =>
+    new Set(sections.some(({ id, visible }) => id === 'recent' && visible) ? got?.forgotten.map(({ key }) => key) : []));
 
 /** What a tile's own button does: play, pause, or look for what the library lacks. */
 export const tileIcon = (tile: Tile, playing: boolean) =>

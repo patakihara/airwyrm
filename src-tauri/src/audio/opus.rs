@@ -526,7 +526,7 @@ impl Iterator for OpusSource {
                 let secs = self.jump(pos).as_secs_f64();
                 let _ = self
                     .event_tx
-                    .try_send(AudioEvent::StateChanged { position: secs });
+                    .try_send(AudioEvent::StateChanged { generation: self.generation, position: secs });
             }
             while let Ok(v) = self.repeat_one_rx.try_recv() {
                 self.repeat_one = v;
@@ -557,14 +557,14 @@ impl Iterator for OpusSource {
                     // one broken off in a jump goes on from where the jump was going
                     let at = if self.play_from > 0 { self.play_from } else { self.at };
                     let place = (at - self.pre_skip as i64) as f64 / OPUS_DECODE_RATE as f64;
-                    tell_failure(&self.event_tx, (place > 0.0).then_some(place), message);
+                    tell_failure(&self.event_tx, &self.seek_rx, self.generation, (place > 0.0).then_some(place), message);
                     return None;
                 }
                 if self.repeat_one && self.format.is_some() {
                     self.seek(Duration::ZERO);
                     let _ = self
                         .event_tx
-                        .try_send(AudioEvent::StateChanged { position: 0.0 });
+                        .try_send(AudioEvent::StateChanged { generation: self.generation, position: 0.0 });
                     continue;
                 }
                 self.done = true;
@@ -803,7 +803,7 @@ mod tests {
             loop {
                 let first = self.source.next();
                 let told = self.events.try_iter().find_map(|event| match event {
-                    AudioEvent::StateChanged { position } => Some(position),
+                    AudioEvent::StateChanged { position, .. } => Some(position),
                     _ => None,
                 });
                 if let Some(told) = told {

@@ -82,6 +82,8 @@ let _nativeStreamStarted = false;
 let _nativeErrCount = 0;
 let _autoSkipCount = 0;
 let _errorSkipCount = 0;
+/** Pause was asked for last, and not to play since: nothing still being started or tried again may sound. */
+let _pauseAsked = false;
 let _skippingFromError = false;
 /** When the native track now playing opened, or null. */
 let _openedAt: number | null = null;
@@ -782,6 +784,13 @@ async function _configureNativeStream(startTime: number, stillWanted: () => bool
     return true;
 }
 
+/** Holds what was just started when pause was pressed meanwhile, and says whether it did. */
+async function _heldPaused(): Promise<boolean> {
+    if (!_pauseAsked) return false;
+    await pause();
+    return true;
+}
+
 export async function playTrack(
     track: Track,
     skipLocalSrc = false,
@@ -795,6 +804,7 @@ export async function playTrack(
         _errorSkipCount = 0;
     }
     _openedAt = null;
+    _pauseAsked = false;
     const previousTrackObj = get(currentTrack);
     const sessionId = ++_currentSessionId;
     _activeLoadAbort?.abort();
@@ -1316,6 +1326,7 @@ export async function playTrack(
         currentTrack.set(trackForPlugins);
         currentTime.set(startTime);
         duration.set(track.duration || 0);
+        if (await _heldPaused()) return;
         isPlaying.set(true);
         _autoSkipCount = 0;
         if (!fromErrorSkip && !_awaitingNativeStreamReady && !isIosAvPlayerActive()) {
@@ -1491,6 +1502,7 @@ export async function pause(): Promise<void> {
         return;
     }
 
+    _pauseAsked = true;
     try {
         if (get(activeBackend) === 'html5') {
             html5Pause();
@@ -1556,6 +1568,7 @@ export async function resume(): Promise<void> {
         return;
     }
 
+    _pauseAsked = false;
     try {
         if (get(isTrackLoading)) return;
         const track = get(currentTrack);
@@ -2656,6 +2669,11 @@ async function _refreshStreamForNativeRetry(
  */
 export async function retryCurrentStreamTrackOnNative(track: Track, reason?: string): Promise<boolean> {
     if (!_nativeAudioUsed || track.local_src || !isStreaming(track)) return false;
+    if (_pauseAsked) {
+        // it is opened anew, from here, when it is to play on
+        activeBackend.set('none');
+        return true;
+    }
     if (_asyncNativeRetriedTrackId === track.id) return false;
     _asyncNativeRetriedTrackId = track.id;
 
@@ -2667,7 +2685,7 @@ export async function retryCurrentStreamTrackOnNative(track: Track, reason?: str
 
     const refreshed = await _refreshStreamForNativeRetry(track, prevUrl);
     if (!stillWanted()) return true;
-    if (wasPlaying && !get(isPlaying)) {
+    if (_pauseAsked || (wasPlaying && !get(isPlaying))) {
         // paused meanwhile: it is opened anew, from here, when it is to play on
         activeBackend.set('none');
         return true;
@@ -2693,6 +2711,7 @@ export async function retryCurrentStreamTrackOnNative(track: Track, reason?: str
         _nativeStreamStarted = false;
         await nativeAudioPlay(url, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
         if (!(await _configureNativeStream(from, stillWanted))) return !stillWanted();
+        if (await _heldPaused()) return true;
         isPlaying.set(true);
         updateMediaSessionPlaybackState('playing');
         updateSmtcPlaybackState('playing');

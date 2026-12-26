@@ -205,7 +205,10 @@ pub struct DeviceList {
 pub enum AudioEvent {
     TrackFinished { generation: u64 },
     TrackAdvanced { generation: u64, new_path: String, duration: Option<Duration> },
-    StateChanged { position: f64 },
+    StateChanged { generation: u64, position: f64 },
+    /// a track's own decoder broke off, with how far its sound came when that is known
+    /// only the worker hears it: a read that hung can fail after its track was left, so it says which track it was
+    SourceFailed { generation: u64, place: Option<f64>, message: String },
     DeviceListChanged { devices: DeviceList },
     DacConnected { device: AudioDeviceInfo },
     DacDisconnected { device_id: String, name: String },

@@ -78,7 +78,7 @@
     import { playingKey } from "$lib/auralis/play";
     import { books, following, itemMenu, playCard, podcasts, underWay } from "$lib/auralis/spoken";
     import { actionIcon, actionWords, features, isFeatures, isSection, loadPicks, picks, shelfTitle, whyWords, type Shelf } from "$lib/auralis/picks";
-    import { forgotten, loadHome, quick, tileIcon, tileWords, type Tile } from "$lib/auralis/home";
+    import { forgotten, inJumpBackIn, loadHome, madeHere, quick, tileIcon, tileWords, type Tile } from "$lib/auralis/home";
     import Cover from "$lib/auralis/Cover.svelte";
     import Features from "$lib/auralis/Features.svelte";
     import HomeNotice from "$lib/auralis/HomeNotice.svelte";
@@ -124,7 +124,7 @@
 
     $: displayAddedAlbums = dedupeRecentlyAddedAlbums($recentlyAddedAlbums, $quick.flatMap(({ album }) => album ?? []));
     // What was left long ago is in Jump Back In.
-    $: begun = $underWay.filter(({ ref }) => !$forgotten?.some(({ key }) => key === refKey(ref)));
+    $: begun = $underWay.filter(({ ref }) => !$inJumpBackIn.has(refKey(ref)));
     $: topTrackList = $topTracks.map((t) => t.track);
 
     $: pinnedAlbums = $pinnedItems.albums
@@ -768,7 +768,7 @@
                 {:else if section.id === "recent"}
                     {#if $forgotten}
                         {@render tileShelf($_("home.jumpBackIn"), $forgotten)}
-                    {:else if !$session.signed_in && $recentlyPlayed.length > 0}
+                    {:else if $madeHere && $recentlyPlayed.length > 0}
                         <section class="carousel-section wide-cards">
                             <h2 class="section-title">{$_("home.jumpBackIn")}</h2>
                             <div class="carousel-container">

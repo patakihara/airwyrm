@@ -51,6 +51,25 @@ pub fn poll_completed_transition_with_outgoing(
     Some((event, outgoing))
 }
 
+/// whose news a decoder's event is, by its generation: they only ever count up, and none is above the
+/// `u64::MAX` that stands for nothing playing
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whose {
+    Current,
+    /// preloaded, or fading in
+    Ahead,
+    /// left already: it must not touch what plays now
+    Left,
+}
+
+pub fn whose(generation: u64, current: u64) -> Whose {
+    match generation.cmp(&current) {
+        std::cmp::Ordering::Equal => Whose::Current,
+        std::cmp::Ordering::Greater => Whose::Ahead,
+        std::cmp::Ordering::Less => Whose::Left,
+    }
+}
+
 /// what worker.rs's AudioEvent::TrackFinished handler should do once a track's own decode pipeline (SymphoniaSource, via open_gated_track) reports it ended naturally
 /// i.e. no crossfade/skip fired for it before it ran out of audio
 /// computed from what DecisionThread already exposes (next_slot().is_some) plus
@@ -166,6 +185,14 @@ mod tests {
         .unwrap();
         let slot = TrackSlot::new(handle, sample_rate);
         (gated, slot)
+    }
+
+    #[test]
+    fn news_of_a_track_left_or_not_yet_playing_is_not_of_the_current_one() {
+        assert_eq!(whose(2, 2), Whose::Current);
+        assert_eq!(whose(1, 2), Whose::Left);
+        assert_eq!(whose(3, 2), Whose::Ahead);
+        assert_eq!(whose(3, u64::MAX), Whose::Left, "nothing plays");
     }
 
     #[test]
