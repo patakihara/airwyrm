@@ -1664,7 +1664,7 @@ impl Player {
             self.heard = played.map(Entry::from).collect();
         }
         let session = rules::received(session, self.session.as_ref());
-        let current = session.current_entry(session.active);
+        let current = session.current_entry(session.active).map(|entry| self.completed(entry));
         let place = |session: &Session| session.queues.spoken.position;
         let (theirs, ours) = (place(&session), self.session.as_ref().and_then(place));
         self.session = Some(session);
@@ -1895,7 +1895,7 @@ impl Player {
     fn put(&mut self, entry: Option<Entry>) {
         self.over();
         self.begun += u64::from(entry.is_some());
-        self.now = entry.map(Now::of);
+        self.now = entry.map(|entry| Now::of(self.completed(entry)));
     }
 
     /// Has the engine play the current item, from where it is. Paused, the engine gets it only once it is to play.

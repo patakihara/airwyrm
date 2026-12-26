@@ -83,10 +83,7 @@ fn block_of(whole: &Whole, id: &str) -> Option<Block> {
 /// Where a listener who left `entry` at `position` finds it again: there, or at its start once it was over.
 pub(super) fn left_at(entry: &Entry, position: f64) -> f64 {
     let end = entry.end_at.or_else(|| last_end(entry.tracks.as_deref()?));
-    let start = match (entry.end_at, entry.item.duration) {
-        (Some(end), Some(length)) => (end - length).max(0.0),
-        _ => 0.0,
-    };
+    let start = entry.begins();
     if end.is_none_or(|end| position >= end - NEAR_START) { start } else { position }
 }
 
@@ -99,6 +96,17 @@ impl Player {
 
     pub(super) fn whole_of(&self, media: &Media) -> Option<&Whole> {
         self.whole.as_ref().filter(|whole| whole.media == *media)
+    }
+
+    /// `entry`, a chapter with all it takes to play it when only its place in the queue was known.
+    pub(super) fn completed(&self, entry: Entry) -> Entry {
+        let chapter = entry.item.named.chapter.filter(|_| entry.end_at.is_none());
+        let whole = self.whole_of(&entry.item.named.media);
+        let known = chapter.zip(whole).and_then(|(n, whole)| whole.entry(n as usize, String::new()));
+        match known {
+            Some(known) => Entry { start_at: known.place(entry.start_at), item: entry.item, ..known },
+            None => entry,
+        }
     }
 
     fn tracks<'a>(&'a self, entry: &'a Entry) -> Option<&'a [Track]> {
@@ -297,10 +305,7 @@ impl Player {
     /// its own start.
     pub(super) fn goes_back_in_it(&mut self, world: &mut dyn World) -> bool {
         let Some(now) = self.now.as_ref().filter(|now| now.is_spoken()) else { return false };
-        let start = match (now.entry.end_at, now.entry.item.duration) {
-            (Some(end), Some(length)) => (end - length).max(0.0),
-            _ => 0.0,
-        };
+        let start = now.entry.begins();
         let before = now.named().chapter.and_then(|chapter| {
             let whole = self.whole_of(&now.named().media)?;
             whole.chapters.get((chapter as usize).checked_sub(1)?).map(|chapter| chapter.start)

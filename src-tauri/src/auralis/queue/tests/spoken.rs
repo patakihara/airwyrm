@@ -180,6 +180,36 @@ fn what_was_put_next_plays_after_the_chapter() {
 }
 
 #[test]
+fn after_a_song_put_next_the_book_goes_on_where_its_next_chapter_begins() {
+    let mut bench = Bench::reads(1, 90.0, vec![]);
+    bench.taps(Tap::PlayNext { songs: vec![listed("x")], page: None });
+    bench.is_in(99.9);
+    assert_eq!(bench.does(Event::Finished), ["play x from 0"]);
+    bench.hears("x", 1.0);
+    assert_eq!(bench.taps(Tap::Switch { queue: QueueType::Spoken }), ["play book@100 from 0"]);
+    assert_eq!((bench.now(), bench.at()), ("three", 100.0));
+    // And that chapter ends where it does.
+    bench.is_in(149.9);
+    bench.is_in(150.1);
+    assert_eq!(bench.now(), "four");
+}
+
+#[test]
+fn of_a_chapter_that_is_only_listed_the_server_says_where_it_begins() {
+    let listed = |n: usize| Entry::bare(chapter(n).item, QueueType::Spoken);
+    let mut session = with_spoken(queue_with(&[], &[]), None, vec![listed(2), listed(3)]);
+    session.queues.spoken.position = Some(Position { ms: 90_000, taken_at: 5 });
+    let mut bench = begun(session);
+    bench.taps(Tap::Play);
+    bench.hears("a", 1.0);
+    assert_eq!(bench.taps(Tap::Switch { queue: QueueType::Spoken }), ["stop", "read in 0", "wake in 30"]);
+    let mut session = on_chapter(2, 100.0, vec![]);
+    session.queues.spoken.position = Some(Position { ms: 100_000, taken_at: 5 });
+    assert_eq!(bench.answers(session)[0], "play book@100 from 0");
+    assert_eq!((bench.now(), bench.at()), ("three", 100.0));
+}
+
+#[test]
 fn a_song_is_not_made_ready_behind_a_book_nor_the_other_way_round() {
     let mut session = on_chapter(3, 175.0, vec![]);
     session.upcoming = vec![song("b")];

@@ -613,6 +613,20 @@ impl Entry {
         self.item.id()
     }
 
+    /// Where it begins, and a chapter in its book.
+    pub fn begins(&self) -> f64 {
+        match (self.end_at, self.item.duration) {
+            (Some(end), Some(length)) => (end - length).max(0.0),
+            _ => 0.0,
+        }
+    }
+
+    /// `at`, or its start when that is outside the chapter it is.
+    pub fn place(&self, at: f64) -> f64 {
+        let is_in_it = self.end_at.is_none_or(|end| at >= self.begins() - ROUNDING && at < end);
+        if is_in_it { at } else { self.begins() }
+    }
+
     /// An entry that only the queue lists, which says nothing of how it plays.
     pub fn bare(item: Item, queue: QueueType) -> Entry {
         Entry { item, queue, art: None, autoplay: false, start_at: 0.0, end_at: None, tracks: None }
@@ -669,7 +683,7 @@ impl Session {
             Some(ready) => Entry { item, ..ready },
             None => Entry::bare(item, queue),
         };
-        let start_at = position.map_or(entry.start_at, |p| p.ms as f64 / 1000.0);
+        let start_at = position.map_or(entry.start_at, |p| entry.place(p.ms as f64 / 1000.0));
         Some(Entry { start_at, ..entry })
     }
 }
@@ -766,6 +780,17 @@ pub(crate) mod tests {
         s.currents.spoken = current.clone();
         s.queues.spoken = queue_of(current, user);
         s
+    }
+
+    #[test]
+    fn a_chapter_is_begun_from_its_start_when_the_place_is_in_another() {
+        let ready = Entry { start_at: 100.0, end_at: Some(150.0), ..spoken("tale") };
+        let ready = Entry { item: Item { duration: Some(50.0), ..ready.item.clone() }, ..ready };
+        let mut s = with_spoken(session_of(None, vec![], vec![]), Some(ready), vec![]);
+        for (ms, from) in [(20_000, 100.0), (99_980, 99.98), (120_000, 120.0), (150_000, 100.0)] {
+            s.queues.spoken.position = Some(Position { ms, taken_at: 1 });
+            assert_eq!(s.current_entry(QueueType::Spoken).unwrap().start_at, from);
+        }
     }
 
     // ── What the server says ────────────────────────────────────────────────
