@@ -528,6 +528,9 @@ pub struct SymphoniaSource {
     pub decoded_frames: u64,
     /// Packets the decoder refused.
     pub refused_packets: u64,
+    /// Where the last jump went, and the frames decoded since: together, how far the sound has come.
+    pub jumped_to: Duration,
+    pub frames_since_jump: u64,
 }
 
 impl SymphoniaSource {
@@ -668,6 +671,8 @@ impl SymphoniaSource {
             packets_decoded: 0,
             decoded_frames: 0,
             refused_packets: 0,
+            jumped_to: Duration::ZERO,
+            frames_since_jump: 0,
         })
     }
 
@@ -695,6 +700,8 @@ impl SymphoniaSource {
             Ok(_) => {}
             Err(e) => tracing::warn!("[AUDIO] seek error: {}", e),
         }
+        self.jumped_to = pos;
+        self.frames_since_jump = 0;
         self.decoder.reset();
         self.sample_buf = None;
         self.sample_pos = 0;
@@ -712,8 +719,12 @@ impl SymphoniaSource {
             "Stream gave no sound: read as {}, {} packets refused",
             self.codec_name, self.refused_packets
         );
-        tracing::warn!("[AUDIO] {}", message);
-        let _ = self.event_tx.try_send(AudioEvent::Error { message });
+        self.fail(message)
+    }
+
+    fn fail(&self, message: String) -> RefillResult {
+        let place = self.jumped_to.as_secs_f64() + self.frames_since_jump as f64 / self.sample_rate.get() as f64;
+        tell_failure(&self.event_tx, (self.decoded_frames > 0).then_some(place), message);
         RefillResult::Error
     }
 
@@ -734,9 +745,7 @@ impl SymphoniaSource {
                                 "Stream ended prematurely at {:.2}s/{:.1}s ({} packets) [stream: {}]",
                                 decoded_secs, expected_secs, self.packets_decoded, summary
                             );
-                            tracing::warn!("[AUDIO] {}", msg);
-                            let _ = self.event_tx.try_send(AudioEvent::Error { message: msg });
-                            return RefillResult::Error;
+                            return self.fail(msg);
                         }
                     }
                     return RefillResult::Eof;
@@ -752,9 +761,7 @@ impl SymphoniaSource {
                                 "Stream I/O error at {:.2}s ({} packets): {} [stream: {}]",
                                 decoded_secs, self.packets_decoded, io_err, summary
                             );
-                            tracing::warn!("[AUDIO] {}", msg);
-                            let _ = self.event_tx.try_send(AudioEvent::Error { message: msg });
-                            return RefillResult::Error;
+                            return self.fail(msg);
                         }
                     }
                     return RefillResult::Eof;
@@ -772,9 +779,7 @@ impl SymphoniaSource {
                             "Stream demux error at {:.2}s ({} packets): {} [stream: {}]",
                             decoded_secs, self.packets_decoded, err, summary
                         );
-                        tracing::warn!("[AUDIO] {}", msg);
-                        let _ = self.event_tx.try_send(AudioEvent::Error { message: msg });
-                        return RefillResult::Error;
+                        return self.fail(msg);
                     }
                     return RefillResult::Eof;
                 }
@@ -794,9 +799,9 @@ impl SymphoniaSource {
                     if decoded_ch != dst_ch {
                         channel_map(buf, decoded_ch, dst_ch);
                     }
-                    self.decoded_frames = self
-                        .decoded_frames
-                        .saturating_add((buf.len() / dst_ch as usize) as u64);
+                    let frames = (buf.len() / dst_ch as usize) as u64;
+                    self.decoded_frames = self.decoded_frames.saturating_add(frames);
+                    self.frames_since_jump = self.frames_since_jump.saturating_add(frames);
 
                     if self.skip_silence_enabled.load(Ordering::Relaxed) && !self.intro_silence_trimmed {
                         const SILENCE_THRESH: f32 = 0.001; // -60 dBFS
@@ -834,6 +839,16 @@ impl SymphoniaSource {
             }
         }
     }
+}
+
+/// Says that a track failed, after saying how far its sound came: the clock runs on while a stream hangs, so
+/// only the decoder knows where to go on from. `None` when it never gave a sound.
+pub(super) fn tell_failure(event_tx: &Sender<AudioEvent>, place: Option<f64>, message: String) {
+    tracing::warn!("[AUDIO] {}", message);
+    if let Some(position) = place {
+        let _ = event_tx.try_send(AudioEvent::StateChanged { position });
+    }
+    let _ = event_tx.try_send(AudioEvent::Error { message });
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -980,6 +995,20 @@ mod tag_tests {
         let (mut source, _events) = open(path.to_str().unwrap());
         assert_eq!(source.codec_name, "MP3");
         assert!(source.by_ref().take(44_100).count() == 44_100);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_failure_says_how_far_the_sound_came() {
+        let path = tagged_mp3("place");
+        let (mut source, events) = open(path.to_str().unwrap());
+        assert_eq!(source.by_ref().take(88_200).count(), 88_200);
+        source.seek(Duration::from_secs(2));
+        assert_eq!(source.by_ref().take(44_100).count(), 44_100);
+        source.fail("Stream I/O error".into());
+        let told: Vec<_> = events.try_iter().collect();
+        let [.., AudioEvent::StateChanged { position }, AudioEvent::Error { .. }] = told[..] else { panic!("{told:?}") };
+        assert!((position - 2.5).abs() < 0.05, "{position}");
         let _ = std::fs::remove_file(path);
     }
 

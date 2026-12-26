@@ -28,7 +28,7 @@ use opus_rs::multistream::{ChannelMappingTable, MultistreamDecoder};
 use opus_rs::OpusDecoder;
 
 use super::mod_types::AudioEvent;
-use super::symphonia::resolve_replay_gain;
+use super::symphonia::{resolve_replay_gain, tell_failure};
 
 // opus always decodes internally at (up to) 48 khz regardless of the original encode rate (RFC 6716 2)
 // we always request the max here and let the resampler match the device output rate
@@ -200,6 +200,8 @@ pub struct OpusSource {
     pub event_tx: Sender<AudioEvent>,
     pub generation: u64,
     pub seek_flushed: bool,
+    /// What broke the stream off, which is no end of the song.
+    broken_off: Option<String>,
 }
 
 impl OpusSource {
@@ -329,6 +331,7 @@ impl OpusSource {
             event_tx,
             generation,
             seek_flushed: false,
+            broken_off: None,
         })
     }
 
@@ -419,7 +422,12 @@ impl OpusSource {
             let packet = match format.next_packet() {
                 Ok(Some(p)) => p,
                 Ok(None) => return None,
-                Err(SymphoniaError::IoError(_)) => return None,
+                Err(SymphoniaError::IoError(e)) => {
+                    if e.kind() != std::io::ErrorKind::UnexpectedEof {
+                        self.broken_off = Some(format!("Stream I/O error: {e}"));
+                    }
+                    return None;
+                }
                 Err(SymphoniaError::ResetRequired) => {
                     // mirrors symphonia.rs's refill():
                     // a new internal decoder state (e.g. a chained Ogg stream) 
@@ -488,6 +496,7 @@ impl OpusSource {
                     }
                     // from here on all is played, as timestamps rounded to a millisecond could drop a little more
                     self.play_from = 0;
+                    self.broken_off = None;
                     return true;
                 }
                 Err(e) => {
@@ -543,6 +552,14 @@ impl Iterator for OpusSource {
                 return Some(s * vol);
             }
             if !self.refill() {
+                if let Some(message) = self.broken_off.take() {
+                    self.done = true;
+                    // one broken off in a jump goes on from where the jump was going
+                    let at = if self.play_from > 0 { self.play_from } else { self.at };
+                    let place = (at - self.pre_skip as i64) as f64 / OPUS_DECODE_RATE as f64;
+                    tell_failure(&self.event_tx, (place > 0.0).then_some(place), message);
+                    return None;
+                }
                 if self.repeat_one && self.format.is_some() {
                     self.seek(Duration::ZERO);
                     let _ = self

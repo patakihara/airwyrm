@@ -915,12 +915,21 @@ impl PlaybackStateSync {
                                         }
                                     }
 
-                                    AudioEvent::StateChanged { position } if position == 0.0 => {
+                                    AudioEvent::StateChanged { position } => {
                                         if let Some(ref mut info) = engine.current_info {
-                                            info.offset = Duration::ZERO;
+                                            info.offset = Duration::from_secs_f64(position.max(0.0));
                                             info.started = Instant::now();
                                         }
                                         emit(AudioEvent::StateChanged { position });
+                                    }
+
+                                    // what failed stands still: counted on by the clock, it would be told
+                                    // to Auralis as heard, up to its end
+                                    AudioEvent::Error { message } => {
+                                        if engine.decision.current().is_some() {
+                                            engine.pause();
+                                        }
+                                        emit(AudioEvent::Error { message });
                                     }
 
                                     other => emit(other),

@@ -751,6 +751,33 @@ async function _resolveCatalogStream(track: Track, audioPath: string | null | un
 
 // ─── Core playback ────────────────────────────────────────────────────────────
 
+/** Gives a stream just handed to the native engine its sound settings and its place, and waits for it to be ready. */
+async function _configureNativeStream(startTime: number, stillWanted: () => boolean): Promise<boolean> {
+    if (!stillWanted()) return false;
+    activeBackend.set('native');
+
+    const eqState = get(equalizer);
+    nativeAudioSetEq({
+        enabled: eqState.enabled,
+        bands: toNativeBands(eqState.bands),
+        preamp_db: eqState.preampDb,
+    }).catch(() => { });
+
+    await nativeAudioSetVolume(sliderToAudioVolume(get(volume)));
+    if (!stillWanted() || get(activeBackend) !== 'native') return false;
+
+    if (startTime > 0) {
+        await nativeAudioSeek(startTime);
+        if (!stillWanted() || get(activeBackend) !== 'native') return false;
+    }
+
+    _schedulePreload();
+    _nativeErrCount = 0;
+    _awaitingNativeStreamReady = true;
+    if (_nativeStreamStarted) onNativeStreamReady(startTime);
+    return true;
+}
+
 export async function playTrack(
     track: Track,
     skipLocalSrc = false,
@@ -778,7 +805,8 @@ export async function playTrack(
     _asyncNativeRetriedTrackId = null;
     isTrackLoading.set(true);
     currentTrack.set(track);
-    currentTime.set(startTime);
+    // the count of what played before must not run on over this one's place
+    _stopReckoning(startTime);
     duration.set(track.duration || 0);
     // Clear activeBackend before stopping HTML5 so html5Stop()'s pause event does not flicker MediaSession/SMTC
     const prevBackend = get(activeBackend);
@@ -1138,32 +1166,8 @@ export async function playTrack(
                 let isNativeUnsupported = _isNativeUnsupportedStream(audioPath);
                 let isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
 
-                const configureNativePlaybackAfterStart = async (): Promise<boolean> => {
-                    if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return false;
-                    activeBackend.set('native');
-
-                    const eqState = get(equalizer);
-                    nativeAudioSetEq({
-                        enabled: eqState.enabled,
-                        bands: toNativeBands(eqState.bands),
-                        preamp_db: eqState.preampDb,
-                    }).catch(() => { });
-
-                    const vol = sliderToAudioVolume(get(volume));
-                    await nativeAudioSetVolume(vol);
-                    if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return false;
-
-                    if (startTime > 0) {
-                        await nativeAudioSeek(startTime);
-                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return false;
-                    }
-
-                    _schedulePreload();
-                    _nativeErrCount = 0;
-                    _awaitingNativeStreamReady = true;
-                    if (_nativeStreamStarted) onNativeStreamReady(startTime);
-                    return true;
-                };
+                const configureNativePlaybackAfterStart = () =>
+                    _configureNativeStream(startTime, () => sessionId === _currentSessionId && !loadAbort.signal.aborted);
 
                 const initialHeaders =
                     resolvedMeta?.headers ??
@@ -2620,9 +2624,9 @@ async function _refreshStreamForNativeRetry(
 }
 
 /**
- * Re-resolve a streaming track once (with `forceRefresh: true`) and retry it on
- * the native Rust engine when an asynchronous stream/HTTP/probe error arrives.
- * Guarded per track session so it never loops.
+ * Re-resolve a streaming track once (with `forceRefresh: true`) and go on with it on the native Rust engine, from
+ * where it was, when an asynchronous stream/HTTP/probe error arrives. Guarded per track session so it never loops.
+ * True also when something else was asked for meanwhile, a pause included: there is nothing left to recover.
  */
 export async function retryCurrentStreamTrackOnNative(track: Track, reason?: string): Promise<boolean> {
     if (!_nativeAudioUsed || track.local_src || !isStreaming(track)) return false;
@@ -2630,11 +2634,18 @@ export async function retryCurrentStreamTrackOnNative(track: Track, reason?: str
     _asyncNativeRetriedTrackId = track.id;
 
     const retrySessionId = _currentSessionId;
+    const stillWanted = () => retrySessionId === _currentSessionId && get(currentTrack)?.id === track.id;
+    const wasPlaying = get(isPlaying);
     const prevUrl = (track as any).stream_url || track.path;
     console.warn(`[Player] Attempting one native stream refresh-and-retry for "${track.title}" (${reason ?? 'stream error'})`);
 
     const refreshed = await _refreshStreamForNativeRetry(track, prevUrl);
-    if (retrySessionId !== _currentSessionId || get(currentTrack)?.id !== track.id) return false;
+    if (!stillWanted()) return true;
+    if (wasPlaying && !get(isPlaying)) {
+        // paused meanwhile: it is opened anew, from here, when it is to play on
+        activeBackend.set('none');
+        return true;
+    }
     if (!refreshed?.url) return false;
 
     const url = refreshed.url;
@@ -2649,36 +2660,27 @@ export async function retryCurrentStreamTrackOnNative(track: Track, reason?: str
     try {
         (track as any).stream_url = url;
         await _registerTrackStreamHeaders(url, refreshed.headers);
-        await nativeAudioPlay(url, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
-        if (retrySessionId !== _currentSessionId || get(currentTrack)?.id !== track.id) {
-            nativeAudioStop().catch(() => { });
-            return false;
-        }
-        activeBackend.set('native');
+        if (!stillWanted()) return true;
+        const from = get(currentTime);
+        _stopReckoning(from);
         isTrackLoading.set(true);
+        _nativeStreamStarted = false;
+        await nativeAudioPlay(url, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
+        if (!(await _configureNativeStream(from, stillWanted))) return !stillWanted();
         isPlaying.set(true);
-        _awaitingNativeStreamReady = true;
-
-        const eqState = get(equalizer);
-        nativeAudioSetEq({
-            enabled: eqState.enabled,
-            bands: toNativeBands(eqState.bands),
-            preamp_db: eqState.preampDb,
-        }).catch(() => { });
-        await nativeAudioSetVolume(sliderToAudioVolume(get(volume)));
-
         updateMediaSessionPlaybackState('playing');
         updateSmtcPlaybackState('playing');
         return true;
     } catch (err) {
         console.warn('[Player] Async native stream retry failed:', err);
-        return false;
+        return !stillWanted();
     }
 }
 
 export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean> {
     let rawPath = track.local_src || (track as any).stream_url || track.path;
     if (!rawPath) return false;
+    const from = get(currentTime);
     try {
         rawPath = auralisStreamUrl(rawPath);
     } catch {
@@ -2704,7 +2706,7 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
         nativeAudioStop().catch(() => { });
         await _registerTrackStreamHeaders(playUrl, (track as any).stream_headers);
         activeBackend.set('html5');
-        await html5Play(playUrl, vol, 0, rgDb);
+        await html5Play(playUrl, vol, from, rgDb);
         if (get(currentTrack)?.id !== track.id) {
             html5Stop();
             return false;
@@ -2747,7 +2749,7 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
                         _applyInferredStreamAudioInfo(track, altInfo?.url || altUrl, altInfo);
                         _syncCurrentTrackStream(track.id, altUrl, track);
                         await _registerTrackStreamHeaders(altUrl, altInfo?.headers);
-                        await html5Play(altUrl, vol, 0, rgDb);
+                        await html5Play(altUrl, vol, from, rgDb);
                         if (get(currentTrack)?.id !== track.id) {
                             html5Stop();
                             return false;

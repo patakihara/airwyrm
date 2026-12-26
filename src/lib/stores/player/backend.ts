@@ -27,7 +27,7 @@ import { updateWindowsThumbarState, updateTrackDuration, replayCachedScrobbles }
 import { updateTrackDurationInMemory } from '$lib/stores/library';
 import type { Track } from '$lib/api/tauri';
 import {
-    _startReckoning, _stopReckoning, _correctReckoning,
+    _startReckoning, _stopReckoning, _correctReckoning, catchUpReckoning,
     _startHtml5Ticker, _stopHtml5Ticker, registerPositionUpdateCallback,
 } from './reckoning';
 import {
@@ -280,6 +280,8 @@ export async function initAudioBackend(): Promise<void> {
             } else if (event.type === 'Error') {
                 if (get(activeBackend) !== 'native') return;
                 clearNativeStreamAwaiting();
+                // with the window hidden, `currentTime` stands where it was hidden
+                catchUpReckoning();
                 console.error('[Player] Backend error event:', JSON.stringify(event));
                 console.error('[Player] Backend error:', event.data.message);
                 const msg = String(event.data?.message ?? '');

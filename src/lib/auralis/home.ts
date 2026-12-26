@@ -85,7 +85,9 @@ const lists = derived([answer, tracks, albums], ([got, $tracks, $albums]) => {
         const key = refKey(ref!);
         return { key, kind, title, sub, art, progress, album: null, card: { ...card, kind, ref: ref! }, open: () => goToItem(key) };
     };
-    return got && { quick: got.quick.map(tile), forgotten: got.forgotten.map(tile) };
+    // Two of the server's albums can be one here, such as the discs of one.
+    const once = (cards: HomeCard[]) => [...new Map(cards.map(tile).map((t) => [t.key, t])).values()];
+    return got && { quick: once(got.quick), forgotten: once(got.forgotten) };
 });
 
 const now = derived([playingKey, currentAlbumId, currentTrack], ([key, album, track]) => (tile: Omit<Tile, 'here'>): boolean =>

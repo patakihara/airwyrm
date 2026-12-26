@@ -151,6 +151,7 @@ import {
     activeBackend,
     currentTrack,
     isPlaying,
+    currentTime,
     isTrackLoading,
 } from './stores';
 import { _advanceQueueIndex } from './queue';
@@ -1045,6 +1046,40 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         // Guarded: second async error on the same track session must not loop
         const secondRetry = await retryCurrentStreamTrackOnNative(cur, 'Failed to open HTTP stream: 403');
         expect(secondRetry).toBe(false);
+
+        vi.restoreAllMocks();
+    });
+
+    it('goes on from where it was after a stream error, and leaves alone what was paused meanwhile', async () => {
+        setPlayerNativeAudioUsed(true);
+        const url = 'https://cdn.example.com/episode.m4a';
+        let answer: (info: { url: string }) => void = () => {};
+        const resolveStreamInfo = vi.fn()
+            .mockResolvedValueOnce({ url })
+            .mockResolvedValueOnce({ url })
+            .mockResolvedValueOnce({ url })
+            .mockImplementationOnce(() => new Promise((done) => (answer = done)));
+        vi.spyOn(pluginStore, 'getRuntime').mockReturnValue({ resolveStreamInfo } as any);
+        const track = makeTrack({ id: 606, path: 'youtube-music://vid606', source_type: 'youtube-music', external_id: 'vid606' });
+
+        await playTrack(track);
+        onNativeStreamReady(1500);
+        currentTime.set(1500);
+        mocks.nativeAudioSeek.mockClear();
+        expect(await retryCurrentStreamTrackOnNative(get(currentTrack)!, 'Stream I/O error')).toBe(true);
+        expect(mocks.nativeAudioSeek).toHaveBeenCalledWith(1500);
+        expect(get(currentTime)).toBe(1500);
+
+        await playTrack(track, false, 700);
+        expect(get(currentTime)).toBe(700);
+        mocks.nativeAudioPlay.mockClear();
+        const retried = retryCurrentStreamTrackOnNative(get(currentTrack)!, 'Stream I/O error');
+        isPlaying.set(false);
+        answer({ url });
+        expect(await retried).toBe(true);
+        expect(mocks.nativeAudioPlay).not.toHaveBeenCalled();
+        expect(get(activeBackend)).toBe('none');
+        expect(get(currentTime)).toBe(700);
 
         vi.restoreAllMocks();
     });

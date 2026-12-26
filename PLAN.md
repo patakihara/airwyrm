@@ -138,6 +138,8 @@ Steps 8 and 10 wait for a yes.
   they are pressed: on each screen, in the notification, on the lock screen and on a headset. `play.ts` does it for all
   of them. A skip goes on into the next file of a book, stops at the book's ends, and adds to one that has not landed
   yet. The chapter list and the arrows beside the chapter's name change chapter. Music keeps its next and previous song.
+- **What a stream breaks off in goes on from there**, once by the engine and then by the webview. The decoder says how far
+  its sound came, as the clock runs on while a stream hangs, and the engine stands still, so nothing unheard is told as heard.
 - **Speed keeps the pitch** (`audio/stretch.rs`), from 0.8× to 3×. Books and podcasts share one that is remembered; music's own
   starts at 1× each time. The stretch sits behind the point where the engine counts what has played, so only what
   reckons a position from the clock has to know the speed.
