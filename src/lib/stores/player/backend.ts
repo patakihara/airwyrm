@@ -41,7 +41,7 @@ import {
     getPlayerNativeAudioUsed, incrementPlayerNativeErrorCount,
     resetPlayerNativeErrorCount,
     PLAYER_NATIVE_ERROR_FALLBACK_THRESHOLD, noteNativeStreamStarted, fallbackCurrentTrackToHtml5, syncPlayerQueue,
-    trySkipOnPlaybackError, resetPlaybackErrorSkipCount,
+    trySkipOnPlaybackError, resetPlaybackErrorSkipCount, noteNativeError, noteNativeTrackAdvanced,
     isAwaitingNativeStreamReady, clearNativeStreamAwaiting, onNativeStreamReady,
     retryCurrentStreamTrackOnNative, recordStreamFallback,
 } from './playback';
@@ -213,7 +213,7 @@ export async function initAudioBackend(): Promise<void> {
             } else if (event.type === 'TrackAdvanced') {
                 if (get(activeBackend) !== 'native') return;
                 clearNativeStreamAwaiting();
-                resetPlaybackErrorSkipCount();
+                noteNativeTrackAdvanced();
                 isTrackLoading.set(false);
                 resetPlayerNativeErrorCount();
                 _startReckoning(0);
@@ -285,6 +285,7 @@ export async function initAudioBackend(): Promise<void> {
                 console.error('[Player] Backend error event:', JSON.stringify(event));
                 console.error('[Player] Backend error:', event.data.message);
                 const msg = String(event.data?.message ?? '');
+                noteNativeError(msg);
                 const track = get(currentTrack);
                 const streamingTrack = !!(track && !track.local_src && isStreaming(track));
                 if (track && streamingTrack && /http|stream|probe|timeout|network/i.test(msg)) {

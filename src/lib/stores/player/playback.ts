@@ -83,8 +83,12 @@ let _nativeErrCount = 0;
 let _autoSkipCount = 0;
 let _errorSkipCount = 0;
 let _skippingFromError = false;
+/** When the native track now playing opened, or null. */
+let _openedAt: number | null = null;
 
 const MAX_CONSECUTIVE_ERROR_SKIPS = 2;
+/** A broken file can open too, so only one that has played this long counts as one that works. */
+const PLAYED_WELL_MS = 5000;
 
 const STREAM_RESOLVE_TIMEOUT_MS = 15000;
 
@@ -790,6 +794,7 @@ export async function playTrack(
     if (!fromErrorSkip) {
         _errorSkipCount = 0;
     }
+    _openedAt = null;
     const previousTrackObj = get(currentTrack);
     const sessionId = ++_currentSessionId;
     _activeLoadAbort?.abort();
@@ -2441,7 +2446,7 @@ export function noteNativeStreamStarted(): void { _nativeStreamStarted = true; }
 export function onNativeStreamReady(positionSecs: number): void {
     const wasAwaiting = _awaitingNativeStreamReady;
     _awaitingNativeStreamReady = false;
-    _errorSkipCount = 0;
+    _openedAt ??= performance.now();
     if (get(activeBackend) === 'native') {
         isTrackLoading.set(false);
         if (wasAwaiting) {
@@ -2457,6 +2462,19 @@ export const PLAYER_NATIVE_ERROR_FALLBACK_THRESHOLD = 3;
 
 export function resetPlaybackErrorSkipCount(): void {
     _errorSkipCount = 0;
+}
+
+/** The engine went on to the next track by itself: the one before it played to its end. */
+export function noteNativeTrackAdvanced(): void {
+    _errorSkipCount = 0;
+    _openedAt = performance.now();
+}
+
+/** The native track failed. Had it played well until then, the skips before it no longer count. */
+export function noteNativeError(reason: string): void {
+    const played = _openedAt === null ? 0 : performance.now() - _openedAt;
+    _openedAt = null;
+    if (played >= PLAYED_WELL_MS && !/gave no sound/i.test(reason)) _errorSkipCount = 0;
 }
 
 /**
