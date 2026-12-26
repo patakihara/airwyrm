@@ -125,7 +125,7 @@ fn join(tx: &Transaction, song: i64, file: &Song) -> rusqlite::Result<()> {
          WHERE id = ?2",
         params![file.id, song, file_id],
     )?;
-    queries::update_track_after_download(tx, song, &file.path)
+    queries::note_download(tx, song, &file.path)
 }
 
 #[cfg(test)]

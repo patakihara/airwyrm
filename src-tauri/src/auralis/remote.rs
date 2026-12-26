@@ -10,9 +10,9 @@ use serde::Serialize;
 use super::line::{Media, Repeat};
 use super::queue::Tap;
 
-/// In a book or an episode, Next and Back go by this many seconds.
-const FORWARD: f64 = 30.0;
-const BACK: f64 = 15.0;
+/// In a book or an episode, Next and Back go by this many seconds, as in `play.ts`.
+const FORWARD: f64 = 15.0;
+const BACK: f64 = 30.0;
 /// By how many seconds what is shown may be off, and for how long. The place jumps about while the engine seeks.
 const MAY_STRAY: f64 = 1.5;
 const MAY_STRAY_FOR: Duration = Duration::from_secs(1);
@@ -261,8 +261,8 @@ mod tests {
         assert_eq!(Press::Next.tap(Some(&sign("a", 40.0))), Some(Tap::Next));
         assert_eq!(Press::Back.tap(Some(&sign("a", 40.0))), Some(Tap::Back));
         let book = |position| Sign { skips_by_time: true, ..sign("book", position) };
-        assert_eq!(Press::Next.tap(Some(&book(40.0))), Some(Tap::Skip { by: 30.0 }));
-        assert_eq!(Press::Back.tap(Some(&book(40.0))), Some(Tap::Skip { by: -15.0 }));
+        assert_eq!(Press::Next.tap(Some(&book(40.0))), Some(Tap::Skip { by: 15.0 }));
+        assert_eq!(Press::Back.tap(Some(&book(40.0))), Some(Tap::Skip { by: -30.0 }));
     }
 
     #[test]

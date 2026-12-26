@@ -122,7 +122,7 @@ import { queueOwned, queueOwner } from './owner';
 import { bringOwnBack, ownAside } from './own';
 import type { Item } from './api';
 import {
-    chapters, comingUp, initAuralisPlayback, itemTime, opening, playingKey, playItem, queueItem, refreshComing, seekItem, skip,
+    chapters, comingUp, initAuralisPlayback, itemTime, opening, playingKey, playItem, queueItem, refreshComing, seekItem,
     skipsByTime, stepChapter,
 } from './play';
 import { putInQueue, putItemInQueue, queueItems } from './put';
@@ -598,11 +598,10 @@ describe('books and podcasts', () => {
         await seekItem(1300);
         expect(get(player.currentTime)).toBe(1300);
         await player.seek(0.5);
-        await skip(30);
         player.nextTrack();
         await player.previousTrack();
         expect(await taps()).toEqual([
-            { type: 'seek', to: 1300 }, { type: 'seek', to: 1500 }, { type: 'skip', by: 30 }, { type: 'skip', by: 30 }, { type: 'skip', by: -15 },
+            { type: 'seek', to: 1300 }, { type: 'seek', to: 1500 }, { type: 'skip', by: 15 }, { type: 'skip', by: -30 },
         ]);
     });
 

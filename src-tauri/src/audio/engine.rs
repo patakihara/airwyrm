@@ -62,6 +62,12 @@ impl TrackInfo {
 // AudioEngine => owns the pipeline, lives entirely on the audio thread
 // =============================================================================
 
+pub struct Failure {
+    pub generation: u64,
+    pub place: Option<f64>,
+    pub message: String,
+}
+
 pub struct AudioEngine {
     pub paused_flag: Arc<AtomicBool>,
     pub volume_atomic: Arc<AtomicU32>,
@@ -98,6 +104,8 @@ pub struct AudioEngine {
     pub pending_seek: Option<Duration>,
     pub pending_paused: bool,
     pub pending_track_advanced: bool,
+    /// a track that broke off before it became the current one, such as in a crossfade: told once it is
+    pub failed_ahead: Option<Failure>,
 
     // dual source gated pipeline
     // gated_mixer is the input side (.add() gated sources onto it)
@@ -503,6 +511,7 @@ impl AudioEngine {
                 pending_seek: None,
                 pending_paused: false,
                 pending_track_advanced: false,
+                failed_ahead: None,
                 gated_clock,
                 gated_mixer,
                 decision,

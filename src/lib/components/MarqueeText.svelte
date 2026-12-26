@@ -46,6 +46,7 @@
   /** still between two rounds, so that the screen need not be drawn all the time */
   const REST_MS = 20000;
   let waitMs = pauseMs;
+  let rounds = 0;
   let restTimer: ReturnType<typeof setTimeout> | null = null;
 
   function prefersReducedMotion(): boolean {
@@ -101,6 +102,7 @@
     phaseStart = 0;
     frozenSince = null;
     waitMs = pauseMs;
+    rounds = 0;
   }
 
   function stopLoop() {
@@ -195,7 +197,8 @@
         offset = 0;
         phase = "pause-start";
         phaseStart = now;
-        waitMs = REST_MS;
+        // Longer after each round: whoever still looks has read it.
+        waitMs = REST_MS * 2 ** Math.min(rounds++, 4);
       }
     }
 

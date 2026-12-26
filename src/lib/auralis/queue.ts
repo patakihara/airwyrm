@@ -623,8 +623,8 @@ const auralis: QueueOwner = {
     async resume() {
         if (get(currentTrack)) await tap({ type: 'play' });
     },
-    nextTrack: () => void (isBook() ? auralis.skip(30) : tap({ type: 'next' })),
-    previousTrack: () => (isBook() ? auralis.skip(-15) : tap({ type: 'back' })),
+    nextTrack: () => void (isBook() ? auralis.skip(15) : tap({ type: 'next' })),
+    previousTrack: () => (isBook() ? auralis.skip(-30) : tap({ type: 'back' })),
     skip: (by) => tap({ type: 'skip', by }),
     takesItem: () => get(queueOwned) || waiting !== null || lent,
     async playItem(key, { at, of } = {}) {

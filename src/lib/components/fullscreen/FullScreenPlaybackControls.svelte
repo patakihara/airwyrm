@@ -241,10 +241,10 @@
     <button
       class="control-btn secondary"
       on:click={previousTrack}
-      title={$skipsByTime ? $_('auralis.back15') : "Previous"}
-      aria-label={$skipsByTime ? $_('auralis.back15') : "Previous"}
+      title={$skipsByTime ? $_('auralis.timeBack') : "Previous"}
+      aria-label={$skipsByTime ? $_('auralis.timeBack') : "Previous"}
     >
-      <Icon name={$skipsByTime ? "back-15" : "skip-back"} size={22} />
+      <Icon name={$skipsByTime ? "time-back" : "skip-back"} size={22} />
     </button>
     <button
       class="control-btn play-pause-main"
@@ -257,10 +257,10 @@
     <button
       class="control-btn secondary"
       on:click={nextTrack}
-      title={$skipsByTime ? $_('auralis.forward30') : "Next"}
-      aria-label={$skipsByTime ? $_('auralis.forward30') : "Next"}
+      title={$skipsByTime ? $_('auralis.timeForward') : "Next"}
+      aria-label={$skipsByTime ? $_('auralis.timeForward') : "Next"}
     >
-      <Icon name={$skipsByTime ? "forward-30" : "skip-forward"} size={22} />
+      <Icon name={$skipsByTime ? "time-forward" : "skip-forward"} size={22} />
     </button>
     <button
       class="control-btn"

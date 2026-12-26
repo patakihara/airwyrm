@@ -2056,9 +2056,9 @@ mod tests {
         let mut bench = Bench::new(&folder);
         bench.answers(with_tale());
         bench.taps(Tap::Play);
-        bench.hears("tale@0", 30.0);
+        bench.hears("tale@0", 45.0);
         assert_eq!(bench.presses("back"), ["seek(15.0)"]);
-        assert_eq!(bench.presses("next"), ["seek(45.0)"]);
+        assert_eq!(bench.presses("next"), ["seek(30.0)"]);
         assert_eq!(bench.presses("seek 50"), ["seek(50.0)"]);
         assert_eq!(bench.signs().last().unwrap(), "tale plays at 50");
     }

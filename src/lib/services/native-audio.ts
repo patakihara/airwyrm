@@ -187,7 +187,7 @@ export async function nativeAudioSetRepeatOne(enabled: boolean): Promise<void> {
 export type AudioEventType =
     | { type: 'TrackFinished'; data: { generation: number } }
     | { type: 'TrackAdvanced'; data: { generation: number; new_path: string; duration: { secs: number; nanos: number } | null } }
-    | { type: 'StateChanged'; data: { position: number } }
+    | { type: 'StateChanged'; data: { generation: number; position: number } }
     | { type: 'DeviceListChanged'; data: { devices: DeviceList } }
     | { type: 'DacConnected'; data: { device: AudioDeviceInfo } }
     | { type: 'DacDisconnected'; data: { device_id: string; name: string } }

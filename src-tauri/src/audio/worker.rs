@@ -8,7 +8,7 @@ use super::chain::AudionChain;
 use super::dsp::EqSettings;
 use super::event_bridge;
 use super::mod_types::{AudioEvent, AudioTelemetry, DeviceList, ExclusiveStatus};
-use super::engine::{AudioEngine, TrackInfo};
+use super::engine::{AudioEngine, Failure, TrackInfo};
 use super::probe::probe_audio_format;
 // gated_open_result_rx (GatedOpenResult) is the only open-result channel selected on in the command loop below
 use super::gated_worker::GatedOpenResult;
@@ -135,7 +135,7 @@ impl PlaybackStateSync {
                 // keeps auto/the notification's seek bar moving without a webview
                 // see notify_position's doc comment
                 #[cfg(target_os = "android")]
-                if let AudioEvent::StateChanged { position } = &evt {
+                if let AudioEvent::StateChanged { position, .. } = &evt {
                     crate::android_auto::jni_bridge::notify_position(*position);
                 }
 
@@ -213,6 +213,24 @@ impl PlaybackStateSync {
                     publish_engine_telemetry(engine);
                     emit(evt);
                 }
+            };
+
+            let tell_place = |engine: &mut AudioEngine, position: f64| {
+                if let Some(ref mut info) = engine.current_info {
+                    info.offset = Duration::from_secs_f64(position.max(0.0));
+                    info.started = Instant::now();
+                }
+                emit(AudioEvent::StateChanged { generation: engine.current_generation, position });
+            };
+            // what failed stands still: counted on by the clock, it would be told to Auralis as heard, up to its end
+            let tell_failure = |engine: &mut AudioEngine, failure: Failure| {
+                if let Some(place) = failure.place {
+                    tell_place(engine, place);
+                }
+                if engine.decision.current().is_some() {
+                    engine.pause();
+                }
+                emit(AudioEvent::Error { message: failure.message });
             };
 
             // Offload periodic CPAL output device enumeration from the audio command thread
@@ -311,6 +329,17 @@ impl PlaybackStateSync {
                             // has_fired() alone isn't enough (see directive.rs's doc comment)
                             // if so, promote next=>current and emit TrackAdvanced
                             poll_and_apply(engine, &emit);
+                            // the page has to know of the change of track first, or it would open the one before it anew
+                            const PAGE_KNOWS: std::time::Duration = std::time::Duration::from_secs(1);
+                            let began = engine.current_info.as_ref().is_some_and(|info| info.started.elapsed() >= PAGE_KNOWS);
+                            let current = engine.current_generation;
+                            if began {
+                                if let Some(failure) = engine.failed_ahead.take_if(|f| f.generation <= current) {
+                                    if failure.generation == current {
+                                        tell_failure(engine, failure);
+                                    }
+                                }
+                            }
                             show_auralis(engine);
 
                             // only a phone sleeps with its screen off
@@ -847,6 +876,7 @@ impl PlaybackStateSync {
 
                                     if !started_paused {
                                         emit(AudioEvent::StateChanged {
+                                            generation: engine.current_generation,
                                             position: initial_pos_secs,
                                         });
                                     }
@@ -940,12 +970,22 @@ impl PlaybackStateSync {
                                         }
                                     }
 
-                                    AudioEvent::StateChanged { position } if position == 0.0 => {
-                                        if let Some(ref mut info) = engine.current_info {
-                                            info.offset = Duration::ZERO;
-                                            info.started = Instant::now();
+                                    AudioEvent::StateChanged { generation, position } => {
+                                        if directive::whose(generation, engine.current_generation) == directive::Whose::Current {
+                                            tell_place(engine, position);
                                         }
-                                        emit(AudioEvent::StateChanged { position });
+                                    }
+
+                                    AudioEvent::SourceFailed { generation, place, message } => {
+                                        let failure = Failure { generation, place, message };
+                                        match directive::whose(generation, engine.current_generation) {
+                                            directive::Whose::Current => tell_failure(engine, failure),
+                                            directive::Whose::Ahead => engine.failed_ahead = Some(failure),
+                                            directive::Whose::Left => tracing::debug!(
+                                                "[AUDIO] Discarding the failure of a track already left (gen {} != current {})",
+                                                generation, engine.current_generation
+                                            ),
+                                        }
                                     }
 
                                     other => emit(other),
