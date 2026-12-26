@@ -304,16 +304,59 @@ fn a_seek_goes_anywhere_in_the_book() {
 
 #[test]
 fn a_seek_over_what_was_put_next_leaves_it_queued() {
-    let mut session = on_chapter(0, 30.0, vec![episode("talk")]);
-    session.style = Style::Auralis;
-    let mut bench = begun(session);
-    bench.taps(Tap::Play);
-    bench.is_in(30.0);
-    bench.is_planned();
-    assert_eq!(bench.taps(Tap::Seek { to: 60.0 }), ["seek 60", "load talk"]);
-    assert!(matches!(&bench.told[1], Told::Add { how: How::Now, from: Some(60_000), .. }));
-    assert_eq!(bench.now(), "two");
-    assert_eq!(bench.next(), ["talk", "three", "four"]);
+    for style in [Style::Youtube, Style::Spotify, Style::Auralis] {
+        let session = Session { style, ..on_chapter(0, 30.0, vec![episode("talk")]) };
+        let mut bench = begun(session);
+        bench.taps(Tap::Play);
+        bench.is_in(30.0);
+        bench.is_planned();
+        assert_eq!(bench.taps(Tap::Seek { to: 60.0 }), ["seek 60", "load talk"]);
+        // A seek is no play: it is the same entry that goes on, and the server is told no more than where.
+        assert!(matches!(&bench.told[..], [_, Told::Started(named), _] if named.item_id == "c1"), "{:?}", bench.told);
+        assert_eq!((bench.now(), bench.next()), ("two", vec!["talk", "three", "four"]));
+        assert_eq!(bench.taps(Tap::Seek { to: 10.0 }), ["seek 10", "unload"]);
+        assert_eq!((bench.now(), bench.next()), ("one", vec!["talk", "two", "three", "four"]));
+    }
+}
+
+#[test]
+fn a_chapter_chosen_in_the_queue_leaves_out_what_was_before_it() {
+    let mut bench = Bench::reads(0, 30.0, vec![episode("talk")]);
+    bench.taps(jump("c2"));
+    assert_eq!((bench.now(), bench.next()), ("three", vec!["four"]));
+    // Only started, it would be a seek, which leaves the episode queued.
+    assert!(matches!(&bench.told[1], Told::Jump { item_id, .. } if item_id == "c2"), "{:?}", bench.told);
+
+    let mut bench = Bench::reads(0, 30.0, vec![]);
+    bench.taps(Tap::Next);
+    assert!(matches!(&bench.told[1], Told::Started(named) if named.item_id == "c1"), "{:?}", bench.told);
+}
+
+/// The session as `talk` is played at once with the book on its chapter `n`, `at` seconds in.
+fn after_talk(n: usize, at: f64) -> Session {
+    let block = Block::loose(Kind::Episode, vec![episode("talk")]);
+    rules::added(&on_chapter(n, at, vec![]), How::Now, "", block, 0, &mut Bench::plays(queue_with(&[], &[])).world)
+}
+
+#[test]
+fn a_chapter_cut_short_goes_on_where_it_was_left_unless_it_was_nearly_over() {
+    let titles = |session: &Session| {
+        let left = session.upcoming.iter().map(|entry| format!("{} {}", entry.item.title, entry.start_at));
+        left.collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&after_talk(1, 69.0)), ["two 69", "three 100", "four 150"]);
+    assert_eq!(titles(&after_talk(1, 70.0)), ["three 100", "four 150"]);
+    // Its own end counts, not that of its file.
+    assert_eq!(titles(&after_talk(0, 9.0)), ["one 9", "two 40", "three 100", "four 150"]);
+    assert_eq!(titles(&after_talk(0, 10.0)), ["two 40", "three 100", "four 150"]);
+    let went_on = rules::gone_on(&after_talk(1, 69.0)).unwrap();
+    assert_eq!(went_on.queues.spoken.position.map(|position| position.ms), Some(69_000));
+
+    // Back takes it up there too, and it waits no longer.
+    let again = Entry { start_at: 69.0, ..book().entry(1, "again".into()).unwrap() };
+    let back = rules::gone_back(&after_talk(1, 69.0), again);
+    assert_eq!(back.queues.spoken.position.map(|position| position.ms), Some(69_000));
+    assert_eq!(titles(&back), ["talk 0", "three 100", "four 150"]);
 }
 
 #[test]
@@ -463,7 +506,7 @@ fn audion_s_queue_does_not_go_on_with_a_book() {
 fn a_chapter_of_the_book_that_plays_is_a_seek() {
     let mut bench = Bench::reads(1, 50.0, vec![]);
     assert_eq!(bench.taps(play_item("book", Some(150.0))), ["play book@100 from 50"]);
-    assert_eq!(bench.told(), ["c1 at 50000, 1 heard, paused", "started book", "c3 at 150000, 0 heard"]);
+    assert_eq!(bench.told(), ["c1 at 50000, 1 heard", "started book", "c3 at 150000, 0 heard"]);
 }
 
 #[test]

@@ -229,7 +229,7 @@ impl Player {
             let is_there = if target < from {
                 self.goes_back_to(&whole, target, from, to, world)
             } else {
-                target == from || self.goes_forward_to(&whole, target, to, world)
+                target == from || self.goes_forward_to(&whole, target, world)
             };
             if !is_there {
                 return;
@@ -252,23 +252,14 @@ impl Player {
         true
     }
 
-    fn goes_forward_to(&mut self, whole: &Whole, target: usize, to: f64, world: &mut dyn World) -> bool {
-        let line = self.line();
-        let is_its = |entry: &&Entry| entry.item.named.media == whole.media && entry.item.named.chapter.is_some();
-        let its = line.iter().take_while(is_its).find(|entry| entry.item.named.chapter == Some(target as u32));
-        if let Some(Named { item_id, again, .. }) = its.map(|entry| entry.item.named.clone()) {
-            return self.go_to(&item_id, again, world);
-        }
-        // Something else is to play on the way, and is not passed over by a seek.
+    fn goes_forward_to(&mut self, whole: &Whole, target: usize, world: &mut dyn World) -> bool {
         self.say_position(!self.playing, world);
         let Some(session) = &self.session else { return false };
-        let (id, ms) = (world.new_id(), (to * 1000.0).round() as u64);
-        let Some(block) = block_of(whole, &id) else { return false };
-        let block = Block { at: Some(ms), ..block };
-        let went = rules::added(session, How::Now, &id, block, world.now(), world);
-        let refs = vec![Added { media: whole.media.clone(), item_id: None }];
-        let told = Told::Add { refs, how: How::Now, start: None, from: Some(ms), of: None, shuffle: None };
-        self.log_as(vec![(id, told, None)], world);
+        let chapters = (0..whole.chapters.len()).filter_map(|n| whole.entry(n, world.new_id())).collect();
+        let went = rules::went_on(session, chapters, target);
+        let named = went.as_ref().and_then(Session::current).map(|current| current.named.clone());
+        let Some((went, named)) = went.zip(named) else { return false };
+        self.log(vec![Told::Started(named)], world);
         self.go(went);
         true
     }

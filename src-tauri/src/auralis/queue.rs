@@ -1824,12 +1824,15 @@ impl Player {
         self.go_to(entry.id(), entry.item.named.again, world)
     }
 
-    /// Goes to the entry `id`, wherever it is queued. False when it is nowhere.
+    /// Goes to the entry `id`, wherever it is queued. False when it is nowhere. Past others to a later chapter of the
+    /// book that plays, it is told as a jump, since that chapter only started would be a seek, which passes over nothing.
     fn go_to(&mut self, id: &str, again: Option<u32>, world: &mut dyn World) -> bool {
         let jumped = |player: &Player| player.session.as_ref().and_then(|s| rules::jumped(s, id, again));
         if jumped(self).is_none() {
             return false;
         }
+        let is_first = self.line().first().is_some_and(|first| first.id() == id);
+        let book = self.now.as_ref().map(Now::named).filter(|now| now.chapter.is_some()).map(|now| now.media.clone());
         // What it leaves may only be paused, and keeps its place.
         self.say_position(true, world);
         let to = jumped(self);
@@ -1837,7 +1840,9 @@ impl Player {
         else {
             return false;
         };
-        self.log(vec![Told::Started(named)], world);
+        let is_jump = !is_first && book.as_ref() == Some(&named.media);
+        let told = if is_jump { Told::Jump { item_id: named.item_id, again } } else { Told::Started(named) };
+        self.log(vec![told], world);
         self.go(to);
         true
     }

@@ -8,6 +8,7 @@
 //! played before it was turned on, what an album holds that is not on this device, and all that lies past the entries
 //! shown of a long list.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use super::line::{Context, Entry, Group, How, Item, Known, Media, More, Named, Origin, OriginKind, Position, Put};
@@ -129,6 +130,9 @@ enum List {
     Context,
     Line,
 }
+
+/// How near its end, in seconds, a chapter or an episode is as good as over.
+const NEARLY_OVER: f64 = 30.0;
 
 const LISTS: [List; 3] = [List::User, List::Context, List::Line];
 
@@ -321,6 +325,55 @@ impl Queue {
     }
 }
 
+/// Whether it was heard as good as to its end by `at`.
+fn is_nearly_over(entry: Option<&Entry>, at: Position) -> bool {
+    let end = entry.and_then(Entry::ends);
+    end.is_some_and(|end| at.ms as f64 >= (end - NEARLY_OVER) * 1000.0)
+}
+
+/// Puts each of `items` whose thing has more in `q` back in front of that.
+fn come_back(q: &mut Queue, items: Vec<Item>) {
+    for item in items.into_iter().rev() {
+        let first = |list: &[Item]| list.iter().position(|one| one.is_with(&item));
+        let rest = q.lists().find_map(|list| Some((list, first(q.list(list))?)));
+        if let Some((list, at)) = rest {
+            q.put_in(list, at, vec![item]);
+        }
+    }
+}
+
+/// Puts `rest`, of the thing `left` came with, back in front of what is queued of it: in what the queue plays from
+/// when that is it, else in the person's own list, behind a walk. With nothing of it there it follows what was put next.
+fn put_rest(q: &mut Queue, style: Style, left: &Item, rest: Vec<Item>) {
+    if rest.is_empty() {
+        return;
+    }
+    let is_youtube = style == Style::Youtube;
+    // Cleared, it plays from nothing till there is more of the book again.
+    let whole = q.group_of(left).cloned();
+    if let Some(Group { id: group, from, .. }) = whole.filter(|_| q.context.is_none() && !is_youtube) {
+        q.context = Some(Context { group, from, items: vec![] });
+    }
+    let is_from = |context: &Context| match &left.group {
+        Some(group) => *group == context.group,
+        None => context.items.iter().any(|item| item.is_with(left)),
+    };
+    if !is_youtube && q.context.as_ref().is_some_and(is_from) {
+        return q.put_in(List::Context, 0, rest);
+    }
+    let waits = |item: &Item| item.known.walk.is_none();
+    let first = q.user.iter().position(|item| waits(item) && item.is_with(left));
+    let behind = || q.user.iter().position(|item| waits(item) && item.asked != Some(Put::Next));
+    let at = first.or_else(behind).unwrap_or(q.user.len());
+    q.put_in(List::User, at, rest);
+}
+
+/// Whether `q` holds the chapter `item` of the book that `left` came with still.
+fn is_queued(q: &Queue, left: &Item, item: &Item) -> bool {
+    let its = |one: &Item| one.group.is_none() || one.group == left.group;
+    q.group_of(left).is_some() && q.rest().any(|one| its(one) && one.named.again.is_none() && one.is_same(item))
+}
+
 /// One more than the last place an entry of `list` notes.
 fn places_of(list: &[Item]) -> usize {
     list.iter().filter_map(|item| item.known.place).max().map_or(0, |place| place + 1)
@@ -444,6 +497,21 @@ impl Turn {
             });
         }
         s
+    }
+
+    /// What a play now cuts short in the spoken queue, as it is to wait: its current item, and after a Back all that
+    /// was gone back past, in the order they play; none that is as good as over.
+    fn cut_short(&self) -> Vec<Item> {
+        let q = &self.s.queues.spoken;
+        let on = q.current.clone().map(|mut item| {
+            item.known.position = q.position;
+            item
+        });
+        let cut = on.into_iter().chain(q.user.iter().filter(|item| is_walked(item)).cloned());
+        let is_over = |item: &Item| item.known.position.is_some_and(|at| is_nearly_over(self.known.get(item.id()), at));
+        cut.filter(|item| !is_over(item))
+            .map(|item| Item { known: Known { walk: None, replay: false, ..item.known }, ..item })
+            .collect()
     }
 
     fn q(&mut self, queue: QueueType) -> &mut Queue {
@@ -920,11 +988,23 @@ fn jumped_within(session: &Session, queue: QueueType, id: &str) -> Session {
     turn.done()
 }
 
-/// `entry`, which played before and has a new id, plays again. What it leaves waits for the way forward.
+/// `entry`, which played before and has a new id, plays again. What it leaves waits for the way forward. Cut short, it
+/// waits with the rest of what it came with, and goes on where it was left.
 pub fn gone_back(session: &Session, entry: Entry) -> Session {
     let mut turn = Turn::of(session);
     turn.known.insert(entry.id().to_string(), entry.clone());
     let s = &mut turn.s;
+    let home = s.queues.of_mut(entry.queue);
+    let waits = home.rest().find(|item| {
+        // Of a play that only an answer listed, nobody says what it came with.
+        let is_its = entry.item.group.is_none() || item.is_with(&entry.item);
+        let is_part = item.named.chapter.is_some() || item.known.position.is_some();
+        item.known.walk.is_none() && !item.paused && is_part && is_its && item.is_same(&entry.item)
+    });
+    let waits = waits.cloned();
+    if let Some(waits) = &waits {
+        home.retain(|item| item.id() != waits.id());
+    }
     let lowest = lowest_walk(s);
     let left = s.queues.of_mut(s.active);
     if let Some(mut item) = left.parked() {
@@ -938,49 +1018,39 @@ pub fn gone_back(session: &Session, entry: Entry) -> Session {
     // It is one of what it came with for as long as the queue has more of that.
     let group = item.group.take().filter(|group| q.from() == Some(group) || q.has_of(Some(group)));
     let named = Named { again: None, ..item.named };
-    item = Item { group, known: Known { replay: true, ..Known::default() }, named, ..item };
+    let position = waits.and_then(|waits| waits.known.position);
+    item = Item { group, known: Known { replay: true, position, ..Known::default() }, named, ..item };
     land(s, entry.queue, item);
     settle(s);
     turn.done()
 }
 
 /// The book that plays gone back to an earlier chapter, `ms` from the book's start. `chapters` are that one, under its
-/// new id, and all after it up to the one it leaves. Those wait after it again, but for one that is queued still. A seek
-/// is no play, so nothing is heard or passed over by it. None when no such chapter plays.
+/// new id, and all after it up to the one it leaves. Those wait after it again, behind what was put next, but for one
+/// that is queued still. A seek is no play, so nothing is heard or passed over by it. None when no such chapter plays.
 pub fn went_back(session: &Session, mut chapters: Vec<Entry>, ms: u64, now: i64) -> Option<Session> {
     let mut turn = Turn::of(session);
-    let is_youtube = turn.s.style == Style::Youtube;
+    let style = turn.s.style;
     let lowest = lowest_walk(&turn.s);
     let queue = turn.s.active;
     let left = turn.q(queue).current.clone()?;
     let last = chapters.pop().filter(|last| last.item.is_same(&left) && !chapters.is_empty())?;
     let target = chapters.remove(0);
     let q = turn.q(queue);
-    let whole = q.group_of(&left).cloned();
-    let is_queued = |entry: &Entry| {
-        let its = |item: &Item| item.group.is_none() || item.group == left.group;
-        whole.is_some() && q.rest().any(|item| its(item) && item.named.again.is_none() && item.is_same(&entry.item))
-    };
-    chapters.retain(|entry| !is_queued(entry));
+    chapters.retain(|entry| !is_queued(q, &left, &entry.item));
     let of_it = |item: &Item| Item { group: left.group.clone(), ..item.clone() };
     let mut waiting: Vec<Item> = chapters.iter().map(|entry| of_it(&entry.item)).collect();
     let named = Named { again: None, ..left.named.clone() };
     waiting.push(Item { asked: None, called: false, paused: false, back: false, known: Known::default(), named, ..left.clone() });
-    // Cleared, it plays from nothing till there is more of the book again.
-    if let Some(Group { id: group, from, .. }) = whole.filter(|_| q.context.is_none() && !is_youtube) {
-        q.context = Some(Context { group, from, items: vec![] });
-    }
-    let is_from = |context: &Context| match &left.group {
-        Some(group) => *group == context.group,
-        None => context.items.iter().any(|item| item.follows(&left)),
-    };
     if let Some(lowest) = lowest {
-        q.put_in(List::User, 0, ahead_of_walk(waiting, lowest));
-    } else if !is_youtube && q.context.as_ref().is_some_and(is_from) {
-        q.put_in(List::Context, 0, waiting);
+        // What was put next since the Back stays right after what plays.
+        let is_next = |item: &&Item| item.known.walk.is_some() && item.asked == Some(Put::Next);
+        let next = q.user.iter().take_while(is_next).count();
+        let mut before: Vec<Item> = q.user.drain(..next).collect();
+        before.append(&mut waiting);
+        q.put_in(List::User, 0, ahead_of_walk(before, lowest));
     } else {
-        let at = q.user.iter().position(|item| item.known.walk.is_none()).unwrap_or(q.user.len());
-        q.put_in(List::User, at, waiting);
+        put_rest(q, style, &left, waiting);
     }
     q.current = Some(of_it(&target.item));
     q.position = Some(Position { ms, taken_at: now });
@@ -989,6 +1059,41 @@ pub fn went_back(session: &Session, mut chapters: Vec<Entry>, ms: u64, now: i64)
     }
     // It was in the middle of the one it left, which plays from its start when its turn comes.
     turn.known.insert(left.id().to_string(), last);
+    Some(turn.done())
+}
+
+/// The book that plays, all of whose chapters are `chapters`, gone on to the one with index `to`, at its start. A seek is
+/// no play: those passed over neither play nor count as passed over, and nothing put next or added moves. With nothing
+/// of the book queued any more, as after a Clear, what follows in it is queued again. A chapter that is queued keeps its
+/// id. None when no earlier chapter plays.
+pub fn went_on(session: &Session, chapters: Vec<Entry>, to: usize) -> Option<Session> {
+    let left = session.queues.spoken.current.clone().filter(|_| session.active == QueueType::Spoken)?;
+    let from = chapters.iter().position(|entry| entry.item.is_same(&left)).filter(|from| *from < to)?;
+    let target = chapters.get(to)?;
+    let mut turn = Turn::of(session);
+    let style = turn.s.style;
+    retire(&mut turn.s, QueueType::Spoken);
+    let q = turn.q(QueueType::Spoken);
+    let is_its = |item: &Item| item.is_with(&left) && item.named.media == left.named.media;
+    let is_passed = |item: &Item| is_its(item) && chapters[from + 1..=to].iter().any(|entry| entry.item.is_same(item));
+    // What is not shown may be of it.
+    let has_more = q.more.all() > 0 || q.rest().any(is_its);
+    let found = q.rest().find(|item| is_passed(item) && item.is_same(&target.item)).cloned();
+    let of_it = |item: &Item| Item { group: left.group.clone(), ..item.clone() };
+    let mut on = found.unwrap_or_else(|| of_it(&target.item));
+    on.known.position = None;
+    take_out(&mut turn.s, QueueType::Spoken, is_passed);
+    let q = turn.q(QueueType::Spoken);
+    q.start(on);
+    if !has_more {
+        let rest: Vec<Item> = chapters[to + 1..].iter().map(|entry| of_it(&entry.item)).collect();
+        let rest = rest.into_iter().filter(|item| !is_queued(q, &left, item)).collect();
+        put_rest(q, style, &left, rest);
+    }
+    for entry in chapters {
+        turn.known.entry(entry.id().to_string()).or_insert(entry);
+    }
+    settle(&mut turn.s);
     Some(turn.done())
 }
 
@@ -1228,8 +1333,8 @@ pub fn added(session: &Session, how: How, id: &str, block: Block, now: i64, luck
     enter(session, how, action, id, block, luck)
 }
 
-/// A lone book or episode played now, from its place in it. The entry its queue is on already plays on, and else its
-/// chapters queued before give way to those played now.
+/// A lone book or episode played now, from its place in it. The entry its queue is on already plays on, and another
+/// chapter of that book is a seek. Else its chapters queued before give way to those played now.
 fn played_alone(
     session: &Session,
     how: How,
@@ -1246,8 +1351,18 @@ fn played_alone(
     let at = block.at.map(|at| entries.iter().rposition(|e| e.start_at * 1000.0 <= at as f64).unwrap_or(0));
     let index = at.or(on).unwrap_or(0);
     let (from, on_page, place) = (block.from.clone(), block.on_page, block.at);
-    let played = if on == Some(index) {
-        switched(session, QueueType::Spoken)
+    let played = if let Some(on) = on {
+        let there = switched(session, QueueType::Spoken);
+        let mut chapters = entries.clone();
+        let sought = match index.cmp(&on) {
+            Ordering::Less => {
+                let ms = place.unwrap_or(0);
+                went_back(&there, chapters.drain(index..=on).collect(), ms, now)
+            }
+            Ordering::Equal => None,
+            Ordering::Greater => went_on(&there, chapters, index),
+        };
+        sought.unwrap_or(there)
     } else {
         let is_chapter = |item: &&Item| item.named.media == media && item.named.chapter.is_some();
         let gone: Vec<String> =
@@ -1258,7 +1373,7 @@ fn played_alone(
     };
     let mut turn = Turn::of(&played);
     if let Some(show) = from.filter(|from| from.kind == OriginKind::Show) {
-        go_on_with(&mut turn.s, show, on_page);
+        go_on_with(&mut turn.s, show, on_page, how);
     }
     if let Some(ms) = place {
         turn.q(QueueType::Spoken).position = Some(Position { ms, taken_at: now });
@@ -1267,20 +1382,31 @@ fn played_alone(
 }
 
 /// An episode of `show` was played now. From its page, the show keeps the queue going from then on, and what it played
-/// from gives way. From elsewhere, only where nothing keeps it going yet. The two older styles have no such layer.
-fn go_on_with(s: &mut Session, show: Origin, on_page: bool) {
-    let is_auralis = s.style == Style::Auralis;
+/// from gives way, as `enter` has it, also when the episode played already. From elsewhere, only where nothing keeps it
+/// going yet. The two older styles have no such layer.
+fn go_on_with(s: &mut Session, show: Origin, on_page: bool, how: How) {
+    let style = s.style;
+    let is_auralis = style == Style::Auralis;
     let queue = &mut s.queues.spoken;
     if !is_auralis {
         queue.going = None;
-        return;
-    }
-    if on_page || queue.going.is_none() {
+    } else if on_page || queue.going.is_none() {
         queue.going = Some(show);
     }
-    if let Some(group) = queue.from().cloned().filter(|_| on_page) {
-        queue.give_way(&HashSet::from([group]));
-        queue.context = None;
+    if on_page && replaces(style, how) {
+        let plays = queue.current.as_ref().and_then(|item| item.group.clone());
+        queue.give_way(&queue.played_from(style, plays));
+        queue.context.take_if(|_| is_auralis);
+    }
+}
+
+/// Whether a whole thing that plays now by the button `how` takes the place of what its queue played from. What is put
+/// next or last, and plays now as nothing else did, does so only in Auralis style.
+fn replaces(style: Style, how: How) -> bool {
+    match style {
+        Style::Youtube => how == How::Now,
+        Style::Spotify => false,
+        Style::Auralis => true,
     }
 }
 
@@ -1364,18 +1490,14 @@ fn enter(session: &Session, how: How, action: Action, id: &str, block: Block, lu
 
     // The picks followed what was there before.
     turn.picks.clear();
+    let cut_short = if queue == QueueType::Spoken { turn.cut_short() } else { vec![] };
     let s = &mut turn.s;
     let plays = s.queues.of(queue).current.as_ref().and_then(|item| item.group.clone());
     retire(s, queue);
     end_walk(s, Some(queue));
     let q = s.queues.of_mut(queue);
     let (list, _) = placement(style, Action::Now, is_whole);
-    let replaces = match style {
-        // What is put next or last, and plays now as nothing else did, takes the place of nothing.
-        Style::Youtube => is_whole && how == How::Now,
-        Style::Spotify => false,
-        Style::Auralis => is_whole,
-    };
+    let replaces = is_whole && replaces(style, how);
     if replaces || list == List::Context {
         // What only Repeat brought back there is no part of what plays now.
         q.user.retain(|item| item.named.again.is_none());
@@ -1383,6 +1505,7 @@ fn enter(session: &Session, how: How, action: Action, id: &str, block: Block, lu
     if replaces {
         q.give_way(&q.played_from(style, plays));
     }
+    come_back(q, cut_short);
     note_playing_from(q, from, groups, is_whole, id);
 
     let mut playing = laid;
@@ -1488,7 +1611,7 @@ pub(super) mod tests {
     use serde_json::{Value, json};
 
     use super::super::line::tests::{pick, session_of, song, spoken, with_spoken};
-    use super::super::line::{Command, OfKind, Told};
+    use super::super::line::{Added, Command, OfKind, Told};
     use super::*;
 
     /// Chance that always has the first of them, so that a list by chance is one that moved on by one.
@@ -1720,7 +1843,16 @@ pub(super) mod tests {
                 Some(gone_back(s, Entry::bare(item, queue)))
             }
             Told::Jump { item_id, again } => jumped(s, item_id, *again),
-            Told::Started(named) => jumped(s, &named.item_id, named.again),
+            Told::Started(named) => {
+                let on = s.current().filter(|current| current.named.media == named.media);
+                let goes_on = on.is_some_and(|current| current.named.chapter < named.chapter);
+                let Some(to) = named.chapter.filter(|_| goes_on) else { return jumped(s, &named.item_id, named.again) };
+                let refs = vec![Added { media: named.media.clone(), item_id: None }];
+                let add = Told::Add { refs, how: How::Now, start: None, from: None, of: None, shuffle: None };
+                let mut chapters = block_of(&command.id, &add, things).1.things.remove(0).entries;
+                chapters[to as usize].item.named = named.clone();
+                went_on(s, chapters, to as usize)
+            }
             Told::Remove { item_ids } => removed(s, item_ids),
             Told::Move { item_id, before } => moved(s, item_id, before.as_deref()),
             Told::Clear { queue } => Some(cleared(s, *queue)),

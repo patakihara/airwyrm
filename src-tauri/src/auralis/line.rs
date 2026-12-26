@@ -601,6 +601,15 @@ impl Item {
         self.named.media == other.named.media && self.named.chapter == other.named.chapter
     }
 
+    /// Whether it came with the same thing as `other`: its group, or without one the book both are chapters of.
+    pub fn is_with(&self, other: &Item) -> bool {
+        let is_chapter = |item: &Item| item.group.is_none() && item.named.chapter.is_some();
+        match &other.group {
+            Some(_) => self.group == other.group,
+            None => is_chapter(self) && is_chapter(other) && self.named.media == other.named.media,
+        }
+    }
+
     /// Whether it is the chapter right after `other`, of the same book.
     pub fn follows(&self, other: &Item) -> bool {
         let after = other.named.chapter.map(|chapter| chapter + 1);
@@ -619,6 +628,13 @@ impl Entry {
             (Some(end), Some(length)) => (end - length).max(0.0),
             _ => 0.0,
         }
+    }
+
+    /// Where it ends, as far as it says. A length alone tells nothing of where in its book a chapter is.
+    pub fn ends(&self) -> Option<f64> {
+        let last = self.tracks.as_ref().and_then(|tracks| tracks.last());
+        let length = self.item.duration.filter(|_| self.item.named.chapter.is_none());
+        self.end_at.or(last.map(|track| track.offset + track.duration)).or(length)
     }
 
     /// `at`, or its start when that is outside the chapter it is.
