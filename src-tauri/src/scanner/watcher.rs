@@ -34,7 +34,8 @@ type AudionDebouncer = Debouncer<notify::RecommendedWatcher, RecommendedCache>;
 /// how long the debouncer waits for related events to settle before handing us a batch
 /// short enough that a single save feels instant
 /// long enough to coalesce a multi-file save/drop into one batch
-const DEBOUNCE_WINDOW: Duration = Duration::from_millis(800);
+/// it looks for them four times in this window for as long as the app lives, so a phone's is longer: each look wakes it
+const DEBOUNCE_WINDOW: Duration = Duration::from_millis(if cfg!(target_os = "android") { 4_000 } else { 800 });
 
 /// tauri-managed state holding the live debouncer and the set of paths currently under watch
 /// (so add/remove-folder can stay idempotent)

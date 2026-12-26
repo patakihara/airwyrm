@@ -7,9 +7,13 @@ import {
 } from './player';
 import { lyricsVisible } from './lyrics';
 import { updateSmtcMetadata, updateSmtcPlaybackState } from './player';
+import { isWindowHidden } from './offstage';
+import { catchUpReckoning } from './player/reckoning';
 import type { Track } from '$lib/api/tauri';
 
 const STORAGE_KEY = 'rlist_player_state';
+const SAVE_MS = 5000;
+const HIDDEN_SAVE_MS = 60_000;
 
 export interface PersistedState {
     volume: number;           // Slider value (0-1), linear
@@ -207,8 +211,14 @@ export function setupAutoSave(): void {
     // Trigger save on queue changes (might be frequent for big adds, but debounced)
     queue.subscribe(() => scheduleStateSave());
 
-    // The place in the song, in case the app is closed while it plays.
+    // The place in the song, in case the app is closed while it plays. Out of sight, where the clock rests, it is
+    // brought up to now first, and seldom, as each save writes the whole queue.
+    let saved = 0;
     setInterval(() => {
-        if (get(isPlaying)) scheduleStateSave();
-    }, 5000);
+        const hidden = get(isWindowHidden);
+        if (!get(isPlaying) || (hidden && Date.now() - saved < HIDDEN_SAVE_MS)) return;
+        saved = Date.now();
+        if (hidden) catchUpReckoning();
+        scheduleStateSave();
+    }, SAVE_MS);
 }

@@ -32,7 +32,9 @@ pub mod plays;
 /// The server a build signs in to unless another is typed in, given at build time.
 const DEFAULT_SERVER: Option<&str> = option_env!("AURALIS_SERVER");
 const CALLBACK: &str = "auralis://auth/callback";
-const REPORT_EVERY: Duration = Duration::from_secs(15);
+/// A pause, a jump and an end are told at once. On a phone each report wakes the radio, which then stays awake for
+/// seconds. The server forgets a play it has not heard of for 10 minutes.
+const REPORT_EVERY: Duration = Duration::from_secs(if cfg!(target_os = "android") { 2 * 60 } else { 15 });
 const MAX_REQUEST_HEAD: usize = 16 * 1024;
 
 #[derive(Default, Clone, Serialize, Deserialize)]
