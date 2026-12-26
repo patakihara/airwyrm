@@ -45,7 +45,7 @@
     }
 
     // Derive active tab from current state
-    $: activeTab = deriveActiveTab($currentView.type);
+    $: activeTab = $currentView.show ? "discover" : deriveActiveTab($currentView.type);
     $: activeTabIndex = activeTab === null ? -1 : ["home", "library", "discover", "plugins"].indexOf(activeTab);
 
     function deriveActiveTab(viewType: string): MobileTab | null {

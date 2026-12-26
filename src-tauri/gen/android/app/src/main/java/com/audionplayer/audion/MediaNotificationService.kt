@@ -163,6 +163,8 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 if (wakeLock?.isHeld == false) {
                     wakeLock?.acquire()
                 }
+                // Auralis's queue goes on without the page
+                if (!AuralisPlayer.writes()) keepPageAwake()
             } else {
                 if (wakeLock?.isHeld == true) {
                     wakeLock?.release()
@@ -171,6 +173,15 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         } catch (e: Exception) {
             Log.w(TAG, "Failed to update WakeLock", e)
         }
+    }
+
+    /**
+     * The page decides what plays once the queue ran out. Leaving the app while paused puts it to sleep, and
+     * MainActivity.onPause only keeps it up when something played then: playing on from here has to wake it.
+     */
+    private fun keepPageAwake() {
+        webViewRef?.onResume()
+        webViewRef?.resumeTimers()
     }
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
@@ -386,6 +397,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                         applyNotificationState(null)
                     }
                     "playbackState" -> {
+                        catchUpPosition()
                         lastKnownIsPlaying = obj.optBoolean("isPlaying", lastKnownIsPlaying)
                         if (lastKnownIsPlaying) {
                             requestAppAudioFocus()
@@ -441,6 +453,14 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         if (!isCounted || !started()) return START_STICKY
         stopSelf()
         return START_NOT_STICKY
+    }
+
+    /** The place is said only when it jumps. In between it is as far as the session has counted. */
+    private fun catchUpPosition() {
+        val state = mediaSession?.controller?.playbackState ?: return
+        if (state.state != PlaybackStateCompat.STATE_PLAYING || state.position < 0) return
+        val passed = android.os.SystemClock.elapsedRealtime() - state.lastPositionUpdateTime
+        currentPositionSecs = (state.position + passed * state.playbackSpeed) / 1000.0
     }
 
     private fun applyNotificationState(artUrlOverride: String?) {
@@ -814,7 +834,11 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                         withContext(Dispatchers.Main) {
                             val sign = AuralisPlayer.sign?.takeIf { AuralisPlayer.writes() }
                             if (sign != null) show(sign)
-                            else updateNotification(title, artist, album, isPlaying, isLoved, null, currentTime, duration, isShuffled, repeatMode)
+                            else {
+                                // the song may have begun or moved on while the cover was read
+                                catchUpPosition()
+                                applyNotificationState(null)
+                            }
                         }
                     } else {
                         Log.w(TAG, "Art load returned null bitmap for url: ${artUrl.take(120)}")
@@ -828,7 +852,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         }
 
         // Build notification
-        val notification = buildNotification(title, artist, album, isPlaying, isLoved, currentTime, duration)
+        val notification = buildNotification(title, artist, album, isPlaying, isLoved)
         startForeground(NOTIFICATION_ID, notification)
     }
 
@@ -837,9 +861,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         artist: String,
         album: String,
         isPlaying: Boolean,
-        isLoved: Boolean,
-        currentTime: String?,
-        duration: String?
+        isLoved: Boolean
     ): Notification {
         Log.d(TAG, "buildNotification: smallIcon=R.drawable.ic_notification hasLargeIconBitmap=${currentArtBitmap != null}${currentArtBitmap?.let { " (${it.width}x${it.height})" } ?: ""}")
 
@@ -873,15 +895,10 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // Auralis's queue has the system count on from where the song was, and does not come by each second
-        val timeInfo = if (!AuralisPlayer.writes() && !currentTime.isNullOrEmpty() && !duration.isNullOrEmpty()) {
-            "$currentTime / $duration"
-        } else ""
-
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(artist)
-            .setSubText(if (timeInfo.isNotEmpty()) "$album  •  $timeInfo" else album)
+            .setSubText(album)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(contentIntent)
             .setDeleteIntent(stopIntent)

@@ -1,5 +1,5 @@
 import { derived, get } from 'svelte/store';
-import { queueOwned } from '$lib/auralis/owner';
+import { ownsControls, queueOwned } from '$lib/auralis/owner';
 import { skipsByTime } from '$lib/auralis/play';
 import { activeBackend, currentTrack, isPlaying, togglePlay, nextTrack, previousTrack, currentTime, duration, shuffle, repeat, toggleShuffle, cycleRepeat, playTrackById, playbackSpeed } from '$lib/stores/player';
 import { nativeAudioStop } from '$lib/services/native-audio';
@@ -56,8 +56,24 @@ declare global {
 let notificationInitialized = false;
 let lastArtUrl: string | null = null;
 let lastArtBase64: string | null = null;
-let lastProgressSecond = -1;
-let lastDurationSecond = -1;
+let told: { pos: number; dur: number; playing: boolean; speed: number; at: number } | null = null;
+
+/** Whether Android, which counts on from what it was last told, still shows the right place. */
+function countsOn(pos: number, dur: number): boolean {
+    // Auralis's queue has it show the place then, and it does not hear the page.
+    if (ownsControls()) {
+        told = null;
+        return true;
+    }
+    const now = { pos: pos || 0, dur: Math.floor(dur || 0), playing: get(isPlaying), speed: get(playbackSpeed), at: performance.now() };
+    if (told && told.dur === now.dur && told.playing === now.playing && told.speed === now.speed) {
+        const shown = told.pos + (told.playing ? ((now.at - told.at) / 1000) * told.speed : 0);
+        // it is told whole seconds
+        if (Math.abs(shown - now.pos) < 1.5) return true;
+    }
+    told = now;
+    return false;
+}
 let trackChangeGen = 0;
 let unsubscribers: (() => void)[] = [];
 
@@ -132,19 +148,14 @@ export async function initAndroidNotification() {
         if (!track) {
             lastArtUrl = null;
             lastArtBase64 = null;
-            lastProgressSecond = -1;
-            lastDurationSecond = -1;
+            told = null;
             // Not for the instant without one when the queue goes over to another owner.
             await new Promise((done) => setTimeout(done));
             if (gen === trackChangeGen) window.AndroidMediaNotification?.stopNotification();
             return;
         }
 
-        const playing = get(isPlaying);
-        const loved = get(currentTrackLiked);
         const artUrl = resolveTrackCover(track);
-        const pos = get(currentTime);
-        const dur = get(duration);
 
         console.log('[Android Notification][Art] track changed:', {
             title: track.title,
@@ -191,15 +202,16 @@ export async function initAndroidNotification() {
 
         if (gen !== trackChangeGen) return;
 
+        // read only now, as playback may have begun while the cover was read
         window.AndroidMediaNotification?.startNotification(
             track.title || 'Unknown Title',
             track.artist || 'Unknown Artist',
             track.album || '',
-            playing,
-            loved,
+            get(isPlaying),
+            get(currentTrackLiked),
             artData,
-            formatDuration(pos),
-            formatDuration(dur),
+            formatDuration(get(currentTime)),
+            formatDuration(get(duration)),
             get(shuffle),
             get(repeat)
         );
@@ -231,15 +243,7 @@ export async function initAndroidNotification() {
         if (!track) return;
 
         const dur = get(duration);
-        const posSecond = Math.floor(pos || 0);
-        const durSecond = Math.floor(dur || 0);
-
-        if (posSecond === lastProgressSecond && durSecond === lastDurationSecond) {
-            return;
-        }
-
-        lastProgressSecond = posSecond;
-        lastDurationSecond = durSecond;
+        if (countsOn(pos, dur)) return;
 
         window.AndroidMediaNotification?.updateNotification(
             track.title || 'Unknown Title',
@@ -260,15 +264,7 @@ export async function initAndroidNotification() {
         if (!track) return;
 
         const pos = get(currentTime);
-        const posSecond = Math.floor(pos || 0);
-        const durSecond = Math.floor(dur || 0);
-
-        if (posSecond === lastProgressSecond && durSecond === lastDurationSecond) {
-            return;
-        }
-
-        lastProgressSecond = posSecond;
-        lastDurationSecond = durSecond;
+        if (countsOn(pos, dur)) return;
 
         window.AndroidMediaNotification?.updateNotification(
             track.title || 'Unknown Title',

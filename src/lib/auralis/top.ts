@@ -1,9 +1,9 @@
 /** What the person played most, as the server counts it: here, in Auralis, and before in the services they left. */
 import { derived, writable } from 'svelte/store';
-import type { Track } from '$lib/api/tauri';
+import type { Album, Track } from '$lib/api/tauri';
 import { albums, tracks } from '$lib/stores/library';
 import { goToAlbumDetail, goToDiscover } from '$lib/stores/view';
-import { refKey, topPlayed, type TopAlbum, type TopPeriod, type TopSong } from './api';
+import { refKey, topPlayed, type MediaRef, type TopAlbum, type TopPeriod, type TopSong } from './api';
 import { kept } from './kept';
 import { songTrack } from './provider';
 
@@ -37,7 +37,12 @@ export interface PlayedAlbum extends TopAlbum {
 }
 
 const plain = (s: string) => s.toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').trim();
-const find = (title: string, artist: string | undefined) => goToDiscover([artist, title].filter(Boolean).join(' '));
+export const find = (title: string, artist: string | undefined) => goToDiscover([artist, title].filter(Boolean).join(' '));
+
+/** The id here of an album of the server's library. */
+export const ownAlbum = (ref: MediaRef, title: string, artist: string, $tracks: Track[], $albums: Album[]) =>
+    $tracks.find((t) => t.album_id && t.cover_url === `auralis-cover://${refKey(ref)}`)?.album_id ??
+    $albums.find((a) => plain(a.name) === plain(title) && plain(a.artist ?? '') === plain(artist))?.id;
 
 export const top = derived(
     [period, lists.halfYear.value, lists.all.value, tracks, albums],
@@ -53,10 +58,7 @@ export const top = derived(
                 return { ...song, key, track };
             }),
             albums: got.albums.map((album) => {
-                const mine = album.ref && (
-                    $tracks.find((t) => t.album_id && t.cover_url === `auralis-cover://${refKey(album.ref!)}`)?.album_id ??
-                    $albums.find((a) => plain(a.name) === plain(album.title) && plain(a.artist ?? '') === plain(album.artist))?.id
-                );
+                const mine = album.ref && ownAlbum(album.ref, album.title, album.artist, $tracks, $albums);
                 return {
                     ...album, key: `${album.title}\n${album.artist}`,
                     open: () => (mine ? goToAlbumDetail(mine) : find(album.title, album.artist)),

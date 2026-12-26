@@ -96,7 +96,8 @@
   let isAndroid = false;
   let isLinux = false;
 
-  $: displayProgress = isSeeking ? seekPos : $progress;
+  // by the second: a finer step moves the bar less than a pixel, and has the screen drawn anew
+  $: displayProgress = isSeeking ? seekPos : $duration > 0 ? Math.min(1, Math.floor($currentTime) / $duration) : $progress;
   $: displayCurrentTime = isSeeking ? seekPos * ($duration || 0) : $currentTime;
 
   // mobile lyrics live inside this view; leaving it must not leave the
@@ -2371,6 +2372,20 @@
   .fullscreen-player.android-lite .artist-marquee {
     mask-image: none;
     -webkit-mask-image: none;
+  }
+
+  /* these would have the screen draw at each frame for as long as the player is open */
+  .fullscreen-player.android-lite .progress-shimmer {
+    display: none;
+  }
+
+  .fullscreen-player.android-lite .progress-fill {
+    transition: none;
+  }
+
+  /* drawn by itself, without the background behind it */
+  .fullscreen-player.android-lite .progress-bar {
+    will-change: transform;
   }
 
   .fullscreen-player.android-lite .compact-line {

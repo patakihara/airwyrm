@@ -33,14 +33,17 @@ export interface Episode {
     publishedAt: number | null;
     duration: number | null;
     progress: number | null;
+    /** Finished now. Playing it again ends that. */
     finished: boolean;
+    /** Finished at least once, a replay under way or not. A server before 0.14.2 does not say. */
+    played?: boolean;
 }
 
 export interface Item extends Card {
     duration: number | null;
     chapters: Chapter[];
     episodes: Episode[];
-    episode?: { show: MediaRef; description: string | null; publishedAt: number | null; finished: boolean };
+    episode?: { show: MediaRef; description: string | null; publishedAt: number | null; finished: boolean; played?: boolean };
 }
 
 export interface Plan {
@@ -128,7 +131,23 @@ const said = (cards: Card[]) => cards.map((card) => ({ ...card, sub: byline(card
 export const library = async (medium: Medium) =>
     said((await read<{ items: Card[] }>(`/api/library/${medium}?sort=title`)).items);
 
+/** Counts the changes made here to what follows an episode. */
+export const reordered = writable(0);
+async function reorders<T>(change: Promise<T>): Promise<T> {
+    const done = await change;
+    reordered.update((n) => n + 1);
+    return done;
+}
+
+/** Has a podcast's episodes come in this order on every device, and follow each other in it; null for its own. */
+export const sortEpisodes = (show: string, sort: 'newest' | 'oldest' | null) =>
+    reorders(send<unknown>('PUT', `/api/items/${encodeURIComponent(show)}/sort`, { sort }));
+
 export const item = (key: string) => read<Item>(`/api/items/${encodeURIComponent(key)}`);
+
+/** What plays by itself after the book or episode `ref`, the first of these first. */
+export const followingOf = async (ref: string) =>
+    said((await read<{ items: Card[] }>(`/api/items/${encodeURIComponent(ref)}/following`)).items);
 
 /** What to go on with: books and episodes under way, and the next ones. */
 export const upNext = async () =>
@@ -181,6 +200,8 @@ export interface Request {
     status: RequestStatus;
     progress: number | null;
     reason: string | null;
+    /** What holds it up; it goes on by itself. */
+    waiting?: 'youtube';
     verbs: ('retry' | 'cancel' | 'choose' | 'pickAnother')[];
     candidates: { id: string; title: string; source: string; size: number | null }[];
 }
@@ -211,12 +232,19 @@ export interface FoundSong {
 
 export interface FoundArtist { name: string; art: string | null }
 
-/** Where a search looks. Each is asked for on its own, so none waits for another. */
-export const PARTS = ['library', 'songs', 'albums', 'artists', 'books', 'podcasts'] as const;
+/** One row of the server's one ranking: its kind, and the row under the field of that name alone. */
+export type Best =
+    | { kind: 'result'; result: Found } | { kind: 'book'; book: FoundBook } | { kind: 'album'; album: FoundAlbum }
+    | { kind: 'podcast'; podcast: FoundShow } | { kind: 'song'; song: FoundSong } | { kind: 'artist'; artist: FoundArtist };
+
+/** Where a search looks. Each is asked for on its own, so none waits for another. `best` ranks what all of them find. */
+export const PARTS = ['best', 'library', 'songs', 'albums', 'artists', 'books', 'podcasts'] as const;
 export type Part = (typeof PARTS)[number];
 
 export interface SearchAnswer {
     query: string;
+    /** Every kind in one ranking, best first; null until it is there. */
+    best: Best[] | null;
     results: Found[];
     books: FoundBook[];
     albums: FoundAlbum[];
@@ -228,6 +256,10 @@ export interface SearchAnswer {
     /** YouTube turned the server away lately, so no channel is found or followed for now. */
     youtubeResting?: boolean;
 }
+
+/** Marks an episode played or unplayed, for good and on every device. */
+export const markPlayed = (key: string, played: boolean) =>
+    reorders(send<{ ok: true }>(played ? 'PUT' : 'DELETE', `/api/played/${encodeURIComponent(key)}`));
 
 async function send<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
     const answer = await invoke<{ status: number; body: T & { error?: string } }>('auralis_request', { method, path, body });
@@ -279,11 +311,23 @@ export const outsideAlbum = (id: string, title = '', artist = '') => {
     const said = Object.entries({ title, artist }).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
     return read<{ album: FoundAlbum | null; songs: FoundSong[] }>(`/api/search/albums/${encodeURIComponent(id)}${said && `?${said}`}`);
 };
+/** A podcast or channel the library lacks, to look at before following it. */
+export interface ShowPage { show: FoundShow; description: string | null; episodes: { title: string; publishedAt: number | null; duration: number | null }[] }
+export async function showPage({ target: { ids } }: RequestRef): Promise<ShowPage> {
+    const asked = Object.entries(ids).filter(([k]) => ['youtubeChannelId', 'feedUrl', 'itunesId'].includes(k));
+    const { status, body } = await invoke<{ status: number; body: ShowPage & { error?: string } }>('auralis_request', {
+        method: 'GET', path: `/api/search/shows?${asked.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}`,
+    });
+    if (status === 200) return body;
+    throw new Error(REFUSED[status === 404 ? 'not_found' : (body?.error ?? '')] ?? `The server answered ${status}`);
+}
+
 /** An artist's albums, EPs and singles that the library lacks. */
 export const artistAlbums = async (name: string) =>
     (await read<{ albums: FoundAlbum[] }>(`/api/search/artists/albums?name=${encodeURIComponent(name)}`)).albums;
 
-export const listRequests = () => read<{ inFlight: Request[]; needsChoice: Request[] }>('/api/requests');
+/** `subscribing` holds the podcasts on their way. They are no downloads, so the page of requests leaves them out. */
+export const listRequests = () => read<{ inFlight: Request[]; needsChoice: Request[]; subscribing?: Request[] }>('/api/requests');
 export const makeRequest = (ref: RequestRef) => send<Request>('POST', '/api/requests', { ref });
 /** Asks for a song that only streams to be kept in the library. */
 export const keepSong = (ref: MediaRef) => send<Request>('POST', '/api/keep', { ref });

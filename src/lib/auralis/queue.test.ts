@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
 import type { Adopted, Handed, Row, Snapshot, Tap } from './player';
@@ -22,6 +22,9 @@ const { rust, spies, network } = vi.hoisted(() => {
             did: [] as string[],
             tell: (_: { payload: unknown }) => {},
             takeBack: () => {},
+            direct: (_: { payload: unknown }) => {},
+            /** Audion's own queue at its end asks the server what follows an episode. */
+            follows: null as Promise<void> | null,
         },
         spies: {
             recordTrackPlay: none(), recordRecentPlayContext: vi.fn(), start: vi.fn(), stop: vi.fn(),
@@ -44,6 +47,20 @@ vi.mock('@tauri-apps/api/core', () => ({
         if (command === 'auralis_queue_aside') rust.asides.push(given.clear);
         if (command === 'auralis_queue_loudness') rust.loudness.push((given as unknown as { loudness: unknown }).loudness);
         if (command === 'auralis_status') return { server: '', signed_in: false, owns_queue: false };
+        if (command === 'auralis_play') {
+            const { item } = given as unknown as { item: string };
+            const url = `http://127.0.0.1:1/api/media/${item}/tracks/0?item=${item}&at=0`;
+            return {
+                meta: { title: item, sub: 'The show', art: null, variant: 'spoken' }, chapters: [], startAt: 61,
+                tracks: [{ url, mime: 'audio/mpeg', duration: 900, offset: 0 }],
+            };
+        }
+        if (command === 'auralis_request') {
+            rust.did.push((given as unknown as { path: string }).path);
+            await rust.follows;
+            const next = { ref: { source: 'abs', id: 'ep2' }, kind: 'episode', title: 'ep2', sub: 'The show', art: null, progress: null };
+            return { status: 200, body: { items: [next] } };
+        }
         if (command === 'auralis_queue_tracks') {
             rust.asked.push(given.keys);
             return rust.library.filter((track) => given.keys.includes((track as Track).external_id!));
@@ -54,6 +71,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 vi.mock('@tauri-apps/api/event', () => ({
     listen: vi.fn(async (name: string, heard: typeof rust.tell) => {
         if (name === 'auralis-queue') rust.tell = heard;
+        if (name === 'player://event') rust.direct = heard;
         if (name === 'auralis-queue-taken') rust.takeBack = heard as () => void;
         return () => {};
     }),
@@ -99,7 +117,10 @@ import { sleepTimerMode, startSleepTimerEndOfTrack, stopSleepTimer } from '$lib/
 import { session } from './api';
 import { queueOwned, queueOwner } from './owner';
 import { bringOwnBack, ownAside } from './own';
+import type { Item } from './api';
+import { comingUp, initAuralisPlayback, playItem, queueEpisode, refreshComing } from './play';
 import { initAuralisQueue, setLearns } from './queue';
+import { initPlayerBridge } from '$lib/stores/player/player';
 
 const toggleScrobbling = () => {
     appSettings.toggleListenBrainz();
@@ -139,7 +160,7 @@ await initAuralisQueue();
 beforeEach(async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
-    Object.assign(rust, { now: snapshot(), library: [], taps: [], asked: [], asides: [], did: [], lets: null });
+    Object.assign(rust, { now: snapshot(), library: [], taps: [], asked: [], asides: [], did: [], lets: null, follows: null });
     player.shuffle.set(false);
     player.activeBackend.set('none');
     player.currentTrack.set(null);
@@ -734,6 +755,93 @@ describe('a song only the phone has joins', () => {
         it('a book’s end is not for Auralis’s music to follow', () => {
             player.currentTrack.set({ ...song('b'), external_id: 'abs:b#0', spoken: true });
             expect(queueOwner.goesOn(other)).toBe(false);
+        });
+    });
+
+    describe('an episode joins', () => {
+        const FOLLOWING = '/api/items/abs%3Aep1/following';
+        const episode = { ref: { source: 'abs', id: 'ep1' }, title: 'ep1', sub: 'The show', art: null, duration: 900 } as Item;
+        const runsOut = async () => {
+            rust.direct({ payload: { type: 'QueueExhausted', data: { generation: 1 } } });
+            await settled();
+        };
+        const isAuralis = () => get(queueOwned);
+        let stop = () => {};
+        beforeAll(async () => {
+            vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+            initAuralisPlayback();
+            await initPlayerBridge();
+        });
+        beforeEach(() => {
+            hands();
+            stop = comingUp.subscribe(() => {});
+        });
+        afterEach(() => stop());
+        const comes = () => get(comingUp).map((card) => card.title);
+
+        it('it has the phone’s queue go on with what plays, and the episode next', async () => {
+            queueEpisode(episode);
+            await settled();
+            expect([isAuralis(), plays(), titles()]).toEqual([false, 's3', ['s1', 's2', 's3', 'ep1', 's4', 's5']]);
+            expect(await taps()).toEqual([]);
+        });
+
+        it('it plays from where it was left, and the show goes on once the queue ran out on it', async () => {
+            hands({ following: [], unshuffled: [] });
+            queueEpisode(episode);
+            await settled();
+            void player.playFromQueue(3);
+            await settled();
+            expect([plays(), get(player.currentTime), comes()]).toEqual(['ep1', 61, ['ep2']]);
+            await runsOut();
+            expect([isAuralis(), plays(), titles()]).toEqual([false, 'abs:ep2', ['abs:ep2']]);
+            expect(await taps()).toEqual([]);
+        });
+
+        it('music after it goes on from Auralis’s picks, with Autoplay on', async () => {
+            appSettings.setAutoplay(true);
+            queueEpisode(episode);
+            await settled();
+            void player.playFromQueue(3);
+            await settled();
+            void player.playFromQueue(5);
+            await settled();
+            await runsOut();
+            appSettings.setAutoplay(false);
+            expect([isAuralis(), await taps()]).toEqual([true, [{ type: 'goOn' }]]);
+        });
+
+        it('what follows an episode is the server’s to say while Auralis has the queue', async () => {
+            await playItem('abs:ep1');
+            await settled();
+            expect([isAuralis(), comes()]).toEqual([false, ['ep2']]);
+            rust.now = playing('s8', 7);
+            player.playTracks([song('s8')], 0);
+            await settled();
+            rust.did = [];
+            refreshComing();
+            await runsOut();
+            expect([isAuralis(), plays(), comes()]).toEqual([true, 's8', []]);
+            expect(rust.did).toEqual([]);
+            // Also when its own queue lists an episode.
+            await told(snapshot({ following: [row('ep1', { ref: { source: 'abs', id: 'ep1' }, queue: 'spoken' })] }));
+            expect([titles().at(-1), comes()]).toEqual(['ep1', []]);
+        });
+
+        it('a list played while the server is asked what follows is what plays', async () => {
+            await playItem('abs:ep1');
+            await settled();
+            let answer = () => {};
+            rust.follows = new Promise((done) => (answer = () => done()));
+            await runsOut();
+            expect(rust.did).toContain(FOLLOWING);
+            rust.now = playing('s8', 7);
+            player.playTracks([song('s8')], 0);
+            await settled();
+            answer();
+            await settled();
+            expect([isAuralis(), plays(), get(player.isPlaying)]).toEqual([true, 's8', true]);
+            expect((await taps()).map((tap) => tap.type)).toEqual(['playList']);
         });
     });
 

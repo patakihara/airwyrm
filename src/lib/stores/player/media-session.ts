@@ -249,6 +249,8 @@ export function updateMediaSessionPlaybackState(state: 'playing' | 'paused' | 'n
     }
 }
 
+let _told = { dur: 0, rate: 0, pos: 0, at: 0 };
+
 export function updateMediaSessionPosition(): void {
     if (isNativeIosMediaManaged()) return;
     if (!('mediaSession' in navigator)) return;
@@ -260,9 +262,15 @@ export function updateMediaSessionPosition(): void {
 
     try {
         const safePos = Math.max(0, Math.min(pos, dur));
+        const rate = get(playbackSpeed);
+        const at = performance.now();
+        // the browser counts on by itself
+        const shown = _told.pos + ((at - _told.at) / 1000) * _told.rate;
+        if (_told.dur === dur && _told.rate === rate && Math.abs(shown - safePos) < 1) return;
+        _told = { dur, rate, pos: safePos, at };
         navigator.mediaSession.setPositionState({
             duration: dur,
-            playbackRate: get(playbackSpeed),
+            playbackRate: rate,
             position: safePos,
         });
     } catch (err) {

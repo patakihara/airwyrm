@@ -6,12 +6,12 @@ import { derived, get } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
 import { playTracks } from '$lib/stores/player';
 import { setHomeRows } from '$lib/stores/homeLayout';
-import { goToDiscover, goToItem, goToOutsideAlbum, goToRequests } from '$lib/stores/view';
+import { goToDiscover, goToItem, goToOutsideAlbum, goToRequests, goToShow } from '$lib/stores/view';
 import { artUrl, recommended, refKey, session, type PickShelf, type RequestRef, type SearchAnswer, type Why } from './api';
-import { askFor, made, outside, rowOf, type Outside } from './found';
+import { askFor, made, outside, rowOf, rowWords, type Outside } from './found';
 import { kept } from './kept';
 import { songTrack } from './provider';
-import { requests, statusWords } from './requests';
+import { asked as underWay } from './requests';
 
 export interface Pick {
     key: string;
@@ -68,7 +68,7 @@ export const missing = derived([session, feed.value, feed.going], ([s, all, goin
 
 // A request that leaves the list is done or cancelled: what arrived is no longer for asking.
 let before = 0;
-requests.subscribe((list) => {
+underWay.subscribe((list) => {
     const count = list?.length ?? 0;
     if (list && count < before) void loadPicks(true);
     before = count;
@@ -78,7 +78,7 @@ requests.subscribe((list) => {
 async function askForPick(ref: RequestRef): Promise<void> {
     await askFor(ref);
     const id = get(made)[rowOf(ref)];
-    if (id && !get(requests)?.some((r) => r.id === id)) await loadPicks(true);
+    if (id && !get(underWay)?.some((r) => r.id === id)) await loadPicks(true);
 }
 
 function songPicks({ songs }: PickShelf): Pick[] {
@@ -96,21 +96,21 @@ const KINDS = { albums: 'album', books: 'book', podcasts: 'show' } as const;
 const openAlbum = ({ title, art, ref: { target } }: { title: string; art: string | null; ref: RequestRef }) =>
     goToOutsideAlbum({ id: target.ids.youtubeAlbumId ?? target.ids.mbid, title, artist: target.creator ?? '', cover_url: artUrl(art) ?? undefined });
 
-export const picks = derived([feed.value, requests, made], ([all, list, mine]): Shelf[] =>
+export const picks = derived([feed.value, underWay, made], ([all, list, mine]): Shelf[] =>
     (all ?? []).filter((shelf) => ROWS[shelf.id]).map((shelf) => {
         const asked = (which: Outside): Pick[] => {
             const from = which === 'albums' ? shelf.albums : which === 'books' ? shelf.books : shelf.shows;
             const found = { albums: shelf.albums, books: shelf.books, podcasts: shelf.shows } as unknown as SearchAnswer;
             return outside(which, found, list, mine).map((row, i) => {
-                const watch = !!row.status && row.status !== 'failed';
+                const going = !!row.status && row.status !== 'failed';
                 const { item } = row;
                 return {
                     key: rowOf(row.ref), kind: KINDS[which], title: row.title, art: row.art,
                     sub: row.ref.target.creator ?? '', why: from[i].because,
-                    status: row.status ? statusWords(row.status, row.progress, row.reason) : '',
-                    act: watch ? 'watch' : 'ask',
-                    go: () => (watch ? goToRequests() : askForPick(row.ref)),
-                    open: () => (item ? goToItem(refKey(item)) : which === 'albums' ? openAlbum(row) : goToDiscover(row.title)),
+                    status: rowWords(row),
+                    act: going ? 'watch' : 'ask',
+                    go: () => (!going ? askForPick(row.ref) : row.show ? goToShow(row.show) : goToRequests()),
+                    open: () => (item ? goToItem(refKey(item)) : which === 'albums' ? openAlbum(row) : row.show ? goToShow(row.show) : goToDiscover(row.title)),
                 };
             });
         };

@@ -21,6 +21,10 @@ export function streamUrl(path: string): string {
 
 export const trackPath = (item: string) => `${TRACK}${item}`;
 
+/** Whether `track` is an episode put in Audion's queue, which is asked for once it is reached. One that Auralis's queue shows has no file's number. */
+export const isQueuedEpisode = (track: { spoken?: boolean; path?: string | null; external_id?: string | null }) =>
+    !!track.spoken && !!track.path?.startsWith(TRACK) && !!track.external_id?.includes('#');
+
 /** What keeps an address the server gave for a picture, such as a streamed song's. */
 export const artPath = (art: string | null) => (art ? `${COVER}${art}` : null);
 

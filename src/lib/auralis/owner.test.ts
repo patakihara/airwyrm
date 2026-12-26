@@ -43,11 +43,12 @@ vi.mock('$lib/services/native-audio', async (original) => ({
 import * as html5 from '$lib/services/html5-audio';
 import { initializeFromPersistedState, savePersistedState } from '$lib/stores/persist';
 import * as player from '$lib/stores/player';
-import { _schedulePreload, trySkipOnPlaybackError } from '$lib/stores/player/playback';
+import { _schedulePreload, handleTrackEnd, registerItemHooks, trySkipOnPlaybackError } from '$lib/stores/player/playback';
 import { initPlayerBridge } from '$lib/stores/player/player';
-import { session } from './api';
+import { session, type Item } from './api';
 import { syncLibrary } from './library';
 import { queueOwned, registerQueueOwner, type QueueOwner } from './owner';
+import { queueEpisode } from './play';
 
 const track = (id: number) => ({ id, path: `/music/${id}.flac`, title: `${id}`, artist: 'A', album: 'B', duration: 100 }) as Track;
 const list = [track(1), track(2), track(3)];
@@ -85,6 +86,12 @@ const CONTROLS: [keyof QueueOwner, () => unknown, unknown[]][] = [
     ['toggleShuffle', () => player.toggleShuffle(), []],
     ['cycleRepeat', () => player.cycleRepeat(), []],
 ];
+/** One song is left, and the page itself sees to what comes after it, not Rust. */
+const queueEndsOnThePage = () => {
+    vi.stubGlobal('window', { addEventListener: () => {}, removeEventListener: () => {} });
+    player.queue.set([list[0]]);
+    player.activeBackend.set('html5');
+};
 const settled = () => new Promise((done) => setTimeout(done, 5));
 const html5Calls = () => Object.values(html5).flatMap((it) => (vi.isMockFunction(it) ? it.mock.calls : []));
 
@@ -139,6 +146,42 @@ describe('while Auralis has the queue', () => {
         expect(owner.playTracks).toHaveBeenCalledExactlyOnceWith([list[1]], 0, undefined, 0);
         expect(all()).toEqual(before);
         expect(invoke).not.toHaveBeenCalled();
+    });
+
+    it('an episode for the queue is asked of it', async () => {
+        queueOwned.set(true);
+        const before = all();
+        queueEpisode({ ref: { source: 'abs', id: 'e' }, title: 'E', sub: 'Show', art: null, duration: 9 } as Item);
+        expect(owner.addToQueue).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ title: 'E', spoken: true })]);
+        expect(all()).toEqual(before);
+    });
+
+    it('Audion’s queue does not run out, so nothing follows it', async () => {
+        const hooks = { step: () => false, restart: () => false, ended: vi.fn(() => Promise.resolve(false)), reached: vi.fn() };
+        registerItemHooks(hooks);
+        queueEndsOnThePage();
+        queueOwned.set(true);
+        const before = all();
+        handleTrackEnd();
+        await settled();
+        expect([hooks.ended.mock.calls.length, all()]).toEqual([0, before]);
+        queueOwned.set(false);
+        handleTrackEnd();
+        await settled();
+        expect(hooks.ended).toHaveBeenCalledOnce();
+    });
+
+    it('nor what follows after all, when it got the queue while that was looked for', async () => {
+        let answer = (_: boolean) => {};
+        registerItemHooks({ step: () => false, restart: () => false, reached: vi.fn(), ended: () => new Promise((done) => (answer = done)) });
+        queueEndsOnThePage();
+        handleTrackEnd();
+        expect(get(player.isTrackLoading)).toBe(true);
+        queueOwned.set(true);
+        const before = all();
+        answer(false);
+        await settled();
+        expect(all()).toEqual(before);
     });
 
     it('nothing is loaded ahead, skipped, or moved on to by Audion', async () => {

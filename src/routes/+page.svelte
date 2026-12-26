@@ -293,7 +293,7 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
-    color: var(--accent-primary);
+    color: var(--text-primary);
     font-size: 2rem;
     font-weight: 700;
   }

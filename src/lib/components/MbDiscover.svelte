@@ -56,13 +56,14 @@
     import { goBack, goToItem, goToPlaylistDetail, goToRequests } from "$lib/stores/view";
     import { artUrl, refKey, session, startSignIn, type Found, type Part, type RequestRef } from "$lib/auralis/api";
     import { askFor, find, forget, found, foundError, finding, made, outside, rowOf } from "$lib/auralis/found";
+    import { AURALIS } from "$lib/auralis/paths";
     import { songsBy } from "$lib/auralis/artist";
     import { albumPage, songTrack } from "$lib/auralis/provider";
     import { playingKey } from "$lib/auralis/play";
-    import { requestFor, requests, statusWords, watchRequests } from "$lib/auralis/requests";
+    import { asked, requestFor, statusWords, watchRequests } from "$lib/auralis/requests";
     import { itemMenu, playCard } from "$lib/auralis/spoken";
     import ItemRow from "$lib/auralis/ItemRow.svelte";
-    import Finding from "$lib/auralis/Finding.svelte";
+    import BestRows from "$lib/auralis/BestRows.svelte";
     import OutsideRows from "$lib/auralis/OutsideRows.svelte";
     import SongRows from "$lib/auralis/SongRows.svelte";
 
@@ -288,9 +289,8 @@
         podcasts: LIBRARY_SECTIONS,
     };
     const SPOKEN: Record<Tab, Found["kind"][]> = {
-        all: ["book", "show", "episode"], tracks: [], albums: [], artists: [], books: ["book"], podcasts: ["show", "episode"],
+        all: [], tracks: [], albums: [], artists: [], books: ["book"], podcasts: ["show", "episode"],
     };
-    const TOP = 5;
 
     $: withAuralis = $session.signed_in && (selectedProviderId === "all" || selectedProviderId === "auralis");
     /** The providers whose rows Auralis does not have already. */
@@ -301,12 +301,18 @@
     $: shownArtists = [...ownArtists, ...artistResults].filter((a, i, all) => all.findIndex((b) => b.name === a.name) === i);
     const PART: Partial<Record<Tab, Part>> = { tracks: "songs", albums: "albums", artists: "artists", books: "books", podcasts: "podcasts" };
     $: ownSpoken = (ownFound?.results ?? []).filter((r) => SPOKEN[activeTab].includes(r.kind));
-    $: ownMusic = LIBRARY_SECTIONS.some((key) => !HIDDEN[activeTab].includes(key) && $searchResults[key].length > 0);
-    // On the page of everything each section says for itself that it is still looking.
+    /** Everything is one ranking of the server's, so it shows at once when that is there and moves no more. */
+    $: ranked = withAuralis && activeTab === "all";
+    $: ranking = ranked && waiting.has("best");
+    // The ranking has what the server has; what it cannot know of is a file of this device's, and playlists made here.
+    $: deviceMusic = $searchResults.tracks.some((t) => t.source_type !== AURALIS);
+    $: hidden = new Set<SectionKey>(ranked && !deviceMusic ? ["tracks", "albums", "artists"] : HIDDEN[activeTab]);
+    $: ownMusic = LIBRARY_SECTIONS.some((key) => !hidden.has(key) && $searchResults[key].length > 0);
     $: findingMore = (withAuralis ? plugins.length > 0 : true) && searchState === "loading"
         || (activeTab !== "all" && waiting.has(PART[activeTab]!));
     $: nothingFound =
         searchState === "done" && !findingMore && waiting.size === 0 && !$foundError && !ownMusic && ownSpoken.length === 0 &&
+        !(activeTab === "all" && ownFound?.best?.length) &&
         (!["all", "tracks"].includes(activeTab) || (!ownFound?.songs.length && trackResults.length === 0)) &&
         (!["all", "albums"].includes(activeTab) || (!ownFound?.albums.length && albumResults.length === 0)) &&
         (!["all", "artists"].includes(activeTab) || shownArtists.length === 0) &&
@@ -339,8 +345,8 @@
     );
     $: albumRequest = ((): { status: any; progress: number | null; reason: string | null } | null => {
         if (!albumRef) return null;
-        const live = requestFor($requests, $made[rowOf(albumRef)], true, "album", albumRef.target.title, albumRef.target.creator);
-        const said = outside("albums", $found, $requests, $made).find((a) => rowOf(a.ref) === rowOf(albumRef!));
+        const live = requestFor($asked, $made[rowOf(albumRef)], true, "album", albumRef.target.title, albumRef.target.creator);
+        const said = outside("albums", $found, $asked, $made).find((a) => rowOf(a.ref) === rowOf(albumRef!));
         return live ?? (said?.status ? said : null);
     })();
     let asking = false;
@@ -1219,13 +1225,21 @@
                         {$_("common.retry", { default: "Retry" })}
                     </button>
                 </div>
+            {:else if ranking}
+                <div class="loading-state">
+                    <div class="spinner"></div>
+                    <p>{$_("discover.searching")}</p>
+                </div>
             {:else}
+                {#if ranked && ownFound?.best?.length}
+                    <BestRows best={ownFound.best} on:open={() => addQueryToHistory(lastQuery)} on:album={(e) => openRequestable(e.detail)} />
+                {/if}
                 {#if ownMusic || ownSpoken.length > 0}
                     <section class="section-block">
-                        <div class="section-header"><h2>{$_("auralis.inYourLibrary")}</h2></div>
+                        <div class="section-header"><h2>{$_(ranked ? "auralis.alsoHere" : "auralis.inYourLibrary")}</h2></div>
                         {#if ownSpoken.length > 0}
                             <div class="own-rows">
-                                {#each activeTab === "all" ? ownSpoken.slice(0, TOP) : ownSpoken as r (refKey(r.ref))}
+                                {#each ownSpoken as r (refKey(r.ref))}
                                     <ItemRow
                                         art={r.art}
                                         kind={r.kind}
@@ -1240,7 +1254,7 @@
                         {/if}
                         {#if ownMusic}
                             <div class="own-music">
-                                <SearchResults compact={activeTab === "all"} sectionOrder={LIBRARY_SECTIONS} hiddenSections={new Set(HIDDEN[activeTab])} />
+                                <SearchResults compact={activeTab === "all"} sectionOrder={LIBRARY_SECTIONS} hiddenSections={hidden} />
                             </div>
                         {/if}
                     </section>
@@ -1270,23 +1284,6 @@
                     <!-- OVERVIEW (ALL) TAB -->
                     {#if activeTab === "all"}
                         <!-- SONGS SECTION -->
-                        {#if waiting.has("songs")}
-                            <Finding title={$_("discover.tabSongs")} />
-                        {/if}
-                        {#if ownFound?.songs.length}
-                            <section class="section-block">
-                                <div class="section-header">
-                                    <h2>{$_("discover.tabSongs")}</h2>
-                                    {#if ownFound.songs.length > TOP}
-                                        <button class="view-all-link" on:click={() => switchTab("tracks")}>
-                                            {$_("discover.showAllCount", { values: { count: ownFound.songs.length } })}
-                                            <Icon name="arrow-right" size={14} />
-                                        </button>
-                                    {/if}
-                                </div>
-                                <SongRows songs={ownFound?.songs ?? []} limit={TOP} />
-                            </section>
-                        {/if}
                         {#if trackResults.length > 0}
                             <section class="section-block">
                                 <div class="section-header">
@@ -1316,23 +1313,6 @@
                         {/if}
 
                         <!-- ALBUMS SECTION -->
-                        {#if waiting.has("albums")}
-                            <Finding title={$_("discover.tabReleases")} />
-                        {/if}
-                        {#if ownFound?.albums.length}
-                            <section class="section-block">
-                                <div class="section-header">
-                                    <h2>{$_("discover.tabReleases")}</h2>
-                                    {#if ownFound.albums.length > TOP}
-                                        <button class="view-all-link" on:click={() => switchTab("albums")}>
-                                            {$_("discover.showAllCount", { values: { count: ownFound.albums.length } })}
-                                            <Icon name="arrow-right" size={14} />
-                                        </button>
-                                    {/if}
-                                </div>
-                                <OutsideRows which="albums" found={ownFound} limit={TOP} on:album={(e) => openRequestable(e.detail)} />
-                            </section>
-                        {/if}
                         {#if albumResults.length > 0}
                             <section class="section-block">
                                 <div class="section-header">
@@ -1363,46 +1343,8 @@
                             </section>
                         {/if}
 
-                        {#if waiting.has("books")}
-                            <Finding title={$_("auralis.audiobooks")} />
-                        {/if}
-                        {#if ownFound?.books.length}
-                            <section class="section-block">
-                                <div class="section-header">
-                                    <h2>{$_("auralis.audiobooks")}</h2>
-                                    {#if ownFound.books.length > TOP}
-                                        <button class="view-all-link" on:click={() => switchTab("books")}>
-                                            {$_("discover.showAllCount", { values: { count: ownFound.books.length } })}
-                                            <Icon name="arrow-right" size={14} />
-                                        </button>
-                                    {/if}
-                                </div>
-                                <OutsideRows which="books" found={ownFound} limit={TOP} />
-                            </section>
-                        {/if}
-                        {#if waiting.has("podcasts")}
-                            <Finding title={$_("auralis.podcasts")} />
-                        {/if}
-                        {#if ownFound?.podcasts.length}
-                            <section class="section-block">
-                                <div class="section-header">
-                                    <h2>{$_("auralis.podcasts")}</h2>
-                                    {#if ownFound.podcasts.length > TOP}
-                                        <button class="view-all-link" on:click={() => switchTab("podcasts")}>
-                                            {$_("discover.showAllCount", { values: { count: ownFound.podcasts.length } })}
-                                            <Icon name="arrow-right" size={14} />
-                                        </button>
-                                    {/if}
-                                </div>
-                                <OutsideRows which="podcasts" found={ownFound} limit={TOP} />
-                            </section>
-                        {/if}
-
                         <!-- ARTISTS SECTION -->
-                        {#if waiting.has("artists")}
-                            <Finding title={$_("discover.tabArtists")} />
-                        {/if}
-                        {#if shownArtists.length > 0}
+                        {#if !withAuralis && shownArtists.length > 0}
                             <section class="section-block">
                                 <div class="section-header">
                                     <h2>{$_("discover.tabArtists")}</h2>

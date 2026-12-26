@@ -5,9 +5,15 @@ import { appSettings } from '$lib/stores/settings';
 import { isWindowHidden } from '$lib/stores/offstage';
 import { playbackSpeed } from './speed';
 
-// How often to push position into Svelte stores (ms).
-// 50ms (20fps update rate) ensures smooth word-by-word lyrics sync without UI jitter.
-const STORE_UPDATE_INTERVAL_MS = 50;
+// How often to push position into Svelte stores (ms). Only lyrics follow it word by word.
+const LYRICS_INTERVAL_MS = 50;
+const STORE_UPDATE_INTERVAL_MS = 250;
+let _interval = STORE_UPDATE_INTERVAL_MS;
+
+/** A timer rather than each frame, which would keep the screen drawing. */
+export function followLyrics(shown: boolean): void {
+    _interval = shown ? LYRICS_INTERVAL_MS : STORE_UPDATE_INTERVAL_MS;
+}
 
 // =============================================================================
 // DEAD-RECKONING STATE (native backend only)
@@ -18,8 +24,7 @@ const STORE_UPDATE_INTERVAL_MS = 50;
 let _reckoningOffset: number = 0;
 let _reckoningStartedAt: number = 0;
 let _reckoningActive: boolean = false;
-let _reckoningRafId: number | null = null;
-let _reckoningLastStoreUpdate: number = 0;
+let _reckoningTimer: ReturnType<typeof setTimeout> | null = null;
 let _speed = 1;
 
 const _reckoned = (): number => _reckoningOffset + ((performance.now() - _reckoningStartedAt) / 1000) * _speed;
@@ -44,17 +49,16 @@ export function _startReckoning(offsetSecs: number): void {
     _reckoningOffset = offsetSecs;
     _reckoningStartedAt = performance.now();
     _reckoningActive = true;
-    _reckoningLastStoreUpdate = 0;
-    if (_reckoningRafId === null && !get(isWindowHidden)) {
-        _reckoningRafId = requestAnimationFrame(_reckoningTick);
+    if (_reckoningTimer === null && !get(isWindowHidden)) {
+        _reckoningTimer = setTimeout(_reckoningTick);
     }
 }
 
 export function _stopReckoning(snapshotSecs?: number): void {
     _reckoningActive = false;
-    if (_reckoningRafId !== null) {
-        cancelAnimationFrame(_reckoningRafId);
-        _reckoningRafId = null;
+    if (_reckoningTimer !== null) {
+        clearTimeout(_reckoningTimer);
+        _reckoningTimer = null;
     }
     if (snapshotSecs !== undefined) {
         _reckoningOffset = snapshotSecs;
@@ -87,25 +91,20 @@ export function _correctReckoning(confirmedSecs: number): void {
 
 function _reckoningTick(): void {
     if (!_reckoningActive || get(isWindowHidden)) {
-        _reckoningRafId = null;
+        _reckoningTimer = null;
         return;
     }
-    const now = performance.now();
     const position = _reckoned();
     const dur = get(duration);
 
-    // Throttle Svelte store updates — avoids 60fps DOM/CSS rerenders.
     // Crossfade is handled by AudioEngine on native, so no threshold check needed here.
-    if (now - _reckoningLastStoreUpdate >= STORE_UPDATE_INTERVAL_MS) {
-        _reckoningLastStoreUpdate = now;
-        currentTime.set(dur > 0 ? Math.min(position, dur) : position);
-        pluginEvents.emit('timeUpdate', { currentTime: position, duration: dur });
-        if (get(isPlaying)) {
-            _onPositionUpdate?.();
-        }
+    currentTime.set(dur > 0 ? Math.min(position, dur) : position);
+    pluginEvents.emit('timeUpdate', { currentTime: position, duration: dur });
+    if (get(isPlaying)) {
+        _onPositionUpdate?.();
     }
 
-    _reckoningRafId = requestAnimationFrame(_reckoningTick);
+    _reckoningTimer = setTimeout(_reckoningTick, _interval);
 }
 
 // =============================================================================
@@ -173,9 +172,9 @@ function scheduleHtml5HiddenCheck(): void {
 
 isWindowHidden.subscribe((hidden) => {
     if (hidden) {
-        if (_reckoningRafId !== null) {
-            cancelAnimationFrame(_reckoningRafId);
-            _reckoningRafId = null;
+        if (_reckoningTimer !== null) {
+            clearTimeout(_reckoningTimer);
+            _reckoningTimer = null;
         }
         if (_html5RafId !== null) {
             cancelAnimationFrame(_html5RafId);
@@ -184,10 +183,9 @@ isWindowHidden.subscribe((hidden) => {
         scheduleHtml5HiddenCheck();
     } else {
         clearHtml5HiddenTimer();
-        if (_reckoningActive && _reckoningRafId === null) {
+        if (_reckoningActive && _reckoningTimer === null) {
             catchUpReckoning();
-            _reckoningLastStoreUpdate = 0;
-            _reckoningRafId = requestAnimationFrame(_reckoningTick);
+            _reckoningTimer = setTimeout(_reckoningTick);
         }
         if (get(isPlaying) && get(activeBackend) === 'html5' && _html5RafId === null) {
             const state = html5GetState();
@@ -245,7 +243,7 @@ function _html5Tick(): void {
     }
 
     // Throttle Svelte store updates — avoids 60fps DOM/CSS rerenders.
-    if (now - _html5LastStoreUpdate >= STORE_UPDATE_INTERVAL_MS) {
+    if (now - _html5LastStoreUpdate >= _interval) {
         _html5LastStoreUpdate = now;
         currentTime.set(state.position);
         if (state.duration > 0 && !isNaN(state.duration)) duration.set(state.duration);

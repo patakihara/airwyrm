@@ -322,6 +322,42 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         expect(get(isPlaying)).toBe(false);
     });
 
+    describe('what follows a book or an episode', () => {
+        const episode = (id: string) => ({
+            ...makeTrack({ id: id.charCodeAt(0), path: `auralis://abs:${id}` }), source_type: 'auralis', spoken: true, external_id: `abs:${id}#0`,
+        }) as Track;
+        const hooks = {
+            step: () => false, restart: () => false, ended: vi.fn(),
+            reached: vi.fn(async () => ({ url: 'http://127.0.0.1:1/x', at: 61 })),
+        };
+        beforeEach(async () => {
+            const { registerItemHooks } = await import('./playback');
+            registerItemHooks(hooks);
+        });
+
+        it('plays with Autoplay off, and only then is nothing stopped', async () => {
+            await playTrack(makeTrack({ id: 21, path: '/music/last.flac' }));
+            const playerBridge = await import('./player') as any;
+            mocks.nativeAudioStop.mockClear();
+            hooks.ended.mockReturnValueOnce(Promise.resolve(true));
+            playerBridge.emitTestDirective({ type: 'QueueExhausted' });
+            await Promise.resolve();
+            expect(hooks.ended).toHaveBeenLastCalledWith(false);
+            expect(mocks.nativeAudioStop).not.toHaveBeenCalled();
+
+            hooks.ended.mockReturnValueOnce(Promise.resolve(false));
+            playerBridge.emitTestDirective({ type: 'QueueExhausted' });
+            await vi.waitFor(() => expect(get(activeBackend)).toBe('none'));
+            expect(get(isPlaying)).toBe(false);
+        });
+
+        it('starts a queued episode where it was left', async () => {
+            await playTrack(episode('a'));
+            expect(mocks.nativeAudioPlay.mock.lastCall?.[0]).toBe('http://127.0.0.1:1/x');
+            expect(mocks.nativeAudioSeek).toHaveBeenLastCalledWith(61);
+        });
+    });
+
     it('routes progressive HTTP/HTTPS streams to nativeAudioPlay while keeping radio and .m3u8 on html5Play', async () => {
         const httpTrack: Track = {
             id: 30,

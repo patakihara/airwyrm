@@ -132,6 +132,8 @@ pub struct AudioEngine {
     /// paused_at above is a clock frame and a dead output stalls that clock,
     /// so only wall time can tell how long the stream has really been idle
     pub paused_since: Option<Instant>,
+    /// since when nothing has sounded, 'none' while something does
+    idle_since: Option<Instant>,
 
     /// what samples are rendered through
     pub output: OutputSink,
@@ -153,6 +155,14 @@ pub struct AudioEngine {
 pub enum OutputMode {
     Shared,
     Exclusive { sample_rate: u32, channels: u16 },
+}
+
+/// an open output keeps the phone awake even while it plays silence
+/// not before `output_needs_refresh` would open it anew anyway, so that resuming is no slower for it
+const REST_AFTER: Duration = Duration::from_secs(60);
+
+fn rest_is_due(idle_since: Option<Instant>, now: Instant) -> bool {
+    idle_since.is_some_and(|since| now.saturating_duration_since(since) >= REST_AFTER)
 }
 
 /// hands the finished chain to whichever sink owns output
@@ -502,6 +512,7 @@ impl AudioEngine {
                 pending_fade_resume: None,
                 paused_at: None,
             paused_since: None,
+            idle_since: None,
                 output,
                 output_label,
                 selected_device_id,
@@ -586,6 +597,7 @@ impl AudioEngine {
         });
         self.paused_flag.store(false, Ordering::Relaxed);
         self.paused_at = None;
+        self.paused_since = None;
         self.pending_track_advanced = false;
         self.pending_seek = None;
         self.pending_paused = false;
@@ -830,8 +842,39 @@ impl AudioEngine {
             // exclusive already releases itself after a pause and reacquires on resume
             return false;
         }
-        super::output::shared::stream_error_flagged()
+        self.output_rests()
+            || super::output::shared::stream_error_flagged()
             || self.paused_since.is_some_and(|t| t.elapsed() >= STALE_AFTER)
+    }
+
+    pub fn output_rests(&self) -> bool {
+        matches!(self.output, OutputSink::Closed)
+    }
+
+    /// whether nothing can sound until the next command: a pause, or nothing loaded or being opened
+    fn is_idle(&self) -> bool {
+        if self.paused_flag.load(Ordering::Relaxed) {
+            return self.decision.current().is_some();
+        }
+        self.current_info.is_none()
+            && !self.pending_track_advanced
+            && self.decision.next_slot().is_none()
+            && self.gated_preload_generation == 0
+    }
+
+    /// closes the output once nothing has sounded for a while, and says whether it has to be opened again
+    pub fn rest_output(&mut self) -> bool {
+        if !self.is_idle() {
+            self.idle_since = None;
+            return self.output_rests();
+        }
+        let now = Instant::now();
+        self.idle_since.get_or_insert(now);
+        if !self.exclusive_active && !self.output_rests() && rest_is_due(self.idle_since, now) {
+            tracing::info!("[AUDIO] Nothing plays: output closed");
+            self.output = OutputSink::Closed;
+        }
+        false
     }
 
     pub fn set_volume(&mut self, v: f32) {
@@ -1472,6 +1515,14 @@ fn should_attempt_auto_crossfade(repeat_one: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_output_rests_a_minute_after_the_last_sound_and_not_while_something_plays() {
+        let now = Instant::now();
+        assert!(!rest_is_due(None, now));
+        assert!(!rest_is_due(Some(now), now + Duration::from_secs(59)));
+        assert!(rest_is_due(Some(now), now + Duration::from_secs(60)));
+    }
 
     #[test]
     fn auto_crossfade_is_suppressed_while_repeat_one_is_active() {

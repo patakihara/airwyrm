@@ -63,13 +63,18 @@ The imported history leaves them out.
    1. **Home, Library and Discover hold what Auralis has,** and the Listen tab goes. Built.
    2. **Shelves on Home that recommend** (from M4): Up next, quick picks, and things not in the library, each card
       with its reason. They start from ready-made "people also liked" lists, ranked simply. Customize lists them too. Built.
-6. **Skips by time and playback speed,** which Sofia asked for on 24 December 2026. Built.
+6. **Skips by time and playback speed,** which Sofia asked for on 24 December 2026. Built. An episode's next one
+   follows by itself, whatever Autoplay says, in the order chosen on the podcast's page, which Auralis keeps; episodes can be
+   added to the queue, and play first.
 7. **Home learns from the songs played:** Auralis is told of each, with how much was heard. The coordinating Claude session
    decided this on 24 December 2026, on this thread's advice; Sofia has not been asked. Built.
 8. **Android Auto:** Books and Podcasts tabs.
-9. **Smarter Browse** (the rest of M4): previews, which songs go together, and a score for the picks.
+9. **Auralis keeps its own podcast history,** filled from the Spotify export too, so that episodes of a show not in Audiobookshelf
+   count: they come finished when the show is added, and recommendations know them. Sofia said yes on 24 December 2026. It comes after
+   the server's queue and the matching of the imported songs.
+10. **Smarter Browse** (the rest of M4): previews, which songs go together, and a score for the picks.
 
-Each step from 8 on waits for a yes.
+Steps 8 and 10 wait for a yes.
 
 ## How Auralis fits into Audion
 
@@ -86,16 +91,18 @@ Each step from 8 on waits for a yes.
   shelves start from the songs played here and elsewhere, or from the albums owned.
 - **Books and podcasts are not in that database,** as they are no songs to shuffle. `spoken.ts` reads them from Auralis for
   Library, for Home's shelves, and for Continue Listening, which begins with what the server says is under way.
-- **Discover asks Auralis** (`found.ts`), and shows its answer among Audion's own results. MusicBrainz is asked for artists, whose
+- **Discover asks Auralis** (`found.ts`). Under All it shows one ranking of every kind, best first, just as Auralis orders it
+  (`BestRows.svelte`), once it is whole, so no row moves under a finger. The other tabs hold one kind each. MusicBrainz is asked for artists, whose
   albums can be requested and whose songs play through Auralis (`provider.ts`). Without anything to play or request
   them by, it is not asked.
 - **An artist has one page,** `ArtistDetail.svelte`, wherever it is opened from: what the library has first, then songs that
   stream (`artist.ts`) and MusicBrainz's releases to request. MusicBrainz takes one request a second and is often busy, so
   every request to it goes through `mb_send` in `musicbrainz.rs`, which waits its turn and asks again.
 - **`requests.ts` holds what was asked for.** It is read again every 4 seconds while a page shows it and something moves,
-  so Discover and Library's Requests always say the same. The number on Requests counts those that wait for a choice.
+  so Discover and Library's Requests always say the same. Podcasts on their way (`subscribing`) show on their rows alone. The number on Requests counts those that wait for a choice.
 - **A YouTube channel is a podcast here.** Discover finds and follows it, Auralis makes its feed, and only the word YouTube
   beside its name tells it apart. When YouTube turns the server away, Discover and the player say so.
+- **A podcast or channel opens before it is followed:** `ItemPage.svelte` shows what the server says of it, with its latest episodes.
 - **Auralis's playlists are Audion's playlists** (`auralis/lists.rs`), copied with the music, so every page and Android Auto
   play them. The server is the truth: an edit is made there first, and here once it succeeded. While signed in a new
   playlist is made in Auralis. One made on the phone stays there, untouched, and signing out removes only Auralis's.
@@ -135,11 +142,14 @@ Each step from 8 on waits for a yes.
   next song, or finishes a change to it that has begun, then Audion's queue is filled, then it has the engine. What is
   tapped meanwhile is done after. Songs in Audion's queue that Auralis can name are still told, from what the engine plays,
   and the others never are. When that queue runs out, Autoplay goes on with Auralis's picks.
+- **An episode put in the queue has Audion's own queue take over too,** and it plays from there. What follows a book or an
+  episode by itself is found and shown by the page only while Audion's queue plays. In Auralis's queue the server says it.
 - **While Auralis's queue has the engine, it has everything outside the page too,** also when Android stopped the page.
   `auralis/remote.rs` names the buttons of the notification, the lock screen, a headset and a car, a call or another app
   that takes the sound, and unplugged headphones, and says what is shown there. `MediaNotificationService.kt` asks
   `AuralisPlayer.kt` first for each of them, and goes the old way if the queue does not take it. The page writes no
   notification then. A song tapped in a car plays with its album from Auralis's queue, unless that cannot name all of it.
+  Playing on from the notification wakes the page for Audion's queue only.
   When the network returns, what waits for the server is sent at once. Books play the old way still: `is_page_s` says so,
   and Next and Back by seconds are in `remote.rs` for when they move over. While the page controls another device, that has
   the buttons.
@@ -154,6 +164,8 @@ Each step from 8 on waits for a yes.
   at the song's end; and a jump in an Opus song lands on the very place, where it could be some seconds late.
 - **Changes to its Android side:** earbuds' play and pause keys work, and one press of Next is one step, not two.
   The notification may go again right after it came, which ended the app before.
+- **A podcast's episodes sort and filter as in Audiobookshelf** (`episodes.ts`): by date, either way, and all, incomplete, in
+  progress or complete, each podcast keeping its own choice. "Downloaded" waits for an offline mode (Sofia, 24 December 2026).
 - **In a book or an episode, Next and Back skip** 30 seconds forward and 15 back, wherever they are pressed: on each
   screen, in the notification, on the lock screen and on a headset. `play.ts` does it for all of them. A skip goes on into the
   next file of a book, stops at the book's ends, and adds to one that has not landed yet. The chapter list and the

@@ -170,12 +170,6 @@ body.has-mini-player,
   animation: heartPop 0.32s var(--ease-spring-snappy) forwards;
 }
 
-@keyframes meshSway {
-  0% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
-  50% { transform: translate3d(-3%, -2%, 0) scale(1.06) rotate(1.5deg); }
-  100% { transform: translate3d(2%, 3%, 0) scale(1.03) rotate(-1deg); }
-}
-
 @keyframes springScaleIn {
   from {
     opacity: 0;
@@ -822,6 +816,20 @@ html.platform-android *::before,
 html.platform-android *::after {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+/* The bars of the playing song stand still on Android: moving, they have the whole screen drawn at each frame */
+html.platform-android .eq-bar,
+html.platform-android .playing-indicator .bar {
+  animation: none !important;
+}
+
+html.platform-android .playing-indicator .bar:nth-child(1) {
+  transform: scaleY(0.5);
+}
+
+html.platform-android .playing-indicator .bar:nth-child(3) {
+  transform: scaleY(0.7);
 }
 
 html.layout-mobile .mobile-menu-sheet::-webkit-scrollbar {

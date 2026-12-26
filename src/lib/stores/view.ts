@@ -1,4 +1,5 @@
 // View store - manages current view/navigation state
+import type { FoundShow } from '$lib/auralis/api';
 import { HEARTS } from '$lib/hearts';
 import { writable, get, derived } from 'svelte/store';
 import { appSettings } from './settings';
@@ -46,6 +47,7 @@ export interface ViewState {
     subsonicId?: string;   // For subsonic album/artist detail views
     subsonicName?: string; // Display name for subsonic detail views
     itemKey?: string;      // For a book's, a podcast's or an episode's page
+    show?: FoundShow;      // For the page of a podcast or channel the library lacks
 }
 
 export const navDirection = writable<'forward' | 'back'>('forward');
@@ -293,6 +295,11 @@ export function goToRequests(): void {
 
 export function goToItem(itemKey: string): void {
     currentView.set({ type: 'item', itemKey });
+}
+
+/** The page of a podcast or channel the library lacks. */
+export function goToShow(show: FoundShow): void {
+    currentView.set({ type: 'item', itemKey: JSON.stringify(show.ref.target.ids), show });
 }
 
 export function goToSubsonic(): void {

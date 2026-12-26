@@ -18,7 +18,7 @@ vi.mock('$lib/api/tauri', async (original) => ({
 }));
 
 import { queueOwned } from '$lib/auralis/owner';
-import { currentTrack } from '$lib/stores/player';
+import { activeBackend, currentTime, currentTrack } from '$lib/stores/player';
 import { initAndroidNotification } from './android-notification';
 
 const shell = { setPlayback: vi.fn(), startNotification: vi.fn(), updateNotification: vi.fn(), stopNotification: vi.fn() };
@@ -34,6 +34,23 @@ it('all is shown anew once Audion’s queue has the notification again, which un
     queueOwned.set(false);
     expect(shell.setPlayback).toHaveBeenCalledWith(false, 1);
     expect(shell.updateNotification.mock.calls.at(-1)?.[0]).toBe('One');
+});
+
+it('the place is not told while Auralis’s queue shows it, and is once Audion’s has the notification', () => {
+    currentTrack.set({ id: 1, title: 'One', path: '/one.mp3' } as Track);
+    queueOwned.set(true);
+    vi.clearAllMocks();
+    currentTime.set(50);
+    expect(shell.updateNotification).not.toHaveBeenCalled();
+    activeBackend.set('remote');
+    currentTime.set(51);
+    expect(shell.updateNotification).toHaveBeenCalledOnce();
+    activeBackend.set('native');
+    currentTime.set(52);
+    queueOwned.set(false);
+    vi.clearAllMocks();
+    currentTime.set(52.1);
+    expect(shell.updateNotification).toHaveBeenCalledOnce();
 });
 
 it('is not stopped between two owners of the queue, where no song is current for an instant', async () => {

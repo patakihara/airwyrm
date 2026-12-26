@@ -17,7 +17,7 @@
   {#if src && !failed}
     <img {src} alt="" loading="lazy" decoding="async" on:error={() => (failed = true)} />
   {:else}
-    <Icon name={kind === 'album' ? 'disc' : kind === 'track' ? 'music' : kind === 'book' ? 'headphones' : 'mic-2'} {size} />
+    <Icon name={kind === 'album' ? 'disc' : kind === 'track' ? 'music' : kind === 'book' ? 'headphones' : kind === 'artist' ? 'user' : 'mic-2'} {size} />
   {/if}
   {#if progress && progress < 1}<span class="progress" aria-hidden="true"><b style="width: {progress * 100}%"></b></span>{/if}
 </div>

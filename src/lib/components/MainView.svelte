@@ -1260,7 +1260,7 @@
                     </div>
                 {:else if $currentView.type === "item"}
                     <div class="view-container no-padding">
-                        <ItemPage key={$currentView.itemKey ?? ""} />
+                        <ItemPage key={$currentView.itemKey ?? ""} outside={$currentView.show ?? null} />
                     </div>
                 {:else if $currentView.type === "subsonic"}
                     <div class="view-container no-padding">

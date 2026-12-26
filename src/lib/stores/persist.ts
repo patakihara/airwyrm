@@ -3,7 +3,7 @@ import { get } from 'svelte/store';
 import {
     volume, currentTrack, queue, queueIndex, userQueueCount,
     shuffle, repeat, shuffledIndices, shuffledIndex,
-    playbackContext, currentTime, duration, type PlaybackContext
+    playbackContext, currentTime, isPlaying, duration, type PlaybackContext
 } from './player';
 import { lyricsVisible } from './lyrics';
 import { updateSmtcMetadata, updateSmtcPlaybackState } from './player';
@@ -211,20 +211,8 @@ export function setupAutoSave(): void {
     // Trigger save on queue changes (might be frequent for big adds, but debounced)
     queue.subscribe(() => scheduleStateSave());
 
-    // We do NOT subscribe to currentTime because it changes every ~16ms
-    // Instead, we rely on the debounced save from other events, 
-    // OR we should perhaps catch "pause" event? 
-    // Capturing exact second when closing app is hard without "beforeunload"
-    // But saving every time track changes or user pauses is good baseline.
-    // If user just closes app while playing, we might lose last X seconds of progress.
-    // We can add a periodic save if playing?
-
-    // Optional: Periodic save while playing
+    // The place in the song, in case the app is closed while it plays.
     setInterval(() => {
-        // Only save if playing (we can check simple flag or just save)
-        // We can't easily check 'isPlaying' store here without importing it,
-        // imports are fine.
-        // But let's keep it simple. Schedule save every 10s?
-        scheduleStateSave();
+        if (get(isPlaying)) scheduleStateSave();
     }, 5000);
 }

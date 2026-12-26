@@ -45,6 +45,7 @@
     import { goToArtistDetail } from "$lib/stores/view";
     import { onMount, onDestroy } from "svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import ComingUp from "$lib/auralis/ComingUp.svelte";
     
     export let hideheader: boolean = false;
     export let forceVisible: boolean = false;
@@ -697,6 +698,8 @@
                 </section>
             {/if}
 
+            <ComingUp />
+
             {#if historyTracks.length > 0}
                 <section class="queue-section history history-section">
                     <h4 class="section-title">
@@ -971,7 +974,6 @@
         will-change: transform;
         display: flex;
         flex-direction: column;
-        gap: var(--spacing-xs);
     }
 
     .queue-track {
@@ -1084,7 +1086,7 @@
 
     .playing-indicator .bar {
         width: 3px;
-        height: 12px;
+        height: 14px;
         background-color: var(--accent-primary);
         animation: equalizer 0.8s ease-in-out infinite;
     }
@@ -1100,10 +1102,10 @@
     @keyframes equalizer {
         0%,
         100% {
-            height: 4px;
+            transform: scaleY(0.29);
         }
         50% {
-            height: 14px;
+            transform: scaleY(1);
         }
     }
 

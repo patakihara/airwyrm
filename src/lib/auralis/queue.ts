@@ -536,7 +536,7 @@ const auralis: QueueOwner = {
         const wasHeard = index < get(queueIndex);
         // The player knows what was heard by its song only.
         const { ref, title, sub, duration, art } = row;
-        if (wasHeard && row.queue === 'spoken') return (await import('./play')).playItem(refKey(ref));
+        if (wasHeard && row.queue === 'spoken') return void (await (await import('./play')).playItem(refKey(ref)));
         playHere();
         await startAt(startTime, wasHeard
             ? { type: 'playNow', song: { ref, title, sub, duration, art } }
