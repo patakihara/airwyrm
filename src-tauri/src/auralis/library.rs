@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 
+use super::plays::Listens;
 use super::{Auralis, auralis, downloads, lists, media_base, refusal};
 use crate::db::{Database, models::TrackInsert, queries};
 use crate::scanner::cover_storage;
@@ -88,6 +89,10 @@ pub fn stream_url(path: &str) -> Option<String> {
 pub async fn auralis_sync_library(downloads: Option<String>) -> Result<Synced, String> {
     let me = auralis()?;
     let _one = SYNCING.lock().await;
+    if me.saved().lacks_queue {
+        // It may be newer by now.
+        let _ = me.find_person().await;
+    }
     let (status, answer) = me.call(Method::GET, "/api/library/music/tracks", None).await?;
     if status != 200 {
         return Err(refusal(status, &answer));

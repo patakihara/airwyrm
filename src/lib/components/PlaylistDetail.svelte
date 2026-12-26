@@ -14,7 +14,7 @@
     import { contextMenu } from "$lib/stores/ui";
     import { buildPlaylistContextMenu } from "$lib/menus/contextMenus";
     import { putInQueue } from "$lib/auralis/put";
-    import { playTracks, addToQueue, currentPlaylistId, isPlaying, togglePlay } from "$lib/stores/player";
+    import { playTracks, currentPlaylistId, isPlaying, togglePlay } from "$lib/stores/player";
     import EmptyState from "./EmptyState.svelte";
     import { goToPlaylists, goToTracksMultiSelect, activeHeroKey } from "$lib/stores/view";
     import { isMobile, registerBackHandler } from "$lib/stores/mobile";
@@ -398,8 +398,7 @@
                     const targets = selectedTracks ?? tracks;
                     // Those that were selected are not the playlist.
                     const whole = { type: "playlist" as const, playlistId, displayName: playlist?.name };
-                    if (how) void putInQueue(targets, how, $_, selectedTracks ? undefined : whole);
-                    else if (targets.length > 0) addToQueue(targets, { type: "playlist", playlistId });
+                    void putInQueue(targets, how, $_, selectedTracks ? undefined : whole);
                 },
                 onRename: startEditing,
                 onDelete: handleDelete,

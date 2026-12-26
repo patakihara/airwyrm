@@ -1,7 +1,6 @@
 <script lang="ts">
   import { HEARTS } from "$lib/hearts";
   import { keepStreamed, streamsOnly } from "$lib/auralis/keep";
-  import { session } from "$lib/auralis/api";
   import { putInQueue, queueItems } from "$lib/auralis/put";
   import { _ } from "svelte-i18n";
   import { createEventDispatcher, onDestroy } from "svelte";
@@ -14,7 +13,7 @@
   } from "$lib/motion";
   import { sheetDragDismiss } from "$lib/actions/sheetDrag";
   import { get } from "svelte/store";
-  import { currentTrack, addToQueue, playbackSpeed, setSpeed, SPEEDS } from "$lib/stores/player";
+  import { currentTrack, playbackSpeed, setSpeed, SPEEDS } from "$lib/stores/player";
   import { toggleFullScreen, isStatsForNerdsOpen } from "$lib/stores/ui";
   import { lyricsData } from "$lib/stores/lyrics";
   import { likedTrackIds, toggleLike } from "$lib/stores/liked";
@@ -176,8 +175,8 @@
     {/if}
 
     <!-- Inline Add to Queue -->
-    {#if $currentTrack && $session.server_queue}
-      {#each queueItems($_, { label: $_('contextMenu.addToQueue'), icon: 'queue' }, (how) => $currentTrack && putInQueue([$currentTrack], how, $_)) as item (item.label)}
+    {#if $currentTrack}
+      {#each queueItems($_, (how) => $currentTrack && putInQueue([$currentTrack], how, $_)) as item (item.label)}
         <button
           type="button"
           class="sheet-item"
@@ -190,21 +189,6 @@
           <span>{item.label}</span>
         </button>
       {/each}
-    {:else if $currentTrack}
-      <button
-        type="button"
-        class="sheet-item"
-        on:click={() => {
-          if ($currentTrack) {
-            addToQueue([$currentTrack]);
-            addToast($_('player.addedToQueue'), "success");
-            showMobileMenu = false;
-          }
-        }}
-      >
-        <Icon name="queue" size={22} />
-        <span>{$_('contextMenu.addToQueue')}</span>
-      </button>
     {/if}
 
     <!-- Inline Add to Playlist -->

@@ -86,7 +86,7 @@
 
 <section class="settings-section" aria-labelledby="playback-heading">
   <div class="settings-card">
-    {#if $session.server_queue && $session.signed_in}
+    {#if $session.signed_in && !$session.needs_update}
       <QueueChoices />
     {:else}
     <SettingRow

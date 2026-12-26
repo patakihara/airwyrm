@@ -60,7 +60,6 @@
     import { confirm } from "$lib/stores/dialogs";
     import {
         playTracks,
-        addToQueue,
         currentTrack,
         isPlaying,
         queue,
@@ -546,13 +545,10 @@
         }
     }
 
-    async function handleAddToQueue(id: number, how?: How) {
+    async function handleAddToQueue(id: number, how: How) {
         try {
             const tracks = await getPlaylistTracks(id);
-            if (how) return await putInQueue(tracks, how, $_, { type: "playlist", playlistId: id, displayName: $playlists.find((p) => p.id === id)?.name });
-            if (tracks.length > 0) {
-                addToQueue(tracks, { type: "playlist", playlistId: id });
-            }
+            await putInQueue(tracks, how, $_, { type: "playlist", playlistId: id, displayName: $playlists.find((p) => p.id === id)?.name });
         } catch (error) {
             console.error("Failed to add playlist to queue:", error);
         }

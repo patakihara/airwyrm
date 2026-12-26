@@ -56,9 +56,7 @@ pub enum Told {
     /// What plays, as if it were left now. Kept only for when the app ends before the song does.
     Playing(Play),
     Over(Play),
-    /// What plays is not to be told.
-    ForgetPlaying,
-    /// Nor is anything that waits.
+    /// Neither what plays nor anything that waits is to be told.
     Forget,
     /// The person, by the name they sign in with, signed out. What they played waits for them.
     SignedOut { username: Option<String> },
@@ -216,7 +214,6 @@ impl Plays {
                 self.save();
                 return true;
             }
-            Told::ForgetPlaying => self.kept.playing = None,
             Told::Forget => self.kept = Kept::default(),
             Told::SignedOut { username } => {
                 self.leave(username.as_deref());
@@ -577,21 +574,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn turned_off_nothing_is_told_and_what_plays_is_forgotten() {
-        let folder = Folder::new();
-        let server = Fake::new();
-        server.who.lock().unwrap().learns = false;
-        let mut plays = open(&folder, &server);
-        plays.hear(Told::Over(play(1)));
-        plays.hear(Told::Playing(play(2)));
-        plays.hear(Told::ForgetPlaying);
-        plays.tell(&server).await;
-        assert_eq!(server.told(), [0; 0]);
-        assert_eq!(kept_in(&folder, "auralis-plays-kara.json"), [1]);
-    }
-
-    #[tokio::test]
-    async fn once_the_queue_is_turned_private_nothing_that_waits_is_told_either() {
+    async fn once_songs_are_turned_private_nothing_of_them_is_told_or_kept() {
         let folder = Folder::new();
         let server = Fake::new();
         let mut plays = open(&folder, &server);

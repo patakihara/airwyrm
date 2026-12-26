@@ -4,7 +4,7 @@ import type { Track } from '$lib/api/tauri';
 import type { PlaybackContext } from '$lib/stores/player';
 import { addToast } from '$lib/stores/toast';
 import type { ContextMenuItem } from '$lib/stores/ui';
-import { session, type Item } from './api';
+import type { Item } from './api';
 import type { Words } from './layers';
 import { putInOwn } from './own';
 import { ownsQueue, queueOwner, snapshot, type How } from './owner';
@@ -60,15 +60,18 @@ export async function putInQueue(tracks: Track[], how: How, t: Translate, contex
 export const putItemInQueue = (it: Item, how: How, t: Translate): Promise<void> =>
     put(() => queueItem(it, how), 'spoken', how, t('auralis.queue.named', { values: { title: it.title } }), 1, t);
 
-/**
- * What a menu has for the queue: Play next and Play last, which `put` does, where there may be a queue on the server,
- * and else `old`, Audion's own "Add to Queue".
- */
-export function queueItems(t: Translate, old: Action, put: (how: How) => unknown): Action[] {
-    if (!get(session).server_queue) return [old];
-    // What a menu adds to the label, such as how many songs are selected, stays.
+interface Look {
+    /** What the menu makes of a label, such as with how many songs are selected. */
+    named?: (label: string) => string;
+    disabled?: boolean;
+    /** Whether the menu has icons. */
+    icons?: boolean;
+}
+
+/** What a menu has for the queue: Play next and Play last, which `put` does. */
+export function queueItems(t: Translate, put: (how: How) => unknown, { named = (label) => label, disabled, icons = true }: Look = {}): Action[] {
     const as = (key: string, how: How): Action => ({
-        ...old, label: old.label.replace(t('contextMenu.addToQueue'), t(key)), icon: old.icon && (how === 'next' ? 'skip-forward' : 'queue'),
+        label: named(t(key)), icon: icons ? (how === 'next' ? 'skip-forward' : 'queue') : undefined, disabled,
         action: () => void put(how),
     });
     return [as('auralis.queue.playNext', 'next'), as('auralis.queue.playLast', 'end')];

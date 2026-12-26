@@ -66,8 +66,8 @@ export async function choose(change: Parameters<typeof changeQueueSettings>[0]):
 
 /** Whether music goes on by itself once Audion's own queue ran out. */
 export function autoplaysMusic(): boolean {
-    const { server_queue, signed_in, username } = get(session);
-    if (!server_queue || !signed_in) return get(appSettings).autoplay;
+    const { needs_update, signed_in, username } = get(session);
+    if (needs_update || !signed_in) return get(appSettings).autoplay;
     const now = get(choices);
     if (now) return now.autoplay.music;
     const before = JSON.parse(localStorage.getItem(LAST) ?? 'null') as { username: string | null; music: boolean } | null;

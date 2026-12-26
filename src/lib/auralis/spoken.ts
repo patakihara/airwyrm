@@ -9,7 +9,7 @@ import { addToast } from '$lib/stores/toast';
 import { item, library, refKey, session, upNext, type Card } from './api';
 import { tellSorts, underWay as begunOf, wasPlayed } from './episodes';
 import { queueOwned, queueOwner } from './owner';
-import { playItem, queueItem } from './play';
+import { playItem } from './play';
 import type { OfShow } from './player';
 import { putItemInQueue, queueItems } from './put';
 
@@ -92,19 +92,7 @@ export function itemMenu(card: Pick<Card, 'ref' | 'kind'> & { progress?: number 
         icon: 'play',
         action: () => void playCard(card),
     };
-    const queue: ContextMenuItem[] = card.kind === 'episode' || (card.kind === 'book' && get(queueOwned)) ? queueItems(t, {
-        label: t('contextMenu.addToQueue'),
-        icon: 'queue',
-        action: async () => {
-            try {
-                const it = await item(key);
-                await queueItem(it);
-                addToast(t('trackList.addedToQueueWithTitle', { values: { title: it.title } }), 'success');
-            } catch (e) {
-                addToast(e instanceof Error ? e.message : String(e), 'error');
-            }
-        },
-    }, async (how) => {
+    const queue: ContextMenuItem[] = card.kind === 'episode' || (card.kind === 'book' && get(queueOwned)) ? queueItems(t, async (how) => {
         try {
             await putItemInQueue(await item(key), how, t);
         } catch (e) {

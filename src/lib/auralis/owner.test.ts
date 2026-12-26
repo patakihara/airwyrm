@@ -151,7 +151,7 @@ describe('while Auralis has the queue', () => {
     it('an episode for the queue is asked of it', async () => {
         queueOwned.set(true);
         const before = all();
-        queueItem({ ref: { source: 'abs', id: 'e' }, title: 'E', sub: 'Show', art: null, duration: 9 } as Item);
+        queueItem({ ref: { source: 'abs', id: 'e' }, title: 'E', sub: 'Show', art: null, duration: 9 } as Item, 'end');
         expect(owner.queueItem).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: 'E' }), 'end');
         expect(all()).toEqual(before);
     });

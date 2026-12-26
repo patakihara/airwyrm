@@ -26,8 +26,8 @@ import { autoplaysMusic, choices, choose, isAway, loadChoices } from './choices'
 type Choices = { queueStyle: string; autoplay: { music: boolean; spoken: boolean } };
 let saved: Choices;
 const away = async () => Promise.reject(new Error('Auralis can’t be reached'));
-const signIn = (username: string | null, server_queue = true) =>
-    session.update((s) => ({ ...s, signed_in: username !== null, username, server_queue }));
+const signIn = (username: string | null, needs_update = false) =>
+    session.update((s) => ({ ...s, signed_in: username !== null, username, needs_update }));
 
 beforeEach(() => {
     kept.clear();
@@ -105,7 +105,7 @@ describe('whether music goes on by itself', () => {
         expect([get(appSettings).autoplay, autoplaysMusic()]).toEqual([false, false]);
         await choose({ autoplay: { music: true } });
         expect(autoplaysMusic()).toBe(true);
-        signIn('kara', false);
+        signIn('kara', true);
         expect(autoplaysMusic()).toBe(false);
     });
 

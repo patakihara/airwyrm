@@ -27,7 +27,7 @@ import {
     addExternalTrack,
     getTrackById,
 } from '$lib/api/tauri';
-import { playTracks, addToQueue, currentTrack, queue, removeFromQueue, dismissPlayer } from '$lib/stores/player';
+import { playTracks, currentTrack, queue, removeFromQueue, dismissPlayer } from '$lib/stores/player';
 import { counted, editError, firstError, isAuralisPlaylist, putOnPlaylist } from '$lib/auralis/lists';
 import { playlists, loadLibrary, loadPlaylists, addExternalTrackToLibrary } from '$lib/stores/library';
 import { get } from 'svelte/store';
@@ -481,7 +481,6 @@ export interface LikedSongsMenuOptions {
      */
     tracks: Track[];
     onPlay?: () => void;
-    onAddToQueue?: () => void;
     /** called after Unlike All completes (e.g. to show a toast or refresh) */
     onAfterUnlikeAll?: () => void;
     /** called to export all liked songs as a ZIP archive */
@@ -516,8 +515,8 @@ export interface PlaylistMenuOptions {
      */
     variant?: 'detail' | 'grid' | 'sidebar';
     onPlay?: () => void;
-    /** `how` is Play next or Play last, where the menu has those */
-    onAddToQueue?: (how?: How) => void;
+    /** `how` is Play next or Play last */
+    onAddToQueue?: (how: How) => void;
     /**
      * pass the component's rename handler to delegate (detail/grid)
      * omit to fall back to an inline prompt (sidebar)
@@ -648,15 +647,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
     if (variant === 'home') {
         return [
             { label: t('contextMenu.play'), icon: 'play', action: doPlay, disabled: isUnavailable },
-            ...queueItems(t, {
-                label: t('contextMenu.addToQueue'),
-                icon: 'queue',
-                disabled: isUnavailable,
-                action: () => {
-                    addToQueue([track]);
-                    addToast(t('contextMenu.addedToQueue'), 'success');
-                },
-            }, (how) => putInQueue([track], how, t)),
+            ...queueItems(t, (how) => putInQueue([track], how, t), { disabled: isUnavailable }),
             ...likeItems,
             SEP,
             buildGoToArtistItem(t, track.artist, track.artists),
@@ -675,14 +666,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
     // player (FullscreenPlayer full menu) ======================================================
     if (variant === 'player') {
         return [
-            ...queueItems(t, {
-                label: t('contextMenu.addToQueue'),
-                icon: 'queue',
-                action: () => {
-                    addToQueue([track]);
-                    addToast(t('contextMenu.addedToQueue'), 'success');
-                },
-            }, (how) => putInQueue([track], how, t)),
+            ...queueItems(t, (how) => putInQueue([track], how, t)),
             ...likeItems,
             SEP,
             addToPlaylistItem,
@@ -731,19 +715,10 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
     const items: ContextMenuItem[] = [
         { label: t('contextMenu.play'), icon: 'play', action: doPlay, disabled: isUnavailable },
         SEP,
-        ...queueItems(t, {
-            label: withCount(t('contextMenu.addToQueue')),
-            icon: 'queue',
-            // the right-clicked track's own state still gates the menu item
-            // (same as single-track), but the batch action itself must not
-            // silently queue up other unavailable tracks from the selection
-            disabled: isUnavailable,
-            action: () => {
-                const queueable = targetTracks.filter((tr) => !isTrackUnavailable(tr));
-                addToQueue(queueable);
-                addToast(t('contextMenu.addedToQueue'), 'success');
-            },
-        }, (how) => putInQueue(targetTracks.filter((tr) => !isTrackUnavailable(tr)), how, t)),
+        // the right-clicked track's own state still gates the menu item
+        // (same as single-track), but the batch action itself must not
+        // silently queue up other unavailable tracks from the selection
+        ...queueItems(t, (how) => putInQueue(targetTracks.filter((tr) => !isTrackUnavailable(tr)), how, t), { named: withCount, disabled: isUnavailable }),
         ...likeItems,
         SEP,
         {
@@ -952,22 +927,7 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
             { label: t('contextMenu.play'), icon: 'play', action: () => opts.onPlay?.(album) },
         ] : []),
         ...(showAddToQueue ? [
-            ...queueItems(t, {
-                label: t('contextMenu.addToQueue'),
-                icon: 'queue',
-                action: async () => {
-                    try {
-                        const tracks = opts.getTracks
-                            ? await opts.getTracks(album)
-                            : await getTracksByAlbum(album.id);
-                        if (tracks.length === 0) return;
-                        addToQueue(tracks, { type: 'album', albumId: album.id });
-                        addToast(t('contextMenu.addedToQueue'), 'success');
-                    } catch (err) {
-                        console.error('[contextMenus] getTracksByAlbum failed:', err);
-                    }
-                },
-            }, async (how) => {
+            ...queueItems(t, async (how) => {
                 try {
                     const tracks = await (opts.getTracks ? opts.getTracks(album) : getTracksByAlbum(album.id));
                     await putInQueue(tracks, how, t, { type: 'album', albumId: album.id, displayName: album.name });
@@ -1081,20 +1041,7 @@ export function buildArtistContextMenu<A extends Artist | { name: string } = Art
             { label: t('contextMenu.play'), icon: 'play', action: () => opts.onPlay?.(artist) },
         ] : []),
         ...(showAddToQueue ? [
-            ...queueItems(t, {
-                label: t('contextMenu.addToQueue'),
-                icon: 'queue',
-                action: async () => {
-                    try {
-                        const tracks = await loadArtistTracks();
-                        if (tracks.length === 0) return;
-                        addToQueue(tracks);
-                        addToast(t('contextMenu.addedToQueue'), 'success');
-                    } catch (err) {
-                        console.error('[contextMenus] addArtistToQueue failed:', err);
-                    }
-                },
-            }, async (how) => {
+            ...queueItems(t, async (how) => {
                 try {
                     await putInQueue(await loadArtistTracks(), how, t);
                 } catch (err) {
@@ -1168,12 +1115,7 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
 
     return [
         { label: t('contextMenu.play'), icon: 'play', action: onPlay, disabled: isEmpty },
-        ...queueItems(t, {
-            label: queueAndExportLabel(t('contextMenu.addToQueue')),
-            icon: 'queue',
-            action: () => onAddToQueue?.(),
-            disabled: queueAndExportDisabled,
-        }, (how) => onAddToQueue?.(how)),
+        ...queueItems(t, (how) => onAddToQueue?.(how), { named: queueAndExportLabel, disabled: queueAndExportDisabled }),
         SEP,
         ...(onExportZip ? [
             {
@@ -1206,12 +1148,12 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
 
 // liked songs
 export function buildLikedSongsContextMenu(opts: LikedSongsMenuOptions): ContextMenuItem[] {
-    const { tracks, onPlay, onAddToQueue, t } = opts;
+    const { tracks, onPlay, t } = opts;
     const isEmpty = tracks.length === 0;
 
     return [
         { label: t('contextMenu.play'), icon: 'play', action: onPlay, disabled: isEmpty },
-        ...queueItems(t, { label: t('contextMenu.addToQueue'), icon: 'queue', action: () => onAddToQueue?.(), disabled: isEmpty }, (how) => putInQueue(tracks, how, t)),
+        ...queueItems(t, (how) => putInQueue(tracks, how, t), { disabled: isEmpty }),
         SEP,
         {
             label: t('contextMenu.exportToZip'),

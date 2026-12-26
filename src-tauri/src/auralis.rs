@@ -42,6 +42,8 @@ mod rules;
 mod shell;
 
 use files::write_private;
+use log::SESSION;
+use plays::Listens;
 use queue::Event;
 use shell::Message;
 
@@ -69,8 +71,8 @@ struct Saved {
     library: Option<String>,
     /// Whether the server may not hear of the songs played.
     songs_private: bool,
-    /// Whether what plays comes from the person's queue on the server. Set by hand while that is being built.
-    server_queue: bool,
+    /// Whether the server, when last asked, was of a version without a queue.
+    lacks_queue: bool,
     /// Whether the person has Autoplay on for music, as the server last said it. None until it has.
     autoplays: Option<bool>,
 }
@@ -86,14 +88,14 @@ impl Saved {
         self.token.is_some() && !self.songs_private
     }
 
-    /// Whether there is a queue on the server for the person, if this app may play from it.
+    /// Whether there is a queue on the server for the person.
     fn has_queue(&self) -> bool {
-        self.server_queue && self.token.is_some()
+        self.token.is_some() && !self.lacks_queue
     }
 
     /// Whether Auralis has the queue.
     fn owns_queue(&self) -> bool {
-        self.server_queue && self.learns()
+        self.learns() && !self.lacks_queue
     }
 }
 
@@ -143,8 +145,8 @@ pub struct Status {
     learns: bool,
     /// Whether Auralis has the queue.
     owns_queue: bool,
-    /// Whether it may, as `server_queue` has it.
-    server_queue: bool,
+    /// Whether the server is too old to have one.
+    needs_update: bool,
     /// What to put before an `/api/media/...` path to load it.
     media_base: String,
 }
@@ -172,7 +174,7 @@ impl Auralis {
             signed_in: saved.token.is_some(),
             learns: !saved.songs_private,
             owns_queue: saved.owns_queue(),
-            server_queue: saved.server_queue,
+            needs_update: saved.token.is_some() && saved.lacks_queue,
             server: saved.server,
             username: saved.username,
         }
@@ -208,21 +210,25 @@ impl Auralis {
         let answer: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         // A refused token never works again, unless a new sign-in has replaced it meanwhile.
         let saved = self.saved();
-        if is_refused(status.as_u16(), &answer, saved.server_queue) && saved.token.as_deref() == Some(&token) {
+        if is_refused(status.as_u16(), &answer) && saved.token.as_deref() == Some(&token) {
             self.update(|s| s.token = None);
             self.tell_status();
         }
         self.heard_of(path, status.as_u16(), &answer);
-        if changes && status == 200 && path == SETTINGS && saved.server_queue {
+        if changes && status == 200 && path == SETTINGS {
             // The queue's style is one of them, and whether anything plays by itself after it.
             self.tell_queue(Message::Changed);
         }
         Ok((status.as_u16(), answer))
     }
 
-    /// Takes from an answer what the queue needs of it: that the server is there, and whether Autoplay is on.
+    /// Takes from an answer what the queue needs of it: that the server is there and has one, and whether Autoplay is on.
     fn heard_of(&self, path: &str, status: u16, answer: &Value) {
-        if status != 200 || answer.is_null() || !self.saved.lock().unwrap().server_queue {
+        if let Some(lacks) = lacks_queue(path, status, answer).filter(|lacks| *lacks != self.saved().lacks_queue) {
+            self.update(|s| s.lacks_queue = lacks);
+            self.tell_status();
+        }
+        if status != 200 || answer.is_null() {
             return;
         }
         let autoplays = if path == SETTINGS { autoplays_in(answer) } else { None };
@@ -240,24 +246,13 @@ impl Auralis {
         let (source, id) = item.split_once(':').ok_or("Not an Auralis item")?;
         let body = json!({ "ref": { "source": source, "id": id } });
         match self.call(Method::POST, "/api/play", Some(body)).await? {
-            (200, plan) => {
-                if is_song(item) {
-                    // A song may be planned with what plays on from it in its album.
-                    let own = format!("/{item}/");
-                    let mut tracks = plan["tracks"].as_array().into_iter().flatten();
-                    let song = tracks.find(|t| t["url"].as_str().is_some_and(|url| url.contains(&own)));
-                    if let Some(length) = song.and_then(|t| t["duration"].as_f64()) {
-                        self.tracker.lock().unwrap().lengths.insert(item.to_string(), length);
-                    }
-                }
-                Ok(plan)
-            }
+            (200, plan) => Ok(plan),
             (status, answer) => Err(refusal(status, &answer)),
         }
     }
 }
 
-impl plays::Listens for Auralis {
+impl Listens for Auralis {
     fn listener(&self) -> plays::Listener {
         let learns = self.learns();
         let saved = self.saved();
@@ -266,11 +261,11 @@ impl plays::Listens for Auralis {
     }
 
     async fn find_person(&self) -> Result<Option<String>, String> {
-        let Saved { person, token, .. } = self.saved();
-        if person.is_some() {
+        let Saved { person, token, lacks_queue, .. } = self.saved();
+        if person.is_some() && !lacks_queue {
             return Ok(person);
         }
-        let (status, session) = self.call(Method::GET, "/api/sessions/this", None).await?;
+        let (status, session) = self.call(Method::GET, SESSION, None).await?;
         let person = person_in(status, &session)?;
         // Unless someone else signed in meanwhile.
         if self.saved().token != token {
@@ -290,9 +285,17 @@ fn person_in(status: u16, session: &Value) -> Result<Option<String>, String> {
     }
 }
 
+/// Whether an answer shows the server to be of a version without a queue. None when it is no word of that.
+fn lacks_queue(path: &str, status: u16, answer: &Value) -> Option<bool> {
+    match person_in(status, answer) {
+        Ok(person) if path == SESSION => Some(person.is_none()),
+        _ => None,
+    }
+}
+
 /// Whether Auralis refused the sign-in. A login page on the way to it answers the same, but not in Auralis's words.
-fn is_refused(status: u16, answer: &Value, server_queue: bool) -> bool {
-    status == 401 && (answer["error"].is_string() || !server_queue)
+fn is_refused(status: u16, answer: &Value) -> bool {
+    status == 401 && answer["error"].is_string()
 }
 
 const SETTINGS: &str = "/api/settings";
@@ -455,7 +458,7 @@ async fn exchange(me: &Auralis, pending: Pending, code: Option<String>) -> Resul
     }
     let answer: Answer = response.json().await.map_err(|_| "Auralis sent an odd answer")?;
     // Whoever was signed in may not have signed out, as when the server took no more of their token.
-    me.forget_song(plays::Told::SignedOut { username: me.saved().username });
+    let _ = me.plays.send(plays::Told::SignedOut { username: me.saved().username });
     me.update(|s| {
         s.server = pending.server;
         s.token = Some(answer.token);
@@ -463,12 +466,16 @@ async fn exchange(me: &Auralis, pending: Pending, code: Option<String>) -> Resul
         s.username = None;
         s.person = None;
         s.autoplays = None;
+        s.lacks_queue = false;
     });
-    me.tell_queue(Message::Look);
     if let Ok((200, who)) = me.call(Method::GET, "/api/auth/me", None).await {
         me.update(|s| s.username = who["username"].as_str().map(str::to_string));
     }
-    // It finds out whose the sign-in is, and tells what they left here.
+    // The page is to know from the start whether there is a queue.
+    if let Err(e) = me.find_person().await {
+        tracing::warn!("[AURALIS] whose the sign-in is, is asked again: {e}");
+    }
+    // Tells what they left here.
     let _ = me.plays.send(plays::Told::Retry);
     Ok(())
 }
@@ -509,7 +516,7 @@ pub async fn auralis_sign_out() -> Result<(), String> {
         s.username = None;
         s.person = None;
     });
-    me.forget_song(plays::Told::SignedOut { username });
+    let _ = me.plays.send(plays::Told::SignedOut { username });
     let cleared = library::clear(me);
     me.tell_status();
     cleared
@@ -520,11 +527,7 @@ pub async fn auralis_sign_out() -> Result<(), String> {
 pub fn auralis_learn(on: bool) -> Result<(), String> {
     let me = auralis()?;
     me.update(|s| s.songs_private = !on);
-    me.forget_song(match on {
-        true => plays::Told::Retry,
-        false if me.saved().server_queue => plays::Told::Forget,
-        false => plays::Told::ForgetPlaying,
-    });
+    let _ = me.plays.send(if on { plays::Told::Retry } else { plays::Told::Forget });
     me.tell_status();
     Ok(())
 }
@@ -575,8 +578,6 @@ pub async fn auralis_play(item: String) -> Result<Value, String> {
 enum Job {
     Plan { item: String, reply: oneshot::Sender<Result<Value, String>> },
     Report(Report),
-    /// A song that plays, or is `over`: told on to `plays` once the reports before it are sent.
-    Song { play: plays::Play, over: bool },
 }
 
 struct Report {
@@ -591,8 +592,6 @@ struct Report {
 pub struct Seen<'a> {
     pub path: &'a str,
     pub position: f64,
-    /// How long the file is, in seconds, where that is known.
-    pub duration: Option<f64>,
     pub playing: bool,
     pub speed: f64,
 }
@@ -612,8 +611,6 @@ struct Tracker {
     leaving: Option<String>,
     /// The address each file saved by the audio cache came from.
     saved_files: HashMap<String, String>,
-    /// How long the songs planned are, as the engine does not know it of a stream.
-    lengths: HashMap<String, f64>,
     /// What the player of Auralis's queue was told that plays: by which player, its path, when, and whether it moved.
     queued: Option<(Player, String, Instant, bool)>,
     /// How fast the engine was last said to play.
@@ -629,52 +626,14 @@ struct Now {
     seen: Instant,
     listened: f64,
     reported: Instant,
-    /// The play of the song this is, from its start to its end. None once it is over, and for a book or an episode.
-    song: Option<Song>,
 }
-
-struct Song {
-    at: i64,
-    listened: f64,
-}
-
-/// Where a song counts as heard to its end, as a part of it.
-const NEAR_END: f64 = 0.9;
 
 /// A song's ref, not a book's or an episode's.
 fn is_song(item: &str) -> bool {
     item.starts_with("jellyfin:") || item.starts_with("ytmusic:")
 }
 
-fn near_end(position: f64, duration: Option<f64>) -> bool {
-    duration.is_some_and(|all| position >= all * NEAR_END)
-}
-
-impl Song {
-    fn starting() -> Song {
-        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        Song { at: at.map_or(0, |at| at.as_millis() as i64), listened: 0.0 }
-    }
-
-    fn left_at(&self, item: &str, position: f64) -> plays::Play {
-        plays::Play {
-            item: item.to_string(),
-            at: self.at,
-            listened: self.listened,
-            position,
-            planned: false,
-        }
-    }
-}
-
 impl Now {
-    /// Ends the song's play, if it was heard at all.
-    fn over(&mut self, jobs: &mpsc::UnboundedSender<Job>) {
-        if let Some(song) = self.song.take().filter(|song| song.listened > 0.0) {
-            let _ = jobs.send(Job::Song { play: song.left_at(&self.item, self.position), over: true });
-        }
-    }
-
     fn report(&mut self, jobs: &mpsc::UnboundedSender<Job>) {
         self.reported = Instant::now();
         let _ = jobs.send(Job::Report(Report {
@@ -683,9 +642,6 @@ impl Now {
             listened: std::mem::take(&mut self.listened),
             paused: !self.playing,
         }));
-        if let Some(song) = &self.song {
-            let _ = jobs.send(Job::Song { play: song.left_at(&self.item, self.position), over: false });
-        }
     }
 }
 
@@ -720,13 +676,10 @@ impl Tracker {
         let playing_here = seen.and_then(|seen| {
             let url = self.saved_files.get(seen.path).map_or(seen.path, String::as_str);
             let (item, at) = me.belongs_to(url)?;
-            // As if nothing played, when nothing is told or kept, or the player of Auralis's queue does that.
-            if is_song(&item) && (owns_queue || !me.learns()) {
-                return None;
-            }
-            Some((item, at + seen.position, seen.playing, seen.speed, seen.duration))
+            // The player of Auralis's queue tells of the songs.
+            (!is_song(&item)).then_some((item, at + seen.position, seen.playing, seen.speed))
         });
-        let Some((item, position, playing, speed, duration)) = playing_here else {
+        let Some((item, position, playing, speed)) = playing_here else {
             if self.now.as_ref().is_some_and(|now| now.player == player) {
                 self.leave(&me.jobs);
             }
@@ -736,7 +689,6 @@ impl Tracker {
             return;
         }
         self.leaving = None;
-        let duration = duration.or_else(|| self.lengths.get(&item).copied());
         if self.now.as_ref().is_some_and(|now| now.item != item) {
             self.leave(&me.jobs);
         }
@@ -745,7 +697,6 @@ impl Tracker {
             if playing {
                 self.now = Some(Now {
                     player,
-                    song: is_song(&item).then(Song::starting),
                     item,
                     position,
                     playing,
@@ -760,16 +711,6 @@ impl Tracker {
         let jumped = (position - now.position - passed * speed).abs() > 2.0;
         let turned = now.playing != playing;
         now.listened += passed;
-        if let Some(song) = &mut now.song {
-            song.listened += passed;
-        }
-        // Played again from its start after its end, it is a second play.
-        if position < now.position && position < 5.0 && near_end(now.position, duration) {
-            now.over(&me.jobs);
-        }
-        if playing && now.song.is_none() && is_song(&now.item) && !near_end(position, duration) {
-            now.song = Some(Song::starting());
-        }
         now.player = player;
         now.position = position;
         now.playing = playing;
@@ -777,18 +718,12 @@ impl Tracker {
         if jumped || turned && !playing || playing && now.reported.elapsed() >= REPORT_EVERY {
             now.report(&me.jobs);
         }
-        if !playing && duration.is_some_and(|all| position >= all - 1.0) {
-            now.over(&me.jobs);
-        }
     }
 
     fn leave(&mut self, jobs: &mpsc::UnboundedSender<Job>) {
-        if let Some(mut now) = self.now.take() {
-            if now.playing {
-                now.playing = false;
-                now.report(jobs);
-            }
-            now.over(jobs);
+        if let Some(mut now) = self.now.take().filter(|now| now.playing) {
+            now.playing = false;
+            now.report(jobs);
         }
     }
 }
@@ -802,13 +737,6 @@ impl Auralis {
 
     fn learns(&self) -> bool {
         self.saved.lock().unwrap().learns()
-    }
-
-    /// Drops the play of the song that plays now, and has `plays` do as `told`.
-    fn forget_song(&self, told: plays::Told) {
-        let mut tracker = self.tracker.lock().unwrap();
-        tracker.now.take_if(|now| is_song(&now.item));
-        let _ = self.plays.send(told);
     }
 
     /// The item an address here belongs to, and where in it the file starts.
@@ -902,7 +830,7 @@ fn action(name: &str) -> bool {
 
 /// The network is there again.
 fn online() {
-    let Some(me) = AURALIS.get().filter(|_| has_queue()) else { return };
+    let Some(me) = AURALIS.get() else { return };
     me.tell_queue(Message::Online);
     let _ = me.plays.send(plays::Told::Retry);
 }
@@ -921,11 +849,6 @@ pub fn auralis_elsewhere(on: bool) -> Result<(), String> {
         me.tell_queue(Message::ShowAgain);
     }
     Ok(())
-}
-
-/// Whether Auralis's queue may play, now or later.
-pub fn has_queue() -> bool {
-    AURALIS.get().is_some_and(|me| me.saved.lock().unwrap().server_queue)
 }
 
 /// Whether the engine plays from Auralis's queue, so that nothing else may tell it what to play.
@@ -952,12 +875,11 @@ pub fn pause_queue() -> bool {
 pub fn auralis_webview_plays(
     url: Option<String>,
     position: f64,
-    duration: Option<f64>,
     playing: bool,
     speed: f64,
 ) -> Result<(), String> {
     let me = auralis()?;
-    let seen = url.as_deref().map(|path| Seen { path, position, duration, playing, speed });
+    let seen = url.as_deref().map(|path| Seen { path, position, playing, speed });
     me.tracker.lock().unwrap().see(Player::Webview, seen, me);
     Ok(())
 }
@@ -969,14 +891,12 @@ struct Open {
     seq: u64,
     /// Seconds listened that the server has not taken yet.
     owed: f64,
-    /// When the song's play that it stands for began. A repeat in the same play is another.
-    song: Option<i64>,
 }
 
 impl Open {
     fn of(item: &str, plan: &Value, owed: f64) -> Option<Open> {
         let play_id = plan["progressTarget"]["playId"].as_str()?.to_string();
-        Some(Open { item: item.to_string(), play_id, seq: 0, owed, song: None })
+        Some(Open { item: item.to_string(), play_id, seq: 0, owed })
     }
 }
 
@@ -991,14 +911,6 @@ async fn report(me: &'static Auralis, mut queue: mpsc::UnboundedReceiver<Job>) {
                     open = Open::of(&item, plan, 0.0);
                 }
                 let _ = reply.send(plan);
-            }
-            // The songs were turned private since.
-            Job::Report(Report { item, .. }) | Job::Song { play: plays::Play { item, .. }, .. }
-                if is_song(&item) && !me.learns() => {}
-            Job::Song { mut play, over } => {
-                let same = open.as_mut().filter(|open| open.item == play.item);
-                play.planned = same.is_some_and(|open| *open.song.get_or_insert(play.at) == play.at);
-                let _ = me.plays.send(if over { plays::Told::Over(play) } else { plays::Told::Playing(play) });
             }
             Job::Report(report) => {
                 if let Err(e) = send(me, &mut open, report).await {
@@ -1139,7 +1051,7 @@ async fn answer(me: &Auralis, mut stream: TcpStream) -> std::io::Result<()> {
         }
     };
     let kind = response.headers().get("content-type").and_then(|kind| kind.to_str().ok());
-    if saved.server_queue && is_page(kind) {
+    if is_page(kind) {
         tracing::warn!("[AURALIS] media: a page came in its place");
         return plain(&mut stream, "502 Bad Gateway").await;
     }
@@ -1186,12 +1098,25 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_knows_no_session_has_no_queue_until_it_is_newer() {
+        let mut saved = Saved { token: Some("t".into()), ..Saved::default() };
+        assert!(saved.has_queue() && saved.owns_queue());
+        // As version 0.14.2 answers.
+        saved.lacks_queue = lacks_queue(SESSION, 404, &json!({ "error": "not_found" })).unwrap();
+        assert!(!saved.has_queue() && !saved.owns_queue() && saved.learns());
+        saved.lacks_queue = lacks_queue(SESSION, 200, &json!({ "person": "kara" })).unwrap();
+        assert!(saved.has_queue() && saved.owns_queue());
+        // No word of the server's own on that.
+        assert_eq!(lacks_queue(SESSION, 404, &Value::Null), None);
+        assert_eq!(lacks_queue(SESSION, 502, &json!({ "error": "down" })), None);
+        assert_eq!(lacks_queue("/api/items/x", 404, &json!({ "error": "not_found" })), None);
+    }
+
+    #[test]
     fn a_login_page_on_the_way_is_no_word_of_auralis_s() {
-        assert!(is_refused(401, &json!({ "error": "unauthorized" }), true));
-        assert!(!is_refused(401, &Value::Null, true));
-        assert!(!is_refused(403, &json!({ "error": "forbidden" }), true));
-        // Without the queue it is as it was.
-        assert!(is_refused(401, &Value::Null, false));
+        assert!(is_refused(401, &json!({ "error": "unauthorized" })));
+        assert!(!is_refused(401, &Value::Null));
+        assert!(!is_refused(403, &json!({ "error": "forbidden" })));
         assert!(is_page(Some("text/html; charset=utf-8")) && is_page(Some("Text/HTML")));
         assert!(!is_page(Some("audio/flac")) && !is_page(Some("image/jpeg")) && !is_page(None));
     }

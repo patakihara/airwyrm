@@ -70,6 +70,9 @@
             <button class="btn-outline-compact" on:click={leave} disabled={leaving}>{$_("auralis.signOut")}</button>
           </div>
         </div>
+        {#if $session.needs_update}
+          <div class="banner" role="status"><Icon name="alert-circle" size={15} /><span>{$_("auralis.needsUpdate")}</span></div>
+        {/if}
         {#if $syncError}
           <div class="banner error" role="alert"><Icon name="alert-circle" size={15} /><span>{$syncError}</span></div>
         {/if}

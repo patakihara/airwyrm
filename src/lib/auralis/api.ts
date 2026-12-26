@@ -48,7 +48,7 @@ export interface Item extends Card {
 }
 
 export interface Plan {
-    meta: { title: string; sub: string | null; art: string | null; variant: 'music' | 'spoken'; youtube?: boolean };
+    meta: { title: string; sub: string | null; art: string | null; youtube?: boolean };
     tracks: { url: string; mime: string; duration: number; offset: number; title?: string; sub?: string }[];
     chapters: Chapter[];
     startAt: number;
@@ -62,14 +62,14 @@ export interface Session {
     learns: boolean;
     /** Whether music plays from the person's queue on the server. */
     owns_queue: boolean;
-    /** Whether it may, with the songs told. */
-    server_queue: boolean;
+    /** Whether the server is too old to have one. */
+    needs_update: boolean;
     username: string | null;
     media_base: string;
 }
 
 export const session = writable<Session>({
-    server: '', signed_in: false, learns: true, owns_queue: false, server_queue: false, username: null, media_base: '',
+    server: '', signed_in: false, learns: true, owns_queue: false, needs_update: false, username: null, media_base: '',
 });
 export const signInError = writable<string | null>(null);
 /** Settings is being opened for its Auralis section, which then brings itself into view. */

@@ -1,7 +1,7 @@
 <script lang="ts">
     import { formatDuration, type Track } from "$lib/api/tauri";
     import type { TrackWithCount } from "$lib/api/tauri";
-    import { playTracks, togglePlay, addToQueue } from "$lib/stores/player";
+    import { playTracks, togglePlay } from "$lib/stores/player";
     import { contextMenu } from "$lib/stores/ui";
     import { putInQueue, queueItems } from "$lib/auralis/put";
     import { getTrackAlbumCover } from "$lib/stores/library";
@@ -44,7 +44,7 @@
             y: e.clientY,
             items: [
                 { label: $_('contextMenu.play'), action: () => playTracks(trackList, index) },
-                ...queueItems($_, { label: $_('contextMenu.addToQueue'), action: () => addToQueue([track]) }, (how) => putInQueue([track], how, $_)),
+                ...queueItems($_, (how) => putInQueue([track], how, $_), { icons: false }),
                 { type: "separator" },
                 { label: $_('contextMenu.goToArtist'), action: () => goToArtistDetail(track.artist || "") },
                 {

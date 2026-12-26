@@ -1,7 +1,7 @@
 /**
- * Playing what Auralis has. An item's files become the queue: an album's songs, a book's files, or an
- * episode's one file. Where it got to is reported by `src-tauri/src/auralis.rs`, which reads the item and the
- * file's place in it from each file's address.
+ * Playing the books and podcasts Auralis has. An item's files become the queue: a book's files, or an episode's one
+ * file. Where it got to is reported by `src-tauri/src/auralis.rs`, which reads the item and the file's place in it from
+ * each file's address.
  */
 import { derived, get, writable } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
@@ -11,8 +11,7 @@ import {
     playTracks, queue, queueIndex, registerItemHooks, seek, shuffle, toggleShuffle,
 } from '$lib/stores/player';
 import { addToast } from '$lib/stores/toast';
-import { artUrl, byline, followingOf, item, plan, refKey, reordered, session, type Card, type Chapter, type Item, type Plan } from './api';
-import { autoplaysMusic } from './choices';
+import { artUrl, byline, followingOf, item, plan, refKey, reordered, type Card, type Chapter, type Item, type Plan } from './api';
 import { putInOwn } from './own';
 import { opening, ownsQueue, queueOwned, queueOwner, whole, type How } from './owner';
 import { artPath, AURALIS, isQueuedEpisode, isSpokenKey, streamUrl, trackPath } from './paths';
@@ -27,12 +26,11 @@ function trackId(url: string): number {
 
 function tracksOf(key: string, p: Plan): Track[] {
     return p.tracks.map((t, i) => {
-        const music = p.meta.variant === 'music';
-        const part = p.tracks.length > 1 ? `${p.meta.title} (${i + 1} of ${p.tracks.length})` : p.meta.title;
+        const title = p.tracks.length > 1 ? `${p.meta.title} (${i + 1} of ${p.tracks.length})` : p.meta.title;
         return {
             id: trackId(new URL(t.url).pathname.split('/').slice(2).join('/')),
             path: t.url,
-            title: music ? (t.title ?? p.meta.title) : part,
+            title,
             artist: byline(t.sub ?? p.meta.sub, p.meta.youtube),
             album: p.meta.title,
             track_number: i + 1,
@@ -42,7 +40,7 @@ function tracksOf(key: string, p: Plan): Track[] {
             bitrate: null,
             cover_url: artUrl(p.meta.art),
             source_type: AURALIS,
-            spoken: !music,
+            spoken: true,
             external_id: `${key}#${i}`,
         } as Track;
     });
@@ -118,7 +116,7 @@ export async function playItem(key: string, from: From = {}): Promise<boolean> {
         const p = await plan(key);
         if (mine !== asked || from.still?.() === false) return false;
         const tracks = tracksOf(key, p);
-        if (p.meta.variant === 'spoken' && get(shuffle) && !ownsQueue()) toggleShuffle();
+        if (get(shuffle) && !ownsQueue()) toggleShuffle();
         const at = from.at ?? leftAt(p);
         let index = p.tracks.findIndex((t) => at < t.offset + t.duration);
         if (index < 0) index = 0;
@@ -155,8 +153,8 @@ function follow(now: Playing): void {
 }
 
 /** Puts an episode in the queue, after what was put there before or in front of it. In Auralis's, a book too. */
-export async function queueItem(it: Item, how?: How): Promise<void> {
-    if (ownsQueue()) return queueOwner.queueItem(it, how ?? 'end');
+export async function queueItem(it: Item, how: How): Promise<void> {
+    if (ownsQueue()) return queueOwner.queueItem(it, how);
     const key = refKey(it.ref);
     putInOwn([{
         id: trackId(key),
@@ -276,7 +274,7 @@ function restart(track: Track): boolean {
  * while Auralis's queue plays, as the server says what follows in that.
  */
 const leading = derived([main, queue, queueIndex, queueOwned], ([from, tracks, index, isAuralis]) => {
-    if (isAuralis || !from || from.plan.meta.variant === 'music' || !tracks.some((track) => itemOf(track) === from.key)) return null;
+    if (isAuralis || !from || !tracks.some((track) => itemOf(track) === from.key)) return null;
     // One of the same podcast still ahead takes over when it is reached.
     const ahead = tracks.slice(index + 1).filter((track) => isQueuedEpisode(track) && track.artist === showOf(from)).at(-1);
     const key = itemOf(ahead ?? null) ?? from.key;
@@ -310,22 +308,18 @@ export function refreshComing(): void {
     if (key) void lookAhead(key);
 }
 
-/** The queue ran out: what Auralis says follows a book or an episode plays, and after music if Autoplay is on. */
+/** The queue ran out: what Auralis says follows a book or an episode plays. */
 function playNextItem(failed: boolean): Promise<boolean> | null {
     const ended = get(currentTrack);
     const from = get(main);
-    // After music Auralis's queue goes on with its own picks, where there is one.
-    const hasPicks = !ended?.spoken && get(session).owns_queue && autoplaysMusic();
     if (!from || !queued(from.key)) {
         // A queue put back from before the app closed has no plan to go on from.
-        return itemOf(ended) && !hasPicks ? Promise.resolve(false) : null;
+        return itemOf(ended) ? Promise.resolve(false) : null;
     }
     if (from.guest && itemOf(ended) !== from.key) return null;
-    if (from.plan.meta.variant === 'music' && hasPicks) return null;
-    if (failed || (from.plan.meta.variant === 'music' && !autoplaysMusic())) return Promise.resolve(false);
+    if (failed) return Promise.resolve(false);
     return (async () => {
-        const music = from.plan.meta.variant === 'music';
-        const next = music ? from.plan.next : (await lookAhead(from.key))[0]?.ref;
+        const next = (await lookAhead(from.key))[0]?.ref;
         const still = () => !ownsQueue() && get(currentTrack)?.id === ended?.id && get(main) === from;
         return !!next && still() && playItem(refKey(next), { still });
     })();
@@ -350,7 +344,7 @@ function reportWebviewPlayback(): void {
         last = Date.now();
         void invoke('auralis_webview_plays', {
             url: here && !track.local_src ? streamUrl(track.path) : null, position: get(currentTime),
-            duration: get(duration) || null, playing: here && get(isPlaying), speed: get(playbackSpeed),
+            playing: here && get(isPlaying), speed: get(playbackSpeed),
         }).catch(() => {});
     };
     activeBackend.subscribe(tell);

@@ -19,7 +19,7 @@
         goToPlaylistDetail,
         activeHeroKey,
     } from "$lib/stores/view";
-    import { playTracks, addToQueue } from "$lib/stores/player";
+    import { playTracks } from "$lib/stores/player";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import MarqueeText from "$lib/components/MarqueeText.svelte";
     import {
@@ -233,11 +233,10 @@
         }
     }
 
-    async function handleAddPlaylistToQueue(playlist: Playlist, how?: How) {
+    async function handleAddPlaylistToQueue(playlist: Playlist, how: How) {
         try {
             const tracks = await getPlaylistTracks(playlist.id);
-            if (how) return await putInQueue(tracks, how, $_, { type: "playlist", playlistId: playlist.id, displayName: playlist.name });
-            if (tracks.length > 0) addToQueue(tracks, { type: "playlist", playlistId: playlist.id });
+            await putInQueue(tracks, how, $_, { type: "playlist", playlistId: playlist.id, displayName: playlist.name });
         } catch (err) {
             console.error("Failed to add playlist to queue:", err);
         }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
 import type { PersistedState } from '$lib/stores/persist';
+import type { Session } from './api';
 
 /** Whose queue it is when the app, or its page alone, starts anew. */
 
@@ -63,7 +64,7 @@ async function starts(saved: object | null, owner?: string, more: object = {}) {
     kept.clear();
     if (saved) kept.set('rlist_player_state', JSON.stringify(saved));
     if (owner) kept.set('auralis_queue_owner', owner);
-    rust.status = { signed_in: true, learns: true, owns_queue: true, server_queue: true, username: 'kara', server: '', media_base: '', ...more };
+    rust.status = { signed_in: true, learns: true, owns_queue: true, needs_update: false, username: 'kara', server: '', media_base: '', ...more };
     vi.resetModules();
     const player = await import('$lib/stores/player');
     const { queueOwned } = await import('./owner');
@@ -75,6 +76,10 @@ async function starts(saved: object | null, owner?: string, more: object = {}) {
     return {
         player, owner: () => (get(queueOwned) ? 'auralis' : 'own'), marked: () => kept.get('auralis_queue_owner'),
         shows: () => [get(player.queue).map((track) => track.title), get(player.currentTrack)?.title, get(player.isPlaying)],
+        becomes: async (more: Partial<Session>) => {
+            (await import('./api')).session.update((s) => ({ ...s, ...more }));
+            await settled();
+        },
         tells: async (now: unknown) => {
             rust.tell({ payload: now });
             await settled();
@@ -103,9 +108,26 @@ it('the phone’s own is the phone’s still, paused where it was, and Auralis�
     expect([app.owner(), app.shows()[1], app.marked()]).toEqual(['own', 's2', 'own']);
 });
 
-it('with the switch off nothing is asked or marked', async () => {
-    const app = await starts(state([song('s1'), song('s2')]), 'own', { owns_queue: false, server_queue: false });
-    expect([app.owner(), app.shows()[1], rust.did, app.marked()]).toEqual(['own', 's2', [], undefined]);
+describe('a server without a queue', () => {
+    const older = { owns_queue: false, needs_update: true };
+
+    it('leaves the phone its own, and is asked nothing', async () => {
+        const app = await starts(state([song('s1'), song('s2')]), undefined, older);
+        expect([app.owner(), app.shows()[1], rust.did, app.marked()]).toEqual(['own', 's2', [], undefined]);
+    });
+
+    it('may be known for one only once the phone’s queue waits to go there: it stays', async () => {
+        const app = await starts(state([song('s1'), song('s2')]));
+        await app.becomes(older);
+        app.player.playTracks([song('s3'), song('s4')], 0);
+        await settled();
+        expect([app.owner(), app.shows()[0], app.marked(), rust.did]).toEqual(['own', ['s3', 's4'], undefined, ['aside, kept']]);
+        // Once it is newer, what plays goes on until a list is played.
+        await app.becomes({ owns_queue: true, needs_update: false });
+        await app.tells(theirs);
+        expect([app.owner(), app.shows()[0], app.marked()]).toEqual(['own', ['s3', 's4'], 'own']);
+        expect(rust.did).toEqual(['aside, kept']);
+    });
 });
 
 describe('the first time Auralis has a queue', () => {

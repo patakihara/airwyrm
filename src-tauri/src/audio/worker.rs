@@ -153,7 +153,6 @@ impl PlaybackStateSync {
                     crate::auralis::engine_plays(Some(crate::auralis::Seen {
                         path: &info.path,
                         position,
-                        duration: info.duration.map(|d| d.as_secs_f64()),
                         playing: !ended && !engine.paused_flag.load(Ordering::Relaxed),
                         speed: engine.speed() as f64,
                     }));
@@ -431,7 +430,7 @@ impl PlaybackStateSync {
                                         fmt.sample_rate.get() != engine.device_sample_rate.get()
                                             || fmt.channels.get() != engine.device_channels.get()
                                     });
-                                if engine.pending_track_advanced && crate::auralis::has_queue() {
+                                if engine.pending_track_advanced {
                                     // the track before has ended, so this is what plays now
                                     engine.play(&path, rg);
                                     engine.pending_track_advanced = true;
@@ -785,7 +784,7 @@ impl PlaybackStateSync {
                                     handle.schedule_now(&engine.gated_clock);
 
                                     let duration = handle.duration;
-                                    if engine.pending_track_advanced && crate::auralis::has_queue() {
+                                    if engine.pending_track_advanced {
                                         // it was opened as a preload, so nothing knows of it yet
                                         engine.current_info = Some(TrackInfo {
                                             path: handle.path.clone(),

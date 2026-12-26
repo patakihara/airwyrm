@@ -298,6 +298,7 @@ function withoutPicks(): void {
 function give(on: boolean, waits: boolean): void {
     lent = on && waits;
     if (on) before = null;
+    else kept = null;
     queueOwned.set(on && !lent);
     mark();
     if (!get(queueOwned)) void showWaiting();
@@ -332,10 +333,8 @@ function mark(): void {
 
 /** Has the queue be whose it was when the app ended. */
 async function startAsLeft(): Promise<void> {
-    const { server_queue, owns_queue } = get(session);
+    if (!get(session).owns_queue) return;
     const owner = localStorage.getItem(OWNER);
-    if (!server_queue) return localStorage.removeItem(OWNER);
-    if (!owns_queue) return;
     const saved = loadPersistedState();
     if (owner !== 'own' && (owner || saved.queue.length === 0)) return give(true, false);
     await setAside(false);
@@ -707,10 +706,8 @@ const auralis: QueueOwner = {
     },
     takesBack(tracks) {
         if (tracks.length === 0) return false;
-        if (get(session).server_queue) {
-            if (tracks[0].spoken) setOwnAside();
-            else dropOwnAside();
-        }
+        if (tracks[0].spoken) setOwnAside();
+        else dropOwnAside();
         if (!lent || !songsOf(tracks)) return false;
         takeBack();
         return true;
@@ -848,14 +845,14 @@ export async function initAuralisQueue(): Promise<void> {
     if (was.owns_queue) void loadChoices();
     await startAsLeft();
     session.subscribe((now) => {
-        const { signed_in, owns_queue, learns, username, server_queue } = was;
+        const { signed_in, owns_queue, learns, username } = was;
         was = now;
         const isOther = !now.signed_in || (username !== null && now.username !== null && username !== now.username);
         if (now.owns_queue && (!owns_queue || isOther)) void loadChoices();
         // Music goes on when it may be told of again, until a list is played.
         if (now.owns_queue !== owns_queue) give(now.owns_queue, get(currentTrack) !== null || (signed_in && !learns));
         // Nobody gets another's songs. What only this device has stays.
-        if (!server_queue || !signed_in || !isOther) return;
+        if (!signed_in || !isOther) return;
         // A book's files too, which no song of the queue is.
         const isNamed = (track: Track) => /^(abs|jellyfin|ytmusic):/.test(track.external_id ?? '');
         dropFromAside(isNamed);

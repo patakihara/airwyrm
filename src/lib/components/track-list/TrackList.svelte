@@ -15,7 +15,6 @@
     togglePlay,
     currentTrack,
     isPlaying,
-    addToQueue,
     type PlaybackContext,
   } from "$lib/stores/player";
   import { contextMenu, isFullScreen } from "$lib/stores/ui";
@@ -34,7 +33,6 @@
   import { customArtworks } from "$lib/stores/customArtwork";
   import { pluginStore } from "$lib/stores/plugin-store";
   import { addToast } from "$lib/stores/toast";
-  import { session } from "$lib/auralis/api";
   import { putInQueue } from "$lib/auralis/put";
   import { editError, listsRead } from "$lib/auralis/lists";
   import { isOnline } from "$lib/stores/network";
@@ -1145,11 +1143,7 @@
       if (trackIndex !== undefined) {
         const track = sortedTracks[trackIndex];
         if (track) {
-          if ($session.server_queue) void putInQueue([track], "end", $_);
-          else {
-            addToQueue([track]);
-            addToast($_('trackList.addedToQueueWithTitle', { values: { title: track.title } }), "success");
-          }
+          void putInQueue([track], "end", $_);
         }
       }
 

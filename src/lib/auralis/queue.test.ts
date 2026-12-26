@@ -192,7 +192,7 @@ beforeEach(async () => {
     player.activeBackend.set('none');
     player.currentTrack.set(null);
     player.repeat.set('none');
-    session.update((s) => ({ ...s, signed_in: true, learns: true, owns_queue: true, server_queue: true, username: 'kara' }));
+    session.update((s) => ({ ...s, signed_in: true, learns: true, owns_queue: true, username: 'kara' }));
     await settled();
     rust.taps = [];
     vi.clearAllMocks();
@@ -201,7 +201,7 @@ beforeEach(async () => {
 afterEach(async () => {
     // It counts no song of the test before.
     await told(null);
-    session.update((s) => ({ ...s, signed_in: false, owns_queue: false, server_queue: false }));
+    session.update((s) => ({ ...s, signed_in: false, owns_queue: false }));
     await settled();
     localStorage.removeItem('auralis_own_queue_aside');
     vi.restoreAllMocks();
@@ -582,7 +582,7 @@ describe('books and podcasts', () => {
     });
 
     it('go in the queue last, and it stays Auralis’s', async () => {
-        queueItem(book);
+        queueItem(book, 'end');
         const item = { ref, title: 'Tale', sub: 'Ann', duration: 3000, art: null };
         expect(await taps()).toEqual([{ type: 'queueItem', item, chapters: book.chapters, how: 'end' }]);
         expect(get(queueOwned)).toBe(true);
@@ -591,8 +591,6 @@ describe('books and podcasts', () => {
         expect([queues('book'), queues('episode')]).toEqual([['playNext', 'playLast'], ['playNext', 'playLast']]);
         queueOwned.set(false);
         expect([queues('book'), queues('episode')]).toEqual([[], ['playNext', 'playLast']]);
-        session.update((s) => ({ ...s, server_queue: false }));
-        expect([queues('book'), queues('episode')]).toEqual([[], ['addToQueue']]);
     });
 
     it('are sought and skipped through by the player, over all of a book', async () => {
@@ -875,12 +873,10 @@ describe('Play next and Play last', () => {
         expect([order[at], order[at + 1], order.at(-1), order.length]).toEqual(['s1', 's4', 's5', 5]);
     });
 
-    it('stand in a menu for “Add to Queue” only where there may be a queue on the server', () => {
-        const add = { label: 'contextMenu.addToQueue (3)', icon: 'queue', disabled: true, action: () => {} };
-        const items = () => queueItems((key) => key, add, () => {}).map(({ label, disabled }) => [label, disabled]);
-        expect(items()).toEqual([['auralis.queue.playNext (3)', true], ['auralis.queue.playLast (3)', true]]);
-        session.update((s) => ({ ...s, server_queue: false }));
-        expect(queueItems((key) => key, add, () => {})).toEqual([add]);
+    it('are called in a menu as it calls its other items', () => {
+        const named = (label: string) => `${label} (3)`;
+        const items = queueItems((key) => key, () => {}, { named, disabled: true }).map(({ label, icon, disabled }) => [label, icon, disabled]);
+        expect(items).toEqual([['auralis.queue.playNext (3)', 'skip-forward', true], ['auralis.queue.playLast (3)', 'queue', true]]);
     });
 });
 
@@ -1139,7 +1135,7 @@ describe('a song only the phone has joins', () => {
         const comes = () => get(comingUp).map((card) => card.title);
 
         it('it is asked for once it is reached, and the show goes on once the queue ran out on it', async () => {
-            queueItem(episode);
+            queueItem(episode, 'end');
             await settled();
             expect([isAuralis(), plays(), titles()]).toEqual([false, 's3', ['s1', 's2', 's3', 'mine', 'ep1']]);
             void player.playFromQueue(4);
@@ -1155,7 +1151,7 @@ describe('a song only the phone has joins', () => {
 
         it('music after it goes on from Auralis’s picks, with Autoplay on', async () => {
             appSettings.setAutoplay(true);
-            queueItem(episode);
+            queueItem(episode, 'next');
             player.addToQueue([song('s9')]);
             await settled();
             void player.playFromQueue(4);
@@ -1168,7 +1164,7 @@ describe('a song only the phone has joins', () => {
         });
 
         it('what follows an episode is the server’s to say once Auralis has the queue', async () => {
-            queueItem(episode);
+            queueItem(episode, 'end');
             await settled();
             void player.playFromQueue(4);
             await settled();
@@ -1186,7 +1182,7 @@ describe('a song only the phone has joins', () => {
         });
 
         it('a list played while the server is asked what follows is what plays', async () => {
-            queueItem(episode);
+            queueItem(episode, 'end');
             await settled();
             void player.playFromQueue(4);
             await settled();

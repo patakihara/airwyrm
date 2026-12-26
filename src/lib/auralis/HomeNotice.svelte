@@ -1,6 +1,7 @@
 <script lang="ts">
-  /** Says that a part of Home is missing, and why. */
+  /** Says that a part of Home is missing, and why, or that the server is too old for the queue. */
   import { _ } from 'svelte-i18n';
+  import { session } from './api';
   import { loadPicks, missing } from './picks';
   import { loadPictures } from './pictures';
   import { loadTop, topFailed } from './top';
@@ -13,6 +14,10 @@
     void loadPictures(true);
   }
 </script>
+
+{#if $session.needs_update}
+  <div class="notice" role="status"><span>{$_('auralis.needsUpdate')}</span></div>
+{/if}
 
 {#if say}
   <div class="notice" role="status">

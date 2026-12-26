@@ -1,7 +1,7 @@
 <script lang="ts">
     import { getLikedTracks, exportLikedSongsZip, type Track } from "$lib/api/tauri";
     import { likedTrackIds } from "$lib/stores/liked";
-    import { playTracks, addToQueue, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
+    import { playTracks, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
     import { contextMenu } from "$lib/stores/ui";
     import { addToast } from "$lib/stores/toast";
     import { isMobile } from "$lib/stores/mobile";
@@ -92,9 +92,6 @@
             items: buildLikedSongsContextMenu({
                 tracks,
                 onPlay: handlePlayAll,
-                onAddToQueue: () => {
-                    if (tracks.length > 0) addToQueue(tracks);
-                },
                 onExportZip: handleExportZip,
                 t: $_,
             }),

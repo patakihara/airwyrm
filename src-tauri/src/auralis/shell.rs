@@ -2,7 +2,7 @@
 //! of the engine, an answer, and does what the player says to. One task beside it speaks with the server: it sends
 //! the log and reads the session, a request at a time. Neither needs the page.
 //!
-//! The queue is Auralis's while someone is signed in whose songs may be told and `server_queue` is on. Audion's own
+//! The queue is Auralis's while someone is signed in whose songs may be told, to a server that has one. Audion's own
 //! queue has it for a while when something plays that this one does not hold: the player is then `aside` until the
 //! next tap, and only tells of the songs it hears that queue play. Which of the two has the engine is decided here
 //! alone, and `plays_here` says it to all others.
