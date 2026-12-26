@@ -812,7 +812,7 @@ impl Talk {
             }
         } else if self.logged() {
             self.send(server).await;
-        } else if let Some(media) = self.plan.clone().filter(|_| self.reads) {
+        } else if let Some(media) = self.plan.clone() {
             self.plan(media, server).await;
         } else {
             self.read(server).await;

@@ -255,6 +255,27 @@ fn a_file_that_broke_off_plays_on_from_there_once() {
     assert_eq!(bench.does(Event::Finished)[0], "play book@100 from 0");
 }
 
+#[test]
+fn a_chapter_that_ends_a_moment_before_its_file_ends_with_it() {
+    let mut whole = book();
+    whole.chapters[1].end = 99.8;
+    let mut session = on_chapter(1, 90.0, vec![]);
+    session.currents.spoken = Some(Entry { start_at: 90.0, ..whole.entry(1, "c1".into()).unwrap() });
+    let mut bench = begun(session);
+    bench.taps(Tap::Play);
+    bench.is_in(90.0);
+    assert_eq!(bench.is_in(99.9), [""; 0]);
+    assert_eq!(bench.now(), "two");
+    bench.advances("book@100");
+    assert_eq!(bench.now(), "three");
+}
+
+#[test]
+fn the_next_file_is_not_ready_when_the_player_is_to_stop_first() {
+    let mut bench = Bench::reads(1, 90.0, vec![]);
+    assert_eq!(bench.taps(Tap::StopAfterThis { on: true }), ["unload"]);
+}
+
 // ── Seeking ─────────────────────────────────────────────────────────────────
 
 #[test]
@@ -309,6 +330,18 @@ fn quick_skips_add_up_while_the_engine_seeks() {
     assert_eq!(bench.at(), 179.0);
     bench.skips(-1000.0);
     assert_eq!((bench.at(), bench.now()), (0.0, "one"));
+}
+
+#[test]
+fn a_seek_the_engine_never_made_is_not_waited_for_long() {
+    let mut bench = Bench::reads(1, 45.0, vec![]);
+    bench.taps(Tap::Seek { to: 75.0 });
+    bench.is_in(46.0);
+    assert_eq!(bench.at(), 75.0);
+    bench.world.now += 3000;
+    bench.is_in(49.0);
+    bench.taps(Tap::Pause);
+    assert_eq!(bench.at(), 49.0);
 }
 
 #[test]
@@ -508,6 +541,29 @@ fn a_place_the_server_has_not_heard_of_is_not_lost() {
 }
 
 #[test]
+fn what_was_heard_elsewhere_after_the_app_died_is_not_gone_back_from() {
+    let mut bench = Bench::reads(1, 50.0, vec![]);
+    bench.is_in(55.0);
+    let mut again = restarted(&bench, 90_000);
+    again.answers(elsewhere(80.0, again.world.now - 10_000));
+    assert_eq!(again.taps(Tap::Play), ["play book from 80"]);
+}
+
+#[test]
+fn a_chapter_that_nobody_can_say_how_to_play_is_not_waited_for_for_ever() {
+    let only_listed = Entry::bare(episode("talk").item, QueueType::Spoken);
+    let mut session = with_spoken(session_of(None, vec![], vec![]), Some(only_listed.clone()), vec![]);
+    (session.active, session.currents.spoken) = (QueueType::Spoken, None);
+    let mut bench = Bench { is_brief: true, ..Bench::default() };
+    bench.does(Event::SignedIn { kept: None });
+    bench.answers(session);
+    bench.player.settled = None;
+    bench.taps(Tap::Play);
+    assert_eq!(bench.wakes(), ["stop"]);
+    assert_eq!((bench.notice(), bench.state()), (Some(Notice::Unreached), (false, false)));
+}
+
+#[test]
 fn after_a_long_pause_the_server_is_asked_too() {
     let mut bench = Bench::reads(1, 50.0, vec![]);
     bench.taps(Tap::Pause);
@@ -526,9 +582,13 @@ fn no_answer_moves_a_book_that_plays() {
     bench.world.now += 1000;
     assert_eq!(bench.answers(elsewhere(80.0, bench.world.now + 5)), [""; 0]);
     assert_eq!(bench.at(), 50.0);
+    // Nor when the server knows this one's place.
+    bench.taps(Tap::Seek { to: 60.0 });
+    assert_eq!(bench.answers(elsewhere(80.0, bench.world.now + 5)), [""; 0]);
+    assert_eq!(bench.at(), 60.0);
     // Paused, it is where it was left last.
     bench.taps(Tap::Pause);
-    bench.answers(elsewhere(80.0, bench.world.now + 5));
+    bench.answers(elsewhere(80.0, bench.world.now + 6));
     assert_eq!(bench.at(), 80.0);
 }
 
@@ -546,11 +606,17 @@ fn a_stream_that_fails_is_tried_for_long_and_then_waits_with_its_place() {
         assert_eq!(bench.fails("book", "timed out"), ["stop", wait]);
         assert_eq!(bench.wakes(), ["play book from 50"]);
     }
+    bench.is_in(58.0);
+    for _ in 0..4 {
+        bench.fails("book", "timed out");
+        bench.wakes();
+    }
+    bench.told();
     bench.fails("book", "timed out");
     let halted = |title: &str, for_good| Some(Notice::Halted { title: title.into(), for_good });
-    assert_eq!((bench.notice(), bench.at(), bench.now()), (halted("two", false), 50.0, "two"));
+    assert_eq!((bench.notice(), bench.at(), bench.now()), (halted("two", false), 58.0, "two"));
     // One that cannot be decoded is not left for a chapter that cannot either.
-    assert_eq!(bench.taps(Tap::Play)[0], "play book from 50");
+    assert_eq!(bench.taps(Tap::Play)[0], "play book from 58");
     bench.fails("book", "No audio track found");
     assert_eq!((bench.notice(), bench.now()), (halted("two", true), "two"));
     // An episode is, for the next.
@@ -581,6 +647,13 @@ fn a_listen_has_one_record() {
     bench.taps(Tap::Play);
     bench.wakes();
     assert_eq!(bench.is_in(42.0)[0], "plan abs:book");
+    // Another has its own.
+    bench.is_planned();
+    let mut session = with_spoken(session_of(None, vec![], vec![]), Some(episode("talk")), vec![]);
+    session.active = QueueType::Spoken;
+    bench.taps(play_item("songtalk", None));
+    bench.answers(session);
+    assert_eq!(bench.hears("talk", 1.0), ["plan jellyfin:songtalk"]);
 }
 
 #[test]

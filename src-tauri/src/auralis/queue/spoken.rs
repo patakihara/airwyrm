@@ -445,7 +445,7 @@ impl Player {
         let is_newer = theirs.is_none_or(|theirs| ours.is_none_or(|ours| theirs.taken_at > ours.taken_at));
         let there = start_of(&now.entry);
         let differs = (there - now.position).abs() > 1.0;
-        if (asks || !playing && now.stage != Stage::Ended) && !now.unsaid && is_newer && differs {
+        if (asks || !playing && now.stage != Stage::Ended) && is_newer && differs {
             now.position = there;
             if now.in_engine() {
                 now.stage = Stage::Idle;
@@ -461,7 +461,6 @@ impl Player {
 
     /// The current book or episode cannot play on. It stays, with its place.
     pub(super) fn halt(&mut self, notice: Notice, world: &mut dyn World) {
-        self.say_position(true, world);
         (self.playing, self.loaded) = (false, None);
         if let Some(now) = &mut self.now {
             (now.stage, now.tries) = (Stage::Idle, 0);

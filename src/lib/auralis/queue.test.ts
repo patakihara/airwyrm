@@ -616,6 +616,8 @@ describe('books and podcasts', () => {
         player.playTracks([song('s2'), song('s3')], 0);
         player.playTracks([song('s2'), song('s3')], 1, { type: 'album', albumId: 9 });
         expect((await taps()).map((tap) => tap.type)).toEqual(['playList', 'playList']);
+        void player.playTrack(song('s3'));
+        expect(await taps()).toEqual([{ type: 'switch', queue: 'music' }]);
         // It is a list like any other once it plays.
         await told(snapshot());
         player.playTracks([song('s2'), song('s3')], 1);
@@ -628,6 +630,24 @@ describe('books and podcasts', () => {
         await settled();
         expect([get(queueOwned), did(), await taps()]).toEqual([true, [], []]);
         expect(spies.addToast).toHaveBeenCalledOnce();
+    });
+
+    it('are shown whole once the player knows all of them, though the same one plays', async () => {
+        await told(reading({ whole: null }));
+        const brief = get(player.currentTrack)!;
+        await told(reading());
+        expect(brief.duration).not.toBe(3000);
+        expect([get(player.currentTrack)?.title, get(player.currentTrack)?.duration, get(player.duration)]).toEqual(['Tale', 3000, 3000]);
+    });
+
+    it('grow quiet towards a chapter’s end when the sleep timer waits for it', async () => {
+        await told(reading({ position: 1196 }));
+        startSleepTimerEndOfTrack();
+        const before = get(player.volume);
+        await vi.advanceTimersByTimeAsync(1000);
+        const during = get(player.volume);
+        stopSleepTimer();
+        expect(during).toBeLessThan(before);
     });
 
     it('have a speed of their own, which the player knows with no page there', async () => {
@@ -683,8 +703,16 @@ describe('whose queue it is', () => {
         await owns(false);
         expect(get(queueOwned)).toBe(false);
         player.currentTrack.set(file);
+        player.repeat.set('all');
         await owns(true);
         expect([get(queueOwned), get(player.currentTrack)]).toEqual([false, file]);
+        // A book takes nothing of the phone's queue over to the music that waits.
+        await playItem('abs:b1');
+        expect((await taps()).map((tap) => tap.type)).toEqual(['playItem']);
+        await owns(false);
+        player.currentTrack.set(file);
+        player.repeat.set('none');
+        await owns(true);
         player.playTracks([song('s1')], 0);
         expect(get(queueOwned)).toBe(true);
         await owns(false);
@@ -980,6 +1008,9 @@ describe('a song only the phone has joins', () => {
             expect([plays(), get(player.currentTime), comes()]).toEqual(['ep1', 61, ['ep2']]);
             await runsOut();
             expect([isAuralis(), plays(), titles()]).toEqual([false, 'abs:ep2', ['abs:ep2']]);
+            // A seek beyond what is known of it stays there too.
+            await seekItem(1e6);
+            expect(isAuralis()).toBe(false);
             expect(await taps()).toEqual([]);
         });
 
@@ -1130,6 +1161,14 @@ describe('a song only the phone has joins', () => {
             await settled();
             expect([titles(), get(player.currentTime), get(queueOwned)]).toEqual([['abs:b1'], 700, false]);
             expect(await taps()).toEqual([]);
+        });
+
+        it('turned off while a book is paused, keeps the music that waited, paused', async () => {
+            hands({ ...reading({ playing: false }), unshuffled: [] } as Partial<Handed>, { sounds: false, playing: false, position: 700 });
+            await told(reading({ playing: false }));
+            await learns(false);
+            await settled();
+            expect([titles(), get(player.isPlaying)]).toEqual([['s3'], false]);
         });
 
         it('turned on again, changes nothing until a list is played', async () => {
