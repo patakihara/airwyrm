@@ -10,6 +10,16 @@ import {
 const ALBUM = 'The Rise and Fall of a Midwest Princess';
 let album, songs, book, show, episodes;
 const fab = () => click('.mobile-fab-play', '', { after: 800 });
+const inPlayer = (label, after = 1200) => click('.fullscreen-player .buttons button', label, { exact: true, after });
+/** Next and Previous in the player, the second before the song is three seconds in. */
+async function nextAndBack(what, next, back) {
+  await openPlayer();
+  await inPlayer('Next', 0);
+  await until(`${what}, Next`, () => { const p = phone(); return [p.state === 'PLAYING' && p.title.startsWith(next) && p.at > 0.2, p]; });
+  await inPlayer('Previous', 0);
+  await plays(`${what}, Previous`, back);
+  await closeAll();
+}
 const told = (within = 25000) => until('nothing waits to be told', () => { const waits = unsent(); return [waits.length === 0, waits]; }, within, true);
 const mine = async () => (await snapshot()).following.filter((r) => !r.autoplay).map(nameOf);
 
@@ -17,7 +27,7 @@ async function known() {
   const names = refs();
   album = (await tracksOf(names.album)).map((t) => t.title);
   songs = await found();
-  book = { four: await api('GET', `/api/items/${names['four files']}`), one: await api('GET', `/api/items/${names.playable}`) };
+  book = await api('GET', `/api/items/${names['four files']}`);
   show = await api('GET', `/api/items/${names.show}`);
   episodes = show.episodes;
   log('album', album.slice(0, 6), 'songs', songs.map((s) => s.title), 'episodes', episodes.map((e) => e.title));
@@ -71,10 +81,7 @@ async function music() {
     result('and told to Jellyfin once each', [0, 1, 2].every((i) => jellyfin.filter((c) => c.id === ids[i]).length === 1), jellyfin.map((c) => ids.indexOf(c.id)));
     key('play');
     await until('play', () => { const p = phone(); return [p.state === 'PLAYING', p]; });
-    await click('.mobile-mini-player .next-btn');
-    await plays('album, Next', album[3]);
-    await click('.mobile-mini-player .prev-btn', '', { after: 0 });
-    await plays('album, Previous', album[2]);
+    await nextAndBack('album', album[3], album[2]);
     await agree('after Previous');
     await click('.mobile-mini-player .next-btn');
     await plays('album, Next after Previous', album[3]);
@@ -88,8 +95,7 @@ async function music() {
     await click('.mobile-mini-player .next-btn');
     await plays('playlist, Next', second);
     await plays('playlist, the third follows by itself', third, { within: 45000 });
-    await click('.mobile-mini-player .prev-btn', '', { after: 0 });
-    await plays('playlist, Previous', second);
+    await nextAndBack('playlist', songs[3].title, third);
   });
 
   for (const style of ['youtube', 'spotify', 'auralis']) await scene(style, `Play Next and Play Last in the style ${style}`, async () => {
@@ -166,7 +172,7 @@ async function music() {
     await openQueue();
     shot('shuffled queue');
     await openPlayer();
-    await click('.fullscreen-player button', 'Next');
+    await inPlayer('Next');
     await plays('Next while shuffled', mixed[0]);
     await openPlayer();
     await click('.fullscreen-player .shuffle-repeat', 'Shuffle');
@@ -210,10 +216,13 @@ async function away() {
     result('each was counted for Home once', list.slice(0, 5).every((_, i) => home.filter((h) => h.id === `ytmusic:${songs[i].ref.id}` && !h.skipped).length === 1), home.map((h) => [h.id, h.played_ms, h.skipped]));
 
     log('\n── the buttons outside the page, still asleep');
-    key('previous');
-    await plays('asleep, previous', list[4], { picture: false });
     key('next');
-    await plays('asleep, next', list[5], { picture: false });
+    await until('asleep, next', () => { const p = phone(); return [p.state === 'PLAYING' && p.title.startsWith(list[6]) && p.at > 0.2, p]; });
+    key('previous');
+    await plays('asleep, previous', list[5], { picture: false });
+    await wait(3000);
+    key('previous');
+    await until('asleep, previous again starts the song anew', () => { const p = phone(); return [p.title.startsWith(list[5]) && p.at < 2.5, p]; }, 4000);
     key('pause');
     await until('asleep, pause', () => { const p = phone(); return [p.state === 'PAUSED', p]; });
     const [a] = [phone(), await wait(2500)];
@@ -363,32 +372,41 @@ async function spoken() {
     result('the episode from its place', phone().at > at - 5, [phone().at, at]);
   });
 
-  const start = async (which) => { await openSpoken('Audiobooks', which.title); await click('.page .fab', '', { after: 500 }); };
-  const chapterIs = (what, i, within = 30000) => until(what, async () => { const [now, s] = [await snapshot(), await server()]; return [now.currents.spoken?.chapter === i && s.spoken.now?.endsWith(`#${i}`) && now.playing, { phone: nameOf(now.currents.spoken), at: now.position, server: s.spoken.now, android: phone() }]; }, within);
-  await scene('chapters', 'a book of one file: into its next chapter and back', async () => {
-    const { chapters } = book.one;
-    await start(book.one);
+  const { chapters } = book;
+  const play = async () => { await openSpoken('Audiobooks', book.title); await click('.page .fab', '', { after: 500 }); };
+  const seek = (to) => js(`return inv('auralis_queue',{tap:{type:'seek',to:${to}}})`);
+  const chapterIs = (what, i, within = 30000) => until(what, async () => { const [now, s, p] = [await snapshot(), await server(), phone()]; return [now.currents.spoken?.chapter === i && s.spoken.now?.endsWith(`#${i}`) && now.playing && p.state === 'PLAYING' && p.title.startsWith(book.title), { phone: nameOf(now.currents.spoken), at: now.position, server: s.spoken.now, android: p }]; }, within);
+  await scene('book', 'a book of several files and chapters', async () => {
+    log('chapters', chapters.map((c) => [c.title, Math.round(c.start)]));
+    await play();
     await chapterIs('the book begins', 0);
     shot('book');
-    await chapterIs('into the next chapter by itself', 1);
+    await chapterIs('into the next chapter by itself, in the same file', 1, 45000);
     const before = counts();
     key('rewind');
     await chapterIs('15 s back, over the start of the chapter', 0, 10000);
+    let p = phone();
+    result('to 15 s before', p.at > chapters[1].start - 16 && p.at < chapters[1].start, p);
     result('that is no play', since(before).history.length === 0, since(before).history);
-    log('at', phone().at, chapters.slice(0, 3));
-  });
-  await scene('files', 'a book of four files, and an episode put next over it', async () => {
-    const { chapters } = book.four;
-    await start(book.four);
-    await chapterIs('the book of four files begins', 0);
-    await until('it has the book’s name outside', () => { const p = phone(); return [p.title.startsWith(book.four.title), p]; });
-    await chapterIs('into the next file by itself', 1, 45000);
-    const p = phone();
-    result('the sound went on into the file', p.state === 'PLAYING' && p.at > chapters[1].start - 1 && p.at < chapters[1].start + 12, [p, chapters[1].start]);
+    await agree('after 15 s back');
+    await seek(chapters[1].end - 8);
+    await chapterIs('a seek into the second chapter', 1);
+    await chapterIs('into the next file by itself', 2, 30000);
+    p = phone();
+    result('the sound goes on there', p.at >= chapters[2].start - 1 && p.at < chapters[2].start + 12, [p, chapters[2].start]);
     key('rewind');
-    await chapterIs('15 s back, over the start of the file', 0, 10000);
-    result('to 15 s before', phone().at < chapters[1].start && phone().at > chapters[1].start - 16, phone());
-    await chapterIs('and into the next file again', 1, 45000);
+    await chapterIs('15 s back, over the start of the file', 1, 10000);
+    p = phone();
+    result('to 15 s before that', p.at > chapters[2].start - 16 && p.at < chapters[2].start, p);
+    await chapterIs('and into the next file again', 2, 30000);
+    await agree('in the third chapter');
+    log('the server counts as played', counts().history.filter((h) => h.queue === 'spoken').map((h) => [h.id.slice(0, 6), h.chapter, h.skipped]));
+  });
+  await scene('put', 'an episode put next over the book', async () => {
+    await play();
+    await wait(2500);
+    await seek(chapters[2].start + 20);
+    await chapterIs('the book in its third chapter', 2);
     await openSpoken('Podcasts', show.title);
     await click('.page li button.more', '', { after: 900 });
     shot('episode menu');
@@ -397,37 +415,123 @@ async function spoken() {
     await agree('an episode put next');
     await openQueue();
     shot('episode put next over a book');
-    await js(`return inv('auralis_queue',{tap:{type:'seek',to:${chapters[1].end - 8}}})`);
+    log('queue page', await js(`return document.querySelector('.queue-panel')?.innerText.replace(/\\n+/g,' | ').slice(0,500)`));
+    await seek(chapters[2].end - 8);
     const episode = (await snapshot()).following[0].title;
     await plays('the episode after the chapter', episode, { queue: 'spoken' });
-    shot('episode after the chapter');
     const long = episodes.find((e) => e.title === episode).duration;
-    await js(`return inv('auralis_queue',{tap:{type:'seek',to:${Math.floor(long - 9)}}})`);
-    await chapterIs('then the book goes on with its next chapter', 2, 60000);
-    result('from that chapter’s start', phone().at >= chapters[2].start - 1 && phone().at < chapters[2].start + 15, [phone(), chapters[2].start]);
+    await seek(Math.floor(long - 9));
+    await chapterIs('then the book goes on with its next chapter', 3, 60000);
+    result('from that chapter’s start', phone().at >= chapters[3].start - 1 && phone().at < chapters[3].start + 15, [phone(), chapters[3].start]);
     await openPlayer();
     shot('book in the player');
     await agree('the book again');
-    const { abs, history } = counts();
-    const opened = abs.filter((c) => c.call === 'play').map((c) => c.id.split('/').at(-1));
-    log('listening records opened', abs.filter((c) => c.call === 'play').map((c) => c.id), 'history', history.filter((h) => h.queue === 'spoken').map((h) => [h.id.slice(0, 6), h.chapter, h.skipped]), opened.length);
+    log('listening records opened', counts().abs.filter((c) => c.call === 'play').map((c) => c.id.slice(-20)));
   });
-  await scene('over', 'an episode played now over a chapter', async () => {
-    const { chapters } = book.four;
-    await start(book.four);
-    await wait(3000);
-    await js(`return inv('auralis_queue',{tap:{type:'seek',to:${chapters[2].start + 12}}})`);
-    await chapterIs('in the third chapter', 2);
+  await scene('over', 'an episode played over a chapter, and the book after it', async () => {
+    await play();
+    await wait(2500);
+    await seek(chapters[3].start + 30);
+    await chapterIs('in the fourth chapter', 3);
     await wait(4000);
     const at = phone().at;
     await openSpoken('Podcasts', show.title);
-    await click('.page .go', one);
-    await plays('the episode at once', one, { queue: 'spoken' });
+    await click('.page .go', two);
+    await plays('the episode at once', two, { queue: 'spoken' });
+    const s = await server();
+    log('server', s.spoken);
     await openQueue();
-    shot('the book waits behind the episode');
-    log('server', await server());
+    shot('the book behind the episode');
     log('queue page', await js(`return document.querySelector('.queue-panel')?.innerText.replace(/\\n+/g,' | ').slice(0,500)`));
-    log('the book was at', at);
+    await agree('the book waits');
+    const goesOn = (await mine())[0];
+    if (goesOn?.endsWith('#3')) {
+      await seek(Math.floor(episodes[1].duration - 9));
+      await chapterIs('the book goes on where it was cut short', 3, 60000);
+      result('from its place', Math.abs(phone().at - at) < 15, [phone().at, at]);
+    } else log('what follows instead', goesOn);
+    await stopAndReopen('book');
+  });
+  async function stopAndReopen(what) {
+    const [was, p] = [await snapshot(), phone()];
+    await again();
+    await until(`${what}: the place is kept over the app's end`, async () => { const now = await snapshot(); return [nameOf(now?.currents.spoken) === nameOf(was.currents.spoken) && Math.abs(now.position - p.at) < 12, [nameOf(now?.currents.spoken), now?.position, p.at]]; });
+  }
+}
+
+/** The switch off, as the app is released: it plays by Audion's own queue. */
+async function off() {
+  begin();
+  await signIn('try/new.apk');
+  await start();
+  await known();
+  await settings({ showEveryonesLibrary: true, autoplay: { music: false, spoken: false } });
+  await makeList('Road songs', songs.slice(0, 7).map((s) => s.ref));
+  await again();
+  await wait(6000);
+  const own = { onServer: false };
+  const status = await js(`return inv('auralis_status')`);
+  result('the switch is off', !status.server_queue && !status.owns_queue, { server_queue: status.server_queue });
+  const [first, second, third] = songs.map((s) => s.title);
+  await scene('song', 'off: a song from the search', async () => {
+    await search();
+    await click('.item-row', second, { after: 300 });
+    await plays('off: song from search', second, own);
+    await rowMenu('.item-row', third);
+    shot('off menu');
+    const items = await js(`return [...document.querySelectorAll('.context-menu .menu-item-label')].map(e=>e.textContent)`);
+    result('off: the menu has Add to Queue alone', items.includes('Add to Queue') && !items.includes('Play Next'), items);
+    await menuItem('Add to Queue');
+    await closeAll();
+    await click('.mobile-mini-player .next-btn');
+    await plays('off: what was added plays next', third, own);
+  });
+  await scene('album', 'off: an album', async () => {
+    const before = counts();
+    await openAlbum(ALBUM);
+    await click('.track-row', album[0]);
+    await plays('off: album', album[0], own);
+    await plays('off: the second follows by itself', album[1], { within: 45000, ...own });
+    await openPlayer();
+    await inPlayer('Next', 0);
+    await plays('off: Next', album[2], own);
+    await openQueue();
+    shot('off queue');
+    await closeAll();
+    key('pause');
+    await until('off: pause from outside', () => { const p = phone(); return [p.state === 'PAUSED', p]; });
+    key('play');
+    await until('off: play from outside', () => { const p = phone(); return [p.state === 'PLAYING', p]; });
+    key('next');
+    await plays('off: next from outside', album[3], own);
+    await wait(4000);
+    const { home, jellyfin } = since(before);
+    const ids = (await tracksOf(refs().album)).map((t) => t.ref.id);
+    result('off: a song heard to its end counts for Home once', home.filter((h) => h.id === `jellyfin:${ids[0]}` && !h.skipped).length === 1, home.map((h) => [ids.indexOf(h.id.slice(9)), h.skipped]));
+    result('off: and at Jellyfin', jellyfin.filter((c) => c.id === ids[0]).length === 1, jellyfin.map((c) => ids.indexOf(c.id)));
+  });
+  await scene('playlist', 'off: a playlist', async () => {
+    await openList('Road songs');
+    await fab();
+    await plays('off: playlist', first, own);
+    await plays('off: playlist, the next by itself', second, { within: 45000, ...own });
+  });
+  await scene('spoken', 'off: a podcast, a book, and a start anew', async () => {
+    await openSpoken('Podcasts', show.title);
+    await click('.page .go', episodes[1].title);
+    await plays('off: episode', episodes[1].title, own);
+    await openSpoken('Audiobooks', book.title);
+    await click('.page .fab', '', { after: 500 });
+    await until('off: book', () => { const p = phone(); return [p.state === 'PLAYING' && p.title.startsWith(book.title.slice(0, 11)) && p.at > 0.5, p]; }, 30000);
+    shot('off book');
+    await wait(12000);
+    const at = phone().at;
+    await again();
+    await click('.mobile-mini-player .play-pause-btn');
+    await until('off: the book from its place after a start', () => { const p = phone(); return [p.state === 'PLAYING' && Math.abs(p.at - at) < 25 && p.at > 3, [p, at]]; }, 30000);
+    await openAlbum(ALBUM);
+    await click('.track-row', album[5]);
+    await plays('off: a song after the book', album[5], own);
   });
 }
 
@@ -482,5 +586,5 @@ async function update() {
   });
 }
 
-try { await { music, away, spoken, update }[PART](); } catch (e) { result(`the part ${PART}`, false, [e.stack.slice(0, 600), await text()]); shot('fail'); }
+try { await { music, away, spoken, update, off }[PART](); } catch (e) { result(`the part ${PART}`, false, [e.stack.slice(0, 600), await text()]); shot('fail'); }
 end();

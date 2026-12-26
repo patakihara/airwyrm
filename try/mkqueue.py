@@ -58,7 +58,7 @@ function anyEpisode(replay: FetchLike, play: Recording, file: string): FetchLike
       return Promise.resolve(new Response('OK', { status: 200 }));
     }
     if (pathname.startsWith('/api/me/progress/')) {
-      return replay(url, init).catch(() => new Response('Not Found', { status: 404 }));
+      return Promise.resolve(new Response('Not Found', { status: 404 }));
     }
     if (/\\/play(\\/|$)/.test(pathname)) note({ to: 'abs', call: 'play', id: pathname });
     const episode = new RegExp(`^/api/items/${show}/play/([^/]+)$`).exec(pathname)?.[1];
@@ -91,6 +91,21 @@ r = sub(r, """fill(bytes));
     call(jellyfin, 'jf-track').request.path.split('/')[2]!,
   );""")
 r = sub(r, "const jellyfin = recordingsOf('jellyfin').map(person);", "const jellyfin = recordingsOf('jellyfin').map(person).map(withSongLengths);")
+# The book of four files has two chapters in each, and is three times as long as recorded.
+r = sub(r, 'Math.round(duration / toneSeconds) : 1', '3 * Math.round(duration / toneSeconds) : 1')
+r = sub(r, '''    timed.chapters?.forEach((chapter, i) => {
+      Object.assign(chapter, { start: starts[i], end: starts[i]! + lengths[i]! });
+    });''', '''    if (timed.chapters?.length === lengths.length) {
+      timed.chapters = timed.chapters.flatMap((chapter, i) =>
+        [0, 1].map((half) => ({
+          ...chapter,
+          id: 2 * i + half,
+          title: `${(chapter as unknown as { title: string }).title}, part ${half + 1}`,
+          start: starts[i]! + (half * lengths[i]!) / 2,
+          end: starts[i]! + ((half + 1) * lengths[i]!) / 2,
+        })),
+      );
+    }''')
 open('e2e/queue-recorded.ts', 'w').write(r)
 m = open('e2e/standInMusic.ts').read()
 m = sub(m, 'const CLIP_SECONDS = 20;', 'const CLIP_SECONDS = 25;')

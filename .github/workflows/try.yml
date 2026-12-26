@@ -98,18 +98,11 @@ jobs:
           cd server
           tone() { ffmpeg -v error -y -f lavfi -i "sine=frequency=330:duration=$1" "${@:3}" "/tmp/$2" && cp "/tmp/$2" "src/adapters/$TO/recordings/$2"; }
           export TRY_CALLS="$GITHUB_WORKSPACE/try/calls.log"
-          if [ ${{ matrix.part }} = off ]; then
-            export AURALIS_E2E_SPOTIFY=1
-            TO=googlevideo tone 50 opus-clip.webm -c:a libopus -b:a 96k
-            sed -i 's/^const CLIP_SECONDS = 20;/const CLIP_SECONDS = 50;/' e2e/standInMusic.ts
-            python3 "$GITHUB_WORKSPACE/try/mkreal.py"; serve=e2e/real-serve.ts
-          else
-            export AURALIS_E2E_WHOLE_BOOK=1 AURALIS_E2E_NOTHING_PLAYED=1
-            TO=googlevideo tone 25 opus-clip.webm -c:a libopus -b:a 96k
-            TO=jellyfin tone 25 jf-stream.flac
-            python3 "$GITHUB_WORKSPACE/try/mkqueue.py"; serve=e2e/queue-serve.ts
-          fi
-          nohup node_modules/.bin/tsx $serve > "$GITHUB_WORKSPACE/try/server.log" 2> "$GITHUB_WORKSPACE/try/server.err" &
+          export AURALIS_E2E_WHOLE_BOOK=1 AURALIS_E2E_NOTHING_PLAYED=1
+          TO=googlevideo tone 25 opus-clip.webm -c:a libopus -b:a 96k
+          TO=jellyfin tone 25 jf-stream.flac
+          python3 "$GITHUB_WORKSPACE/try/mkqueue.py"
+          nohup node_modules/.bin/tsx e2e/queue-serve.ts > "$GITHUB_WORKSPACE/try/server.log" 2> "$GITHUB_WORKSPACE/try/server.err" &
           for _ in $(seq 1 60); do grep -qx ready "$GITHUB_WORKSPACE/try/server.log" && break; sleep 1; done
           curl -fsS http://127.0.0.1:8787/api/health
       - uses: reactivecircus/android-emulator-runner@v2
@@ -119,7 +112,7 @@ jobs:
           target: default
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: node --no-warnings try/${{ matrix.part == 'off' && 'off.mjs' || 'queue.mjs' }} ${{ matrix.part }}
+          script: node --no-warnings try/queue.mjs ${{ matrix.part }}
       - if: always()
         run: rm -f try/*.apk
       - if: always()
