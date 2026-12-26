@@ -7,6 +7,7 @@ import {
 } from './player';
 import { lyricsVisible } from './lyrics';
 import { updateSmtcMetadata, updateSmtcPlaybackState } from './player';
+import { syncPlayerQueue } from './player/playback';
 import type { Track } from '$lib/api/tauri';
 import { ownsQueue } from '$lib/auralis/owner';
 
@@ -133,6 +134,9 @@ export function initializeFromPersistedState(pendingJumpListTrackId: number | nu
             shuffledIndices.set(state.shuffledIndices);
             shuffledIndex.set(state.shuffledIndex || 0);
         }
+
+        // player.rs may have been given the queue while it was empty still
+        void syncPlayerQueue();
 
         // Restore context
         if (state.playbackContext) {

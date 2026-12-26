@@ -15,14 +15,15 @@ const { rust, kept } = vi.hoisted(() => {
     return {
         kept,
         rust: {
-            status: {} as Record<string, unknown>, now: null as unknown, did: [] as unknown[],
+            status: {} as Record<string, unknown>, now: null as unknown, did: [] as unknown[], engine: null as string[] | null,
             tell: (_: { payload: unknown }) => {},
         },
     };
 });
 vi.mock('@tauri-apps/api/core', () => ({
     convertFileSrc: (path: string) => path, isTauri: () => true,
-    invoke: vi.fn(async (command: string, given?: { tap?: unknown; clear?: boolean }) => {
+    invoke: vi.fn(async (command: string, given?: { tap?: unknown; clear?: boolean; tracks?: { path: string }[] }) => {
+        if (command === 'player_sync_queue') rust.engine = given!.tracks!.map((track) => track.path);
         if (command === 'auralis_status') return rust.status;
         if (command === 'auralis_queue_now') return rust.now;
         if (command === 'auralis_queue') rust.did.push(given!.tap);
@@ -90,7 +91,7 @@ async function starts(saved: object | null, owner?: string, more: object = {}) {
 beforeEach(() => {
     vi.stubGlobal('window', { __TAURI_INTERNALS__: {}, addEventListener: () => {} });
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    Object.assign(rust, { now: null, did: [] });
+    Object.assign(rust, { now: null, did: [], engine: null });
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -104,6 +105,8 @@ it('the phone’s own is the phone’s still, paused where it was, and Auralis�
     rust.now = theirs;
     const app = await starts(state([song('s1'), song('s2')]), 'own');
     expect([app.owner(), app.shows(), rust.did]).toEqual(['own', [['s1', 's2'], 's2', false], ['aside, kept']]);
+    // The engine's player goes by it, for Next and for what follows by itself.
+    expect(rust.engine).toHaveLength(2);
     await app.tells(theirs);
     expect([app.owner(), app.shows()[1], app.marked()]).toEqual(['own', 's2', 'own']);
 });
