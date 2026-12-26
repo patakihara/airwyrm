@@ -448,53 +448,88 @@ fn probe_with_fallback_diagnostics(
 ) -> symphonia::core::errors::Result<Box<dyn FormatReader>> {
     use symphonia::core::errors::Error as SymphoniaError;
 
-    match symphonia::default::get_probe().probe(
+    let first = match symphonia::default::get_probe().probe(
         hint,
         mss,
         FormatOptions::default(),
         MetadataOptions::default(),
     ) {
-        Ok(fmt) => Ok(fmt),
+        Ok(fmt) => return Ok(fmt),
+        Err(e) => e,
+    };
+    if !is_about_the_bytes(&first) {
+        return Err(first);
+    }
 
-        Err(SymphoniaError::Unsupported(_)) => {
-            tracing::warn!(
-                "[AUDIO] Probe depth exhausted for '{}', retrying with 16 MB limit",
-                path
-            );
-
-            // Reopen eagerly: formats that need the stream length or an
-            // end-of-file moov atom (non-faststart MP4) require a seekable source.
-            let (media_src, retry_diag) =
-                super::stream_source::open_media_source_with_diagnostics(path, event_tx).map_err(
-                    |e| {
-                        SymphoniaError::IoError(std::io::Error::new(
-                            std::io::ErrorKind::NotFound,
-                            e,
-                        ))
-                    },
-                )?;
-            if let Some(slot) = diagnostics_out {
-                if retry_diag.is_some() {
-                    *slot = retry_diag;
-                }
-            }
-            let mss_retry = MediaSourceStream::new(media_src, Default::default());
-
-            let opts = ProbeOptions {
-                max_probe_depth: 16 * 1024 * 1024,
-                ..Default::default()
-            };
-            let mut probe = symphonia::core::formats::probe::Probe::new_with_options(&opts);
-            symphonia::default::register_enabled_formats(&mut probe);
-
-            probe.probe(hint, mss_retry, FormatOptions::default(), MetadataOptions::default())
+    // Reopen eagerly: formats that need the stream length or an
+    // end-of-file moov atom (non-faststart MP4) require a seekable source.
+    let mut diagnostics = None;
+    let mut reopen = || {
+        let (media_src, retry_diag) =
+            super::stream_source::open_media_source_with_diagnostics(path, event_tx.clone())
+                .map_err(|e| {
+                    SymphoniaError::IoError(std::io::Error::new(std::io::ErrorKind::NotFound, e))
+                })?;
+        if retry_diag.is_some() {
+            diagnostics = retry_diag;
         }
+        Ok(MediaSourceStream::new(media_src, Default::default()))
+    };
+    let opts = ProbeOptions {
+        max_probe_depth: 16 * 1024 * 1024,
+        ..Default::default()
+    };
 
-        Err(e) => Err(e),
+    let mut result = Err(first);
+    if matches!(result, Err(SymphoniaError::Unsupported(_))) {
+        tracing::warn!("[AUDIO] Probe depth exhausted for '{}', retrying with 16 MB limit", path);
+        let mut probe = Probe::new_with_options(&opts);
+        symphonia::default::register_enabled_formats(&mut probe);
+        result = reopen().and_then(|mss| {
+            probe.probe(hint, mss, FormatOptions::default(), MetadataOptions::default())
+        });
+    }
+    // A tag the reader refuses stops the whole open, though the sound after it may be fine.
+    if matches!(&result, Err(e) if is_about_the_bytes(e)) {
+        tracing::warn!("[AUDIO] Probe failed for '{}', retrying without reading tags", path);
+        let mut probe = Probe::new_with_options(&opts);
+        register_formats_without_tags(&mut probe);
+        let untagged = reopen().and_then(|mss| {
+            probe.probe(hint, mss, FormatOptions::default(), MetadataOptions::default())
+        });
+        if untagged.is_ok() {
+            result = untagged;
+        }
+    }
+    if let (Some(slot), Some(found)) = (diagnostics_out, diagnostics) {
+        *slot = Some(found);
+    }
+    result
+}
+
+/// Whether what was read is at fault, so that reading it another way may help. A failed connection is not.
+fn is_about_the_bytes(error: &symphonia::core::errors::Error) -> bool {
+    match error {
+        symphonia::core::errors::Error::IoError(e) => e.kind() == std::io::ErrorKind::UnexpectedEof,
+        _ => true,
     }
 }
 
-use symphonia::core::formats::probe::ProbeOptions;
+/// Every format `register_enabled_formats` knows with the features in Cargo.toml, and none of its tag readers.
+fn register_formats_without_tags(probe: &mut Probe) {
+    use symphonia::default::formats::*;
+    probe.register_format::<AdtsReader<'_>>();
+    probe.register_format::<CafReader<'_>>();
+    probe.register_format::<FlacReader<'_>>();
+    probe.register_format::<IsoMp4Reader<'_>>();
+    probe.register_format::<MpaReader<'_>>();
+    probe.register_format::<AiffReader<'_>>();
+    probe.register_format::<WavReader<'_>>();
+    probe.register_format::<OggReader<'_>>();
+    probe.register_format::<MkvReader<'_>>();
+}
+
+use symphonia::core::formats::probe::{Probe, ProbeOptions};
 
 pub struct SymphoniaSource {
     pub format: Box<dyn FormatReader>,
@@ -526,6 +561,8 @@ pub struct SymphoniaSource {
     pub diagnostics: Option<super::stream_source::StreamDiagnosticsHandle>,
     pub packets_decoded: u64,
     pub decoded_frames: u64,
+    /// Packets the decoder refused.
+    pub refused_packets: u64,
 }
 
 impl SymphoniaSource {
@@ -665,6 +702,7 @@ impl SymphoniaSource {
             diagnostics,
             packets_decoded: 0,
             decoded_frames: 0,
+            refused_packets: 0,
         })
     }
 
@@ -698,7 +736,23 @@ impl SymphoniaSource {
         self.done = false;
     }
 
+    /// The next packet's sound. A file none of which could be decoded has failed, not ended: as an end, the
+    /// next one would play, and the one after it.
     fn refill(&mut self) -> RefillResult {
+        let result = self.next_sound();
+        if result != RefillResult::Eof || self.decoded_frames > 0 || self.refused_packets == 0 {
+            return result;
+        }
+        let message = format!(
+            "Stream gave no sound: read as {}, {} packets refused",
+            self.codec_name, self.refused_packets
+        );
+        tracing::warn!("[AUDIO] {}", message);
+        let _ = self.event_tx.try_send(AudioEvent::Error { message });
+        RefillResult::Error
+    }
+
+    fn next_sound(&mut self) -> RefillResult {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(Some(p)) => p,
@@ -804,8 +858,14 @@ impl SymphoniaSource {
                     self.sample_pos = 0;
                     return RefillResult::Filled;
                 }
-                Err(SymphoniaError::DecodeError(_)) => continue,
-                Err(_) => return RefillResult::Eof,
+                Err(SymphoniaError::DecodeError(_)) => {
+                    self.refused_packets = self.refused_packets.saturating_add(1);
+                    continue;
+                }
+                Err(_) => {
+                    self.refused_packets = self.refused_packets.saturating_add(1);
+                    return RefillResult::Eof;
+                }
             }
         }
     }
@@ -903,5 +963,111 @@ impl Source for SymphoniaSource {
     }
     fn total_duration(&self) -> Option<Duration> {
         self.duration
+    }
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::*;
+
+    /// An ID3v2.3 text frame.
+    fn text_frame(id: &[u8; 4], text: &[u8]) -> Vec<u8> {
+        let mut frame = id.to_vec();
+        frame.extend((text.len() as u32).to_be_bytes());
+        frame.extend([0, 0]);
+        frame.extend(text);
+        frame
+    }
+
+    fn utf16(text: &str) -> Vec<u8> {
+        let mut bytes = vec![1u8, 0xff, 0xfe];
+        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        bytes
+    }
+
+    /// Silent 128 kbit/s MP3 frames after a tag.
+    fn mp3_after(name: &str, tag: &[u8]) -> std::path::PathBuf {
+        let mut bytes = tag.to_vec();
+        for _ in 0..200 {
+            let mut mp3 = vec![0u8; 417];
+            mp3[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0x44]);
+            bytes.extend(mp3);
+        }
+        let path = std::env::temp_dir().join(format!("airwyrm-{name}-{}.mp3", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    /// A tag whose first FF FE reads as an MP1 frame of 108 bytes, with the next FF FE just where that frame ends:
+    /// two in step are what a search for sound takes as proof.
+    fn tag_like_mp1() -> Vec<u8> {
+        let mut frames = text_frame(b"TYER", &utf16("2024"));
+        frames.extend(text_frame(b"TENC", &[b' '; 77]));
+        frames.extend(text_frame(b"TCON", &utf16("Podcast")));
+        let mut tag = b"ID3\x03\0\0\0\0".to_vec();
+        tag.extend([(frames.len() >> 7) as u8, (frames.len() & 0x7f) as u8]);
+        tag.extend(frames);
+        assert_eq!((&tag[21..23], &tag[129..131]), (&[0xff, 0xfe][..], &[0xff, 0xfe][..]));
+        tag
+    }
+
+    fn open(path: &str) -> (SymphoniaSource, Receiver<AudioEvent>) {
+        let (event_tx, events) = crossbeam::channel::unbounded();
+        let source = SymphoniaSource::open(
+            path,
+            None,
+            crossbeam::channel::unbounded().1,
+            crossbeam::channel::unbounded().1,
+            event_tx,
+            1,
+            Arc::new(AtomicU32::new(1f32.to_bits())),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+            NonZero::new(2).unwrap(),
+        )
+        .unwrap();
+        (source, events)
+    }
+
+    #[test]
+    fn a_tag_in_utf16_is_not_taken_for_sound() {
+        let path = mp3_after("tag", &tag_like_mp1());
+        let (mut source, _events) = open(path.to_str().unwrap());
+        assert_eq!(source.codec_name, "MP3");
+        assert!(source.by_ref().take(44_100).count() == 44_100);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_tag_that_cannot_be_read_does_not_keep_the_sound_from_playing() {
+        let tags: [(&str, &[u8]); 4] = [
+            ("version", b"ID3\x05\0\0\0\0\0\x0a\0\0\0\0\0\0\0\0\0\0"),
+            ("compressed", b"ID3\x02\0\x40\0\0\0\x0a\0\0\0\0\0\0\0\0\0\0"),
+            ("extended", b"ID3\x03\0\x40\0\0\0\x0a\0\0\0\x01\0\0\0\0\0\0"),
+            ("too-long", b"ID3\x03\0\0\x01\0\0\0"),
+        ];
+        for (name, tag) in tags {
+            let path = mp3_after(name, tag);
+            let (source, _events) = open(path.to_str().unwrap());
+            assert_eq!(source.take(44_100).count(), 44_100, "{name}");
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn a_file_that_gives_no_sound_fails_and_does_not_end() {
+        let path = mp3_after("mute", &[]);
+        let (mut source, events) = open(path.to_str().unwrap());
+        // An MP1 decoder refuses every packet of an MP3.
+        let mut params = symphonia::core::codecs::audio::AudioCodecParameters::new();
+        params.for_codec(symphonia::core::codecs::audio::well_known::CODEC_ID_MP1).with_sample_rate(44_100);
+        source.decoder = symphonia::default::get_codecs()
+            .make_audio_decoder(&params, &AudioDecoderOptions::default())
+            .unwrap();
+        assert_eq!(source.next(), None);
+        let told: Vec<_> = events.try_iter().collect();
+        assert!(told.iter().any(|e| matches!(e, AudioEvent::Error { .. })), "{told:?}");
+        assert!(!told.iter().any(|e| matches!(e, AudioEvent::TrackFinished { .. })), "{told:?}");
+        let _ = std::fs::remove_file(path);
     }
 }

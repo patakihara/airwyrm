@@ -162,6 +162,7 @@ import {
     trySkipOnPlaybackError,
     resetPlaybackErrorSkipCount,
     onNativeStreamReady,
+    noteNativeError,
     isAwaitingNativeStreamReady,
     retryCurrentStreamTrackOnNative,
     getStreamFallbackStats,
@@ -1131,5 +1132,39 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         await playTrack(t4);
         onNativeStreamReady(0);
         expect(trySkipOnPlaybackError('HTTP 403 Forbidden')).toBe(true);
+    });
+
+    it('stops after a few broken files though each of them opens, and counts anew after one that played', async () => {
+        setPlayerNativeAudioUsed(true);
+        resetPlaybackErrorSkipCount();
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+        const tracks = [1, 2, 3, 4].map((n) => makeTrack({ id: 710 + n, path: `/music/${n}.mp3` }));
+        queue.set(tracks);
+        queueIndex.set(0);
+        const breaks = (reason: string) => {
+            noteNativeError(reason);
+            return trySkipOnPlaybackError(reason);
+        };
+
+        await playTrack(tracks[0]);
+        onNativeStreamReady(0);
+        expect(breaks('Stream gave no sound')).toBe(true);
+        await playTrack(tracks[1], false, 0, 'next');
+        onNativeStreamReady(0);
+        // However long it took to find out.
+        clock.mockReturnValue(60_000);
+        expect(breaks('Stream gave no sound')).toBe(true);
+        await playTrack(tracks[2], false, 0, 'next');
+        onNativeStreamReady(0);
+        expect(breaks('Stream gave no sound')).toBe(false);
+
+        await playTrack(tracks[0]);
+        for (const track of [tracks[1], tracks[2], tracks[3]]) {
+            onNativeStreamReady(0);
+            clock.mockReturnValue(performance.now() + 10_000);
+            expect(breaks('Broken in the middle')).toBe(true);
+            await playTrack(track, false, 0, 'next');
+        }
+        clock.mockRestore();
     });
 });
