@@ -1,6 +1,6 @@
 //! Unified MediaSource opener for local files and progressive HTTP(S) streams.
 //!
-//! Uses `stream-download` (`TempStorageProvider`) backed by Audion's `reqwest`
+//! Uses `stream-download` (`LoadedStorage`) backed by Audion's `reqwest`
 //! (`rustls-tls`) client so `rodio` / `SymphoniaSource` / `OpusSource` can read
 //! and seek remote HTTP/HTTPS URLs (YouTube progressive streams, Subsonic,
 //! Audion Server) through the exact same native Rust audio pipeline and DSP
@@ -22,10 +22,10 @@ use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client as ReqwestClient, Response as ReqwestResponse};
 use stream_download::http::{Client as StreamHttpClient, ClientResponse, HttpStream, ResponseHeaders};
 use stream_download::source::{DecodeError, SourceStream};
-use stream_download::storage::temp::TempStorageProvider;
 use stream_download::{Settings, StreamDownload, StreamPhase};
 use symphonia::core::io::MediaSource;
 
+use super::loaded::{Loaded, LoadedStorage};
 use super::mod_types::AudioEvent;
 
 pub struct CachePersistTarget {
@@ -219,13 +219,9 @@ pub fn set_stream_temp_dir(dir: PathBuf) {
     }
 }
 
-fn stream_temp_storage() -> TempStorageProvider {
-    if let Some(dir) = STREAM_TEMP_DIR.get() {
-        if dir.exists() {
-            return TempStorageProvider::new_in(dir);
-        }
-    }
-    TempStorageProvider::new()
+fn stream_temp_storage(loaded: Loaded) -> LoadedStorage {
+    let dir = STREAM_TEMP_DIR.get().filter(|dir| dir.exists()).cloned();
+    LoadedStorage { dir, loaded }
 }
 
 struct SyncByteStream(
@@ -1648,7 +1644,8 @@ pub struct OpenedMediaSource {
 }
 
 pub struct HttpMediaSource {
-    reader: Option<StreamDownload<TempStorageProvider>>,
+    reader: Option<StreamDownload<LoadedStorage>>,
+    loaded: Loaded,
     byte_len: Option<u64>,
     download_complete: Arc<AtomicBool>,
     seekable: Arc<AtomicBool>,
@@ -1668,7 +1665,8 @@ impl Read for HttpMediaSource {
         }
         match self.reader.as_mut() {
             Some(r) => {
-                let n = r.read(buf)?;
+                // what was loaded is still played when the download broke off
+                let n = r.read(buf).or_else(|e| self.loaded.read(self.cursor_pos, buf).ok_or(e))?;
                 self.cursor_pos = self.cursor_pos.saturating_add(n as u64);
                 Ok(n)
             }
@@ -1719,7 +1717,11 @@ impl Seek for HttpMediaSource {
         };
         match self.reader.as_mut() {
             Some(r) => {
-                let new_pos = r.seek(effective_pos)?;
+                let new_pos = r.seek(effective_pos).or_else(|e| match effective_pos {
+                    SeekFrom::Start(at) if self.loaded.reaches(at) => Ok(at),
+                    SeekFrom::Current(by) => self.cursor_pos.checked_add_signed(by).filter(|&at| self.loaded.reaches(at)).ok_or(e),
+                    _ => Err(e),
+                })?;
                 self.cursor_pos = new_pos;
                 Ok(new_pos)
             }
@@ -1889,6 +1891,8 @@ fn open_media_source_ex(
         },
     );
 
+    let loaded = Loaded::default();
+    let storage_loaded = loaded.clone();
     let (ua, extra_headers) = resolve_effective_headers(path_or_url, &parsed);
     let reader = rt
         .block_on(async move {
@@ -1958,7 +1962,7 @@ fn open_media_source_ex(
             let stream = HttpStream::new(client, parsed)
                 .await
                 .map_err(|e| format!("Failed to open HTTP stream: {}", e))?;
-            StreamDownload::from_stream(stream, stream_temp_storage(), settings)
+            StreamDownload::from_stream(stream, stream_temp_storage(storage_loaded), settings)
                 .await
                 .map_err(|e| format!("Failed to start stream download: {}", e))
         })
@@ -1980,6 +1984,7 @@ fn open_media_source_ex(
     Ok(OpenedMediaSource {
         source: Box::new(HttpMediaSource {
             reader: Some(reader),
+            loaded,
             byte_len,
             download_complete,
             seekable,
@@ -1997,6 +2002,7 @@ fn open_media_source_ex(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stream_download::storage::temp::TempStorageProvider;
 
     #[test]
     fn infer_url_extension_handles_youtube_mime_and_plain_paths() {
