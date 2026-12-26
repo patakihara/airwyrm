@@ -28,6 +28,8 @@ use tokio::sync::{mpsc, oneshot};
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub mod car;
 mod downloads;
 mod files;
 pub mod library;
@@ -190,6 +192,8 @@ impl Auralis {
         // First, so that a tap of a page that now has Auralis's queue comes after it.
         self.tell_queue(Message::Look);
         let _ = self.app.emit("auralis-status", self.status());
+        // Podcasts and books are there only for who is signed in.
+        car::tell_changed("root");
     }
 
     async fn call(&self, method: Method, path: &str, body: Option<Value>) -> Result<(u16, Value), String> {
@@ -510,6 +514,7 @@ pub fn auralis_sign_in(server: String) -> Result<String, String> {
 #[tauri::command]
 pub async fn auralis_sign_out() -> Result<(), String> {
     let me = auralis()?;
+    let listed = car::who();
     // Signing out here holds even when the server cannot be told.
     let _ = me.call(Method::POST, "/api/auth/logout", None).await;
     let username = me.saved().username;
@@ -520,6 +525,9 @@ pub async fn auralis_sign_out() -> Result<(), String> {
     });
     let _ = me.plays.send(plays::Told::SignedOut { username });
     let cleared = library::clear(me);
+    if let Some(who) = listed {
+        car::forget(&who);
+    }
     me.tell_status();
     cleared
 }

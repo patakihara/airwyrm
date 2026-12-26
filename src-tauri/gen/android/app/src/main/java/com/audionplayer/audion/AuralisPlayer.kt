@@ -64,6 +64,9 @@ object AuralisPlayer {
     /** The service once it was started, until it stops. */
     @Volatile var service: MediaNotificationService? = null
 
+    /** The service while a car can ask it for its menu, started or not. */
+    @Volatile var menu: MediaNotificationService? = null
+
     /** Null while there is nothing to show. */
     var sign: Sign? = null
         private set
@@ -99,6 +102,7 @@ object AuralisPlayer {
             val said = JSONObject(json)
             when (said.getString("type")) {
                 "show" -> show(Sign(said.getJSONObject("sign")))
+                "children" -> menu?.notifyChildrenChanged(said.getString("id"))
                 "hide" -> {
                     sign = null
                     service?.hide()

@@ -517,6 +517,10 @@ pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_getChild
 ) -> jstring {
     let id = read_jstring(&mut env, &node_id);
 
+    if let Some(json) = crate::auralis::car::children(&id) {
+        return jstring_from(&mut env, &json);
+    }
+
     let Some(db) = get_database() else {
         return jstring_from(&mut env, EMPTY_ARRAY);
     };
@@ -594,7 +598,8 @@ pub extern "system" fn Java_com_audion_app_AudionLibraryBridge_getItemNative<'lo
 
 /// Java_com_audionplayer_audion_AudionLibraryBridge_searchNative
 /// scope is one of "tracks" / "albums" / "artists" / "playlists",
-/// matching the 4 library chips (anything else returns an empty array)
+/// matching the 4 library chips, or "auralis" for podcasts and books
+/// (anything else returns an empty array)
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_searchNative<'local>(
     mut env: JNIEnv<'local>,
@@ -604,6 +609,11 @@ pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_searchNa
 ) -> jstring {
     let scope_str = read_jstring(&mut env, &scope);
     let query_str = read_jstring(&mut env, &query);
+
+    if scope_str == "auralis" {
+        let json = crate::auralis::car::search(&query_str);
+        return jstring_from(&mut env, &json);
+    }
 
     let scope = match scope_str.as_str() {
         "tracks" => SearchScope::Tracks,

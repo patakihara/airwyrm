@@ -331,6 +331,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
 
     override fun onCreate() {
         super.onCreate()
+        AuralisPlayer.menu = this
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         registerReceiver(becomingNoisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, android.os.Handler(android.os.Looper.getMainLooper()))
@@ -523,9 +524,12 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         // to a single reasonable list length rather than 4x the per-scope limit
         result.detach()
         serviceScope.launch {
-            val merged = listOf("tracks", "albums", "artists", "playlists")
+            val own = listOf("tracks", "albums", "artists", "playlists")
                 .flatMap { scope -> AudionLibraryBridge.search(applicationContext, scope, query) }
                 .take(30)
+            // the best few podcasts and books come first, or the songs would leave no room for them
+            val spoken = AudionLibraryBridge.search(applicationContext, "auralis", query)
+            val merged = spoken.take(5) + own + spoken.drop(5).take(15)
             grantArtUriPermissions(merged)
             withContext(Dispatchers.Main) {
                 result.sendResult(merged)
@@ -1023,6 +1027,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
 
     override fun onDestroy() {
         if (AuralisPlayer.service === this) AuralisPlayer.service = null
+        if (AuralisPlayer.menu === this) AuralisPlayer.menu = null
         try {
             unregisterReceiver(becomingNoisyReceiver)
         } catch (_: IllegalArgumentException) {}

@@ -501,7 +501,7 @@ impl Outside for Here {
 }
 
 /// Has Android show something, or play a song the old way. Elsewhere the page does all that.
-fn tell(what: Value) {
+pub(super) fn tell(what: Value) {
     #[cfg(target_os = "android")]
     super::android::tell(&what.to_string());
     #[cfg(not(target_os = "android"))]

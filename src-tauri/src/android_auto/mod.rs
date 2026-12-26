@@ -9,7 +9,11 @@
 //
 // id scheme:
 //   root                     => the 3 tabs: home, recents, library
-//   cat:home                 => home sections (favorites / top artists / top albums)
+//                               signed in to auralis: home, podcasts, books, library (auto shows 4 at most)
+//   cat:home                 => home sections (favorites / top artists / top albums),
+//                               signed in to auralis with what to continue and recents before them
+//   cat:home:continue, cat:podcasts, cat:books, show:<ref>
+//                            => auralis's own, see auralis::car, which answers before this module is asked
 //   cat:home:favorites       => liked tracks                         (leaves: track:<id>)
 //   cat:home:top_artists     => this month's most-played artists     (leaves: artist:<name>)
 //   cat:home:top_albums      => this month's most-played albums      (leaves: album:<id>)
@@ -27,6 +31,7 @@
 use rusqlite::Connection;
 use serde::Serialize;
 
+use crate::auralis::car;
 use crate::db::{albums, likes, playlists, stats, tracks};
 use crate::db::models::{Album, Artist, Playlist, Track};
 
@@ -52,20 +57,32 @@ pub struct BrowseNode {
     pub art_path: Option<String>,
 }
 
-/// top of the tree (the 3 tabs)
-fn root_children() -> Vec<BrowseNode> {
-    vec![
-        BrowseNode { id: "cat:home".into(), title: "Home".into(), subtitle: None, browsable: true, art_path: None },
-        BrowseNode { id: "cat:recents".into(), title: "Recents".into(), subtitle: None, browsable: true, art_path: None },
-        BrowseNode { id: "cat:library".into(), title: "Library".into(), subtitle: None, browsable: true, art_path: None },
-    ]
+fn category(id: &str, title: &str) -> BrowseNode {
+    BrowseNode { id: id.into(), title: title.into(), subtitle: None, browsable: true, art_path: None }
 }
 
-fn home_children() -> Vec<BrowseNode> {
-    vec![
-        BrowseNode { id: "cat:home:top_artists".into(), title: "Top Artists".into(), subtitle: None, browsable: true, art_path: None },
-        BrowseNode { id: "cat:home:top_albums".into(), title: "Most Played Albums".into(), subtitle: None, browsable: true, art_path: None },
-    ]
+/// top of the tree (the 3 tabs, or 4 with auralis's podcasts and books)
+fn root_children(has_auralis: bool) -> Vec<BrowseNode> {
+    let mut tabs = vec![category("cat:home", "Home")];
+    if has_auralis {
+        tabs.extend([category(car::PODCASTS, "Podcasts"), category(car::BOOKS, "Books")]);
+    } else {
+        tabs.push(category("cat:recents", "Recents"));
+    }
+    tabs.push(category("cat:library", "Library"));
+    tabs
+}
+
+fn home_children(has_auralis: bool) -> Vec<BrowseNode> {
+    let mut sections = vec![];
+    if has_auralis {
+        sections.extend([category(car::CONTINUE, "Continue Listening"), category("cat:recents", "Recents")]);
+    }
+    sections.extend([
+        category("cat:home:top_artists", "Top Artists"),
+        category("cat:home:top_albums", "Most Played Albums"),
+    ]);
+    sections
 }
 
 fn library_children() -> Vec<BrowseNode> {
@@ -127,10 +144,10 @@ fn playlist_node(p: &Playlist) -> BrowseNode {
 /// so the caller decides how to translate a query failure into an empty vs. retried browse response
 pub fn resolve_children(conn: &Connection, node_id: &str) -> rusqlite::Result<Vec<BrowseNode>> {
     if node_id == "root" {
-        return Ok(root_children());
+        return Ok(root_children(car::is_signed_in()));
     }
     if node_id == "cat:home" {
-        return Ok(home_children());
+        return Ok(home_children(car::is_signed_in()));
     }
     if node_id == "cat:library" {
         return Ok(library_children());
@@ -252,4 +269,18 @@ pub fn resolve_playback_context(conn: &Connection, track: &Track) -> rusqlite::R
         }
     }
     Ok((vec![track.clone()], 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn podcasts_and_books_take_the_place_of_recents_which_moves_to_home() {
+        let ids = |nodes: Vec<BrowseNode>| nodes.into_iter().map(|node| node.id).collect::<Vec<_>>().join(" ");
+        assert_eq!(ids(root_children(false)), "cat:home cat:recents cat:library");
+        assert_eq!(ids(root_children(true)), "cat:home cat:podcasts cat:books cat:library");
+        assert!(!ids(home_children(false)).contains("cat:recents"));
+        assert!(ids(home_children(true)).starts_with("cat:home:continue cat:recents "));
+    }
 }
