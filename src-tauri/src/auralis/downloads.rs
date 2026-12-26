@@ -111,16 +111,19 @@ fn written(name: &str) -> String {
 
 /// The song Auralis knows takes the file, with what was read from it, and the plays, playlists and likes of both.
 fn join(tx: &Transaction, song: i64, file: &Song) -> rusqlite::Result<()> {
+    // No two rows may have the same one.
+    let file_id: Option<String> = tx.query_row("SELECT file_id FROM tracks WHERE id = ?1", [file.id], |row| row.get(0))?;
+    tx.execute("UPDATE tracks SET file_id = NULL WHERE id = ?1", [file.id])?;
     tx.execute(
         "UPDATE tracks SET
-            (format, bitrate, content_hash, musicbrainz_recording_id, metadata_json, file_id, mtime, size,
-             replay_gain_track_db, replay_gain_track_peak, replay_gain_album_db, replay_gain_album_peak, date_added)
-            = (SELECT format, bitrate, content_hash, musicbrainz_recording_id, metadata_json, file_id, mtime, size,
+            (format, bitrate, content_hash, musicbrainz_recording_id, metadata_json, mtime, size,
+             replay_gain_track_db, replay_gain_track_peak, replay_gain_album_db, replay_gain_album_peak, date_added, file_id)
+            = (SELECT format, bitrate, content_hash, musicbrainz_recording_id, metadata_json, mtime, size,
                  replay_gain_track_db, replay_gain_track_peak, replay_gain_album_db, replay_gain_album_peak,
-                 MIN(COALESCE(date_added, tracks.date_added), COALESCE(tracks.date_added, date_added))
+                 MIN(COALESCE(date_added, tracks.date_added), COALESCE(tracks.date_added, date_added)), ?3
                FROM tracks AS file WHERE file.id = ?1)
          WHERE id = ?2",
-        params![file.id, song],
+        params![file.id, song, file_id],
     )?;
     queries::update_track_after_download(tx, song, &file.path)
 }
@@ -152,8 +155,9 @@ mod tests {
             std::fs::write(self.folder.0.join(name), "sound").unwrap();
             self.conn
                 .execute(
-                    "INSERT INTO tracks (id, path, title, artist, album, album_id, track_number, duration, format, mtime, date_added)
-                     VALUES (?1, ?2, ?3, 'Kara', 'Moss', 1, 2, ?4, 'Flac', 5, '2026-11-01 10:00:00')",
+                    "INSERT INTO tracks (id, path, title, artist, album, album_id, track_number, duration, format, mtime, date_added,
+                                         file_id, content_hash)
+                     VALUES (?1, ?2, ?3, 'Kara', 'Moss', 1, 2, ?4, 'Flac', 5, '2026-11-01 10:00:00', 'dev:' || ?1, 'hash')",
                     params![id, self.at(name), title, duration],
                 )
                 .unwrap();
@@ -206,7 +210,7 @@ mod tests {
         assert_eq!((song.source_type.as_deref(), song.format.as_deref()), (Some("local"), Some("Flac")));
         let one = |sql: &str| phone.conn.query_row(sql, [], |row| row.get::<_, String>(0)).unwrap();
         assert_eq!(one("SELECT date_added FROM tracks"), "2026-11-01 10:00:00");
-        assert_eq!(one("SELECT CAST(mtime AS TEXT) FROM tracks"), "5");
+        assert_eq!(one("SELECT mtime || ' ' || file_id FROM tracks"), "5 dev:3");
         assert_eq!(one("SELECT group_concat(track_id) FROM play_history"), "8,8,8");
         assert_eq!(one("SELECT group_concat(playlist_id || ':' || track_id) FROM playlist_tracks"), "1:8,2:8");
         assert_eq!(one("SELECT CAST(track_id AS TEXT) FROM liked_tracks"), "8");
