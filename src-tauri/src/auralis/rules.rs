@@ -26,7 +26,7 @@ pub trait Luck {
 pub struct Block {
     pub kind: Kind,
     pub things: Vec<Thing>,
-    /// What playing it plays from: an album, a list, a book, or an episode's show. None for songs of no one thing.
+    /// What playing it plays from: an album, a list, a book, or an episode's show. None for a song, or several items.
     pub from: Option<Origin>,
     /// Which of its entries plays first.
     pub start: Start,
@@ -66,7 +66,7 @@ pub enum Start {
 }
 
 impl Block {
-    /// Songs or episodes by themselves, each a thing of its own.
+    /// A song or an episode by itself, or several, which go in as one whole thing with no name.
     pub fn loose(kind: Kind, entries: Vec<Entry>) -> Block {
         let things = entries.into_iter().map(|entry| Thing { entries: vec![entry], whole: None, shuffled: false });
         Block { kind, things: things.collect(), from: None, start: Start::Any, at: None, on_page: false }
@@ -295,15 +295,29 @@ impl Queue {
         self.current = Some(Item { asked: None, called: false, paused: false, back: false, known, ..item });
     }
 
-    /// Empties `list` of what came with the group `replaced`, wherever in the queue it waits. What a person moved in
-    /// among it plays right after.
-    fn give_way(&mut self, list: List, replaced: Option<&String>) {
-        let stays = |item: &Item| item.group.is_none() || item.group.as_ref() != replaced;
-        let mut added = std::mem::take(self.list_mut(list));
-        added.retain(stays);
-        *self.more_of(list) = 0;
+    /// Takes out what came with the groups `gone`, wherever in the queue it waits. What a person moved in among what
+    /// it plays from plays right after.
+    fn give_way(&mut self, gone: &HashSet<String>) {
+        let stays = |item: &Item| item.group.as_ref().is_none_or(|group| !gone.contains(group));
         self.user.retain(stays);
+        let Some(context) = &mut self.context else { return };
+        let mut added = std::mem::take(&mut context.items);
+        added.retain(stays);
+        self.more.context = 0;
         join(&mut self.user, added);
+    }
+
+    /// The groups it was playing from, which give way to a new one: what it plays from, and in YouTube Music style that
+    /// of its last item, `plays`, and any other it has reached, none of whose entries waits as asked for.
+    fn played_from(&self, style: Style, plays: Option<String>) -> HashSet<String> {
+        let mut from: HashSet<String> = self.from().cloned().into_iter().collect();
+        if style == Style::Youtube {
+            let waits: HashSet<&String> =
+                self.user.iter().filter(|item| item.asked.is_some()).filter_map(|item| item.group.as_ref()).collect();
+            let reached = self.user.iter().filter_map(|item| item.group.as_ref()).filter(|group| !waits.contains(group));
+            from.extend(reached.cloned().chain(plays));
+        }
+        from
     }
 }
 
@@ -329,14 +343,6 @@ fn stretch_of(list: &mut Vec<Item>, group: &str) -> Vec<Item> {
 struct Laid {
     items: Vec<Item>,
     mixed: bool,
-}
-
-/// Loose songs together are one thing when they are mixed.
-fn together(laid: Vec<Laid>, mixed: bool) -> Vec<Laid> {
-    if !mixed {
-        return laid;
-    }
-    vec![Laid { items: laid.into_iter().flat_map(|laid| laid.items).collect(), mixed }]
 }
 
 fn laid_out(things: Vec<Laid>, luck: &mut dyn Luck) -> Vec<Item> {
@@ -489,6 +495,12 @@ fn music_group(s: &Session) -> Option<&Group> {
 
 fn is_shuffled(s: &Session) -> bool {
     music_group(s).map_or(s.own_shuffle, |group| group.shuffled)
+}
+
+/// Whether several loose songs go in shuffled: by the session's own switch, but for those put next, or in Auralis style
+/// last, which keep the order a person gave them.
+fn mixes_loose(s: &Session, action: Action) -> bool {
+    s.own_shuffle && (action == Action::Now || (action == Action::End && s.style != Style::Auralis))
 }
 
 /// The lowest place of the way forward after a Back. None when nobody went back.
@@ -797,7 +809,7 @@ pub fn received(mut session: Session, before: Option<&Session>) -> Session {
         session.queues.of_mut(session.active).current.iter_mut().for_each(|item| item.known.replay = true);
     }
     session.own_shuffle = match (music_group(&session), before) {
-        (None, _) => session.shuffle,
+        (None | Some(Group { from: None, .. }), _) => session.shuffle,
         (Some(_), before) => before.is_some_and(|before| before.own_shuffle),
     };
     // Where each stood before it was shuffled here, no answer says.
@@ -974,7 +986,8 @@ fn take_out(s: &mut Session, queue: QueueType, gone: impl Fn(&Item) -> bool) {
 }
 
 /// The entry `id` right before `before` in its queue, or last with none. It is asked for as what it stands before was,
-/// and outside the thing it came with it is a single one from then on. None when its queue does not show both.
+/// or as it was while it is among what it came with, outside which it is a single one from then on. None when its queue
+/// does not show both.
 pub fn moved(session: &Session, id: &str, before: Option<&str>) -> Option<Session> {
     let mut turn = Turn::of(session);
     let style = turn.s.style;
@@ -994,7 +1007,7 @@ pub fn moved(session: &Session, id: &str, before: Option<&str>) -> Option<Sessio
     let list = q.list(into);
     let at = before.map_or(list.len(), |before| list.iter().position(|item| item.id() == before).unwrap_or(list.len()));
     let beside = if before.is_some() { list.get(at) } else { list.last() }.cloned();
-    item.asked = beside.as_ref().and_then(|beside| beside.asked);
+    let asked = beside.as_ref().and_then(|beside| beside.asked);
     // Among what waits to be called over, it is called over with it.
     item.called |= before.is_some() && beside.as_ref().is_some_and(|beside| beside.called);
     // The way forward is at the front: one moved on past the rest has left it.
@@ -1013,6 +1026,9 @@ pub fn moved(session: &Session, id: &str, before: Option<&str>) -> Option<Sessio
     let q = turn.q(queue);
     if !is_among_its_own(style, q, into, at, item.group.as_ref()) {
         item.group = None;
+    }
+    if asked.is_some() || item.group.is_none() {
+        item.asked = asked;
     }
     match before {
         Some(_) => q.put_in(into, at, vec![item]),
@@ -1061,6 +1077,7 @@ fn rearranged(session: &Session, mut mix: Option<(Option<&[String]>, &mut dyn Lu
     let on = mix.is_some();
     let mut turn = Turn::of(session);
     let from = music_group(session).map(|group| group.id.clone());
+    let is_own = music_group(session).is_none_or(|group| group.from.is_none());
     let is_auralis = turn.s.style == Style::Auralis;
     let mut groups: HashSet<Option<String>> = HashSet::from([from.clone()]);
     let music = turn.q(QueueType::Music);
@@ -1083,7 +1100,7 @@ fn rearranged(session: &Session, mut mix: Option<(Option<&[String]>, &mut dyn Lu
         }
     }
     music.groups.iter_mut().filter(|group| groups.contains(&Some(group.id.clone()))).for_each(|g| g.shuffled = on);
-    if from.is_none() {
+    if is_own {
         turn.s.own_shuffle = on;
     }
     turn.done()
@@ -1158,14 +1175,21 @@ pub fn added(session: &Session, how: How, id: &str, block: Block, now: i64, luck
     let action = action_of(session, how, button);
     let is_lone = matches!(&block.things[..], [thing] if thing.whole.is_none() || block.kind == Kind::Book);
     if queue == QueueType::Spoken && action == Action::Now && is_lone && !matches!(block.start, Start::Tapped(_)) {
-        return played_alone(session, id, block, now, luck);
+        return played_alone(session, how, id, block, now, luck);
     }
-    enter(session, action, id, block, luck)
+    enter(session, how, action, id, block, luck)
 }
 
 /// A lone book or episode played now, from its place in it. The entry its queue is on already plays on, and else its
 /// chapters queued before give way to those played now.
-fn played_alone(session: &Session, id: &str, mut block: Block, now: i64, luck: &mut dyn Luck) -> Session {
+fn played_alone(
+    session: &Session,
+    how: How,
+    id: &str,
+    mut block: Block,
+    now: i64,
+    luck: &mut dyn Luck,
+) -> Session {
     let entries = &block.things[0].entries;
     let media: Media = entries[0].item.named.media.clone();
     let on = session.queues.spoken.current.as_ref();
@@ -1182,7 +1206,7 @@ fn played_alone(session: &Session, id: &str, mut block: Block, now: i64, luck: &
             session.queues.spoken.rest().filter(is_chapter).map(|item| item.id().to_string()).collect();
         let without = removed(session, &gone);
         block.start = Start::Tapped(index);
-        enter(without.as_ref().unwrap_or(session), Action::Now, id, block, luck)
+        enter(without.as_ref().unwrap_or(session), how, Action::Now, id, block, luck)
     };
     let mut turn = Turn::of(&played);
     if let Some(show) = from.filter(|from| from.kind == OriginKind::Show) {
@@ -1207,12 +1231,13 @@ fn go_on_with(s: &mut Session, show: Origin, on_page: bool) {
         queue.going = Some(show);
     }
     if let Some(group) = queue.from().cloned().filter(|_| on_page) {
-        queue.give_way(List::Context, Some(&group));
+        queue.give_way(&HashSet::from([group]));
         queue.context = None;
     }
 }
 
-fn enter(session: &Session, action: Action, id: &str, block: Block, luck: &mut dyn Luck) -> Session {
+/// `how` is the button, and `action` what it comes to.
+fn enter(session: &Session, how: How, action: Action, id: &str, block: Block, luck: &mut dyn Luck) -> Session {
     let mut turn = Turn::of(session);
     let Block { mut things, mut from, start, .. } = block;
     if let (Start::Tapped(at), true) = (start, action != Action::Now) {
@@ -1224,8 +1249,23 @@ fn enter(session: &Session, action: Action, id: &str, block: Block, luck: &mut d
     let Some(queue) = things.iter().find_map(|thing| thing.entries.first()).map(|first| first.queue) else {
         return session.clone();
     };
-    let is_whole = things.len() == 1 && things[0].whole.is_some();
     let style = turn.s.style;
+    let count: usize = things.iter().map(|thing| thing.entries.len()).sum();
+    // Several loose ones at once are one whole thing, with no name.
+    let is_unnamed = count > 1 && things.iter().all(|thing| thing.whole.is_none());
+    let things: Vec<(Vec<Entry>, Option<Group>)> = if is_unnamed {
+        let shuffled = queue == QueueType::Music && mixes_loose(&turn.s, action);
+        let entries = things.into_iter().flat_map(|thing| thing.entries).collect();
+        vec![(entries, Some(Group { id: group_id(id, 0), from: None, shuffled }))]
+    } else {
+        let mut brought = 0..;
+        let its = |Thing { entries, whole, shuffled }| {
+            let group = whole.map(|from| Group { id: group_id(id, brought.next().unwrap_or(0)), from: Some(from), shuffled });
+            (entries, group)
+        };
+        things.into_iter().map(its).collect()
+    };
+    let is_whole = matches!(&things[..], [(_, Some(_))]);
     let asked = match action {
         Action::Now => None,
         Action::Next => Some(Put::Next),
@@ -1242,36 +1282,24 @@ fn enter(session: &Session, action: Action, id: &str, block: Block, luck: &mut d
         .collect();
     let mut groups: Vec<Group> = Vec::new();
     let mut laid: Vec<Laid> = Vec::new();
-    for Thing { entries, whole, shuffled } in things {
-        let group = whole.map(|from| {
-            let group = Group { id: group_id(id, groups.len()), from, shuffled };
-            groups.push(group);
-            group_id(id, groups.len() - 1)
-        });
+    for (entries, group) in things {
+        let its = group.as_ref().map(|group| group.id.clone());
         let mut items = Vec::new();
         for mut entry in entries {
             if !held.insert(entry.id().to_string()) {
                 entry.item.named.item_id = luck.new_id();
             }
-            (entry.item.group, entry.item.asked, entry.item.called) = (group.clone(), asked, called);
+            (entry.item.group, entry.item.asked, entry.item.called) = (its.clone(), asked, called);
             items.push(entry.item.clone());
             turn.known.insert(entry.id().to_string(), entry);
         }
-        laid.push(Laid { items, mixed: shuffled && group.is_some() });
+        laid.push(Laid { items, mixed: group.as_ref().is_some_and(|group| group.shuffled) });
+        groups.extend(group);
     }
-    let is_loose = groups.is_empty();
-    let count: usize = laid.iter().map(|laid| laid.items.len()).sum();
 
     if action != Action::Now {
-        // What a person added keeps its order in Auralis style. One list, or two, shuffle whole.
-        let mixes = is_loose
-            && queue == QueueType::Music
-            && count > 1
-            && action == Action::End
-            && style != Style::Auralis
-            && is_shuffled(&turn.s);
-        let items = laid_out(together(laid, mixes), luck);
-        let (list, at) = placement(style, action, !is_loose);
+        let items = laid_out(laid, luck);
+        let (list, at) = placement(style, action, !groups.is_empty());
         turn.q(queue).groups.extend(groups);
         if action == Action::Next && (queue != turn.s.active || list == List::User) {
             put_next(&mut turn.s, queue, items);
@@ -1289,14 +1317,27 @@ fn enter(session: &Session, action: Action, id: &str, block: Block, luck: &mut d
     // The picks followed what was there before.
     turn.picks.clear();
     let s = &mut turn.s;
+    let plays = s.queues.of(queue).current.as_ref().and_then(|item| item.group.clone());
     retire(s, queue);
     end_walk(s, Some(queue));
     let q = s.queues.of_mut(queue);
-    let replaced = q.from().cloned();
-    note_playing_from(q, from, groups, id);
+    let (list, _) = placement(style, Action::Now, is_whole);
+    let replaces = match style {
+        // What is put next or last, and plays now as nothing else did, takes the place of nothing.
+        Style::Youtube => is_whole && how == How::Now,
+        Style::Spotify => false,
+        Style::Auralis => is_whole,
+    };
+    if replaces || list == List::Context {
+        // What only Repeat brought back there is no part of what plays now.
+        q.user.retain(|item| item.named.again.is_none());
+    }
+    if replaces {
+        q.give_way(&q.played_from(style, plays));
+    }
+    note_playing_from(q, from, groups, is_whole, id);
 
-    let mixes = is_loose && queue == QueueType::Music && is_shuffled(s);
-    let mut playing = together(laid, mixes);
+    let mut playing = laid;
     let (index, leaves_out) = match start {
         Start::Any => (None, false),
         Start::At(at) => (Some(at), false),
@@ -1329,16 +1370,6 @@ fn enter(session: &Session, action: Action, id: &str, block: Block, luck: &mut d
     };
     playing.insert(0, Laid { items: rest, mixed });
 
-    let q = s.queues.of_mut(queue);
-    let (list, _) = placement(style, Action::Now, is_whole);
-    let list = if list == List::Context && q.context.is_none() { List::User } else { list };
-    if list == List::Context {
-        // What only Repeat brought back there is no part of what plays now.
-        q.user.retain(|item| item.named.again.is_none());
-        if style == Style::Auralis {
-            q.give_way(list, replaced.as_ref());
-        }
-    }
     let rest = laid_out(playing, luck);
     s.queues.of_mut(queue).put_in(list, 0, rest);
     if !leaves_out {
@@ -1352,19 +1383,19 @@ fn enter(session: &Session, action: Action, id: &str, block: Block, luck: &mut d
     turn.done()
 }
 
-/// Notes what a play now plays `from`, and the `groups` its entries came as. A single thing changes that only once
-/// nothing of it is left, and several loose songs then play from nothing.
-fn note_playing_from(q: &mut Queue, from: Option<Origin>, groups: Vec<Group>, id: &str) {
-    let whole = groups.first().filter(|_| from.is_some()).map(|group| group.id.clone());
+/// Notes what a play now plays `from`, and the `groups` its entries came as: the one, when they are a whole thing. A
+/// single thing changes that only once nothing of it is left.
+fn note_playing_from(q: &mut Queue, from: Option<Origin>, groups: Vec<Group>, is_whole: bool, id: &str) {
+    let whole = groups.first().filter(|_| is_whole).map(|group| group.id.clone());
     let is_left = q.context.as_ref().is_some_and(|context| !context.items.is_empty()) || q.more.context > 0;
     let waits = q.from().is_some_and(|from| q.rest().any(|item| item.group.as_ref() == Some(from)));
     q.groups.extend(groups);
-    let Some(from) = from else {
+    if whole.is_none() && from.is_none() {
         if !is_left && !waits {
             q.context = None;
         }
         return;
-    };
+    }
     if whole.is_none() && is_left {
         return;
     }
@@ -1909,6 +1940,18 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn while_several_songs_play_an_answer_says_what_the_session_s_own_switch_is() {
+        let s = add(&playing("", ""), How::Now, "xyz");
+        for on in [true, false] {
+            // It was turned on, or off, on another device.
+            let mut answer = s.clone();
+            answer.shuffle = on;
+            answer.queues.music.groups[0].shuffled = on;
+            assert_eq!(received(answer, Some(&Session { own_shuffle: !on, ..s.clone() })).own_shuffle, on);
+        }
+    }
+
+    #[test]
     fn an_id_that_is_taken_is_not_given_twice() {
         let s = add(&playing("b", ""), How::End, "bx");
         let ids: Vec<&str> = s.queues.music.rest().map(Item::id).collect();
@@ -1995,14 +2038,17 @@ pub(super) mod tests {
             ("play 1, last 2, last x, jump x, switch", "1 2"),
             ("last b, repeat, back y, back z, jump b", "b zob"),
             // While music repeats, what it only went back to does not come round for that.
-            ("play abc, repeat, back y, back z, jump c", "c zabc"),
+            ("play a, last b, last c, repeat, back y, back z, jump c", "c zabc"),
+            // Several songs played at once are what music plays from, and what is not of them does not come round.
+            ("play abc, repeat, back y, back z, jump c", "c abc"),
             ("last b, play 1, last 2, last xy, jump y", "y ob"),
             ("last b, repeat, go, go, back z, repeat", "z ob"),
             ("last b, back 2, back z", "z 2ob"),
             // Moved in among what waits to be called over, a song is called over with it.
             ("last bc, play 1, last x, move cx", "1 cxob"),
             // A shuffle leaves what a person put next, and albums lined up, in their order.
-            ("play abcd, next xy, shuffle", "a xycdb"),
+            ("play abcd, next x, next y, shuffle", "a xycdb"),
+            ("play abcd, next xy, shuffle", "a cdbxy"),
             ("play-shuffled abc, last-shuffled def, in-order", "a bcefd"),
         ];
         let mut wrong = Vec::new();

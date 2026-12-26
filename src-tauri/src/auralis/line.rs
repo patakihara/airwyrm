@@ -173,7 +173,8 @@ pub enum OriginKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Group {
     pub id: String,
-    pub from: Origin,
+    /// None for several songs or episodes that were added at once.
+    pub from: Option<Origin>,
     pub shuffled: bool,
 }
 
@@ -222,7 +223,8 @@ pub struct Position {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Context {
     pub group: String,
-    pub from: Origin,
+    /// None as in its group.
+    pub from: Option<Origin>,
     pub items: Vec<Item>,
 }
 
@@ -704,7 +706,7 @@ pub(crate) mod tests {
         let music = &s.queues.music;
         let context = music.context.as_ref().unwrap();
         assert_eq!((s.style, music.user[0].asked, music.more), (Style::Auralis, Some(Put::Next), More::default()));
-        assert_eq!((context.from.kind, context.items.len()), (OriginKind::Album, 2));
+        assert_eq!((context.from.as_ref().unwrap().kind, context.items.len()), (OriginKind::Album, 2));
         assert!(context.items.iter().all(|item| item.group.as_ref() == Some(&context.group)));
         assert_eq!((&music.groups[0].id, &music.groups[0].from), (&context.group, &context.from));
         // Kept on disk, it reads back the same.
