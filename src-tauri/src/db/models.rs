@@ -80,7 +80,7 @@ pub struct Playlist {
     pub auralis_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TrackInsert {
     pub path: String,
     pub title: Option<String>,

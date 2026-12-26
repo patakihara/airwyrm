@@ -122,6 +122,7 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
 
     if let Some(track_id) = existing_id {
         // update existing track
+        // a file's tags do not say where it was downloaded from: that, and the cover from there, stay
         conn.execute(
             "UPDATE tracks SET
                 title = ?1,
@@ -133,10 +134,10 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
                 format = ?7,
                 bitrate = ?8,
                 source_type = ?9,
-                cover_url = ?10,
-                external_id = ?11,
+                cover_url = CASE WHEN ?11 IS NULL AND external_id IS NOT NULL THEN COALESCE(?10, cover_url) ELSE ?10 END,
+                external_id = COALESCE(?11, external_id),
                 content_hash = ?12,
-                local_src = ?13,
+                local_src = CASE WHEN ?11 IS NULL AND external_id IS NOT NULL THEN COALESCE(?13, local_src) ELSE ?13 END,
                 disc_number = ?15,
                 musicbrainz_recording_id = ?16,
                 metadata_json = ?17,
@@ -844,6 +845,11 @@ pub fn update_track_after_download(
     track_id: i64,
     local_path: &str,
 ) -> Result<()> {
+    // the watcher may have seen the file first, and made it a song of its own
+    let seen = "SELECT id FROM tracks WHERE path = ?1 AND id != ?2";
+    if let Some(seen) = conn.query_row(seen, params![local_path, track_id], |row| row.get(0)).optional()? {
+        super::hash_migration::merge_into(conn, track_id, seen)?;
+    }
     conn.execute(
         "UPDATE tracks SET path = ?1, local_src = ?1, source_type = 'local', listed_only = 0 WHERE id = ?2",
         params![local_path, track_id],
@@ -1099,5 +1105,62 @@ mod tests {
         assert_eq!(updated.metadata_json.as_deref(), Some("{\"bpm\":128}"));
         assert!(updated.album_id.is_some());
         assert_eq!(updated.artists.len(), 2);
+    }
+
+    #[test]
+    fn a_download_stays_the_song_it_is_when_its_folder_is_scanned() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO tracks (id, path, title, source_type, external_id, cover_url)
+             VALUES (7, 'auralis://jellyfin:a', 'A', 'auralis', 'jellyfin:a', 'auralis-cover://jellyfin:m')",
+            [],
+        )
+        .unwrap();
+        update_track_after_download(&conn, 7, "/music/a.flac").unwrap();
+        let tags = |title: &str| TrackInsert {
+            path: "/music/a.flac".into(),
+            title: Some(title.into()),
+            source_type: Some("local".into()),
+            ..TrackInsert::default()
+        };
+        assert_eq!(insert_or_update_track(&conn, &tags("A, as tagged")).unwrap(), (7, false));
+
+        let track = get_track_by_id(&conn, 7).unwrap().unwrap();
+        assert_eq!(track.title.as_deref(), Some("A, as tagged"));
+        assert_eq!(track.external_id.as_deref(), Some("jellyfin:a"));
+        assert_eq!(track.local_src.as_deref(), Some("/music/a.flac"));
+        assert_eq!(track.cover_url.as_deref(), Some("auralis-cover://jellyfin:m"));
+    }
+
+    #[test]
+    fn a_file_the_watcher_saw_before_its_download_was_noted_is_that_song() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO tracks (id, path, title, source_type, external_id)
+             VALUES (7, 'auralis://jellyfin:a', 'A', 'auralis', 'jellyfin:a')",
+            [],
+        )
+        .unwrap();
+        let file = TrackInsert { path: "/music/a.flac".into(), ..TrackInsert::default() };
+        let (seen, _) = insert_or_update_track(&conn, &file).unwrap();
+        conn.execute("INSERT INTO liked_tracks (track_id) VALUES (?1)", [seen]).unwrap();
+
+        update_track_after_download(&conn, 7, "/music/a.flac").unwrap();
+        assert_eq!(get_track_by_id(&conn, 7).unwrap().unwrap().path, "/music/a.flac");
+        assert!(get_track_by_id(&conn, seen).unwrap().is_none());
+        assert_eq!(conn.query_row("SELECT track_id FROM liked_tracks", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
+    }
+
+    #[test]
+    fn a_scan_forgets_the_cover_found_for_a_file_of_ones_own() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let file = TrackInsert { path: "/music/b.flac".into(), ..TrackInsert::default() };
+        let (id, _) = insert_or_update_track(&conn, &file).unwrap();
+        update_track_cover_url(&conn, id, Some("https://covers/b")).unwrap();
+        insert_or_update_track(&conn, &file).unwrap();
+        assert_eq!(get_track_by_id(&conn, id).unwrap().unwrap().cover_url, None);
     }
 }
