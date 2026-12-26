@@ -895,6 +895,8 @@ impl PlaybackStateSync {
 
                                     engine.decision.load_current(slot);
                                     publish_engine_telemetry(engine);
+                                    // before its end can be said, which may be right here
+                                    show_auralis(engine);
 
                                     if !started_paused {
                                         emit(AudioEvent::StateChanged {

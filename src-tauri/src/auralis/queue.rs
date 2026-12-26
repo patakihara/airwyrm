@@ -1555,7 +1555,10 @@ impl Player {
         let Some(now) = self.now.as_mut().filter(|now| now.in_engine() && now.plays(path)) else { return false };
         let at = at + now.sound.as_ref().map_or(0.0, Sound::begins);
         if now.is_before_seek(at, world.now()) {
-            return false;
+            // Its file is open all the same, and may end right here when the seek was past its end.
+            let opens = now.stage == Stage::Opening;
+            self.opened();
+            return opens;
         }
         // The engine begins a song that repeats again by itself.
         let repeats = now.starts_over_at(at);
