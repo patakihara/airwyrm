@@ -28,6 +28,7 @@ use tokio::sync::{mpsc, oneshot};
 
 #[cfg(target_os = "android")]
 mod android;
+mod downloads;
 mod files;
 pub mod library;
 mod line;

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 
-use super::{Auralis, auralis, lists, media_base, refusal};
+use super::{Auralis, auralis, downloads, lists, media_base, refusal};
 use crate::db::{Database, models::TrackInsert, queries};
 use crate::scanner::cover_storage;
 
@@ -23,7 +23,7 @@ pub(super) const SOURCE: &str = "auralis";
 pub(super) const TRACK: &str = "auralis://";
 pub(super) const COVER: &str = "auralis-cover://";
 /// Changes when what a sync writes does, so that the next one runs even if the server's answer has not changed.
-const SHAPE: &str = "3";
+const SHAPE: &str = "4";
 
 pub(super) static SYNCING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -82,9 +82,10 @@ pub fn stream_url(path: &str) -> Option<String> {
     Some(format!("{}/api/media/{item}/tracks/0?item={item}&at=0", media_base(&saved)))
 }
 
-/// Brings the database in line with the person's music and playlists on the server.
+/// Brings the database in line with the person's music and playlists on the server. `downloads` is the folder songs
+/// are downloaded to.
 #[tauri::command]
-pub async fn auralis_sync_library() -> Result<Synced, String> {
+pub async fn auralis_sync_library(downloads: Option<String>) -> Result<Synced, String> {
     let me = auralis()?;
     let _one = SYNCING.lock().await;
     let (status, answer) = me.call(Method::GET, "/api/library/music/tracks", None).await?;
@@ -119,6 +120,13 @@ pub async fn auralis_sync_library() -> Result<Synced, String> {
     if me.saved().token.is_none() {
         clear(me)?;
         return Err("Not signed in to Auralis".into());
+    }
+    if let (true, Some(folder)) = (changed || lists.changed, downloads) {
+        let db = me.app.state::<Database>().inner().clone();
+        let joined = tauri::async_runtime::spawn_blocking(move || downloads::rejoin_all(&db, &folder)).await;
+        if let Err(e) = joined.map_err(|e| e.to_string()).and_then(|joined| joined) {
+            tracing::warn!("[AURALIS] downloads not joined with their songs: {e}");
+        }
     }
     me.update(|s| s.library = Some(print));
     if !covers.is_empty() {

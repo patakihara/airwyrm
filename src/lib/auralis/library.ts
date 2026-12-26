@@ -61,7 +61,8 @@ export async function syncLibrary(): Promise<void> {
     syncing.set(true);
     last = Date.now();
     try {
-        const { changed, importing } = await invoke<{ changed: boolean; importing: boolean }>('auralis_sync_library');
+        const { getDownloadLocation } = await import('$lib/services/downloadService');
+        const { changed, importing } = await invoke<{ changed: boolean; importing: boolean }>('auralis_sync_library', { downloads: getDownloadLocation() });
         syncError.set('');
         follow(importing);
         if (changed) await reload();
