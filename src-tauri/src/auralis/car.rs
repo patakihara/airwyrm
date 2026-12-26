@@ -562,7 +562,10 @@ mod tests {
         };
         let show = json!({ "ref": { "source": "abs", "id": "s" }, "title": "Show" });
         let rows = found_rows(&json!({ "results": [
-            result("book", Value::Null), result("show", Value::Null), result("episode", show), result("author", Value::Null),
+            result("book", Value::Null),
+            result("show", Value::Null),
+            result("episode", show),
+            result("author", Value::Null),
         ] }));
         assert_eq!(ids(&rows), ["abs:book", "show:abs:show", "abs:episode of abs:s"]);
         let subs: Vec<_> = rows.iter().map(|row| row.sub.as_deref().unwrap()).collect();
