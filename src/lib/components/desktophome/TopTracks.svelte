@@ -3,6 +3,7 @@
     import type { TrackWithCount } from "$lib/api/tauri";
     import { playTracks, togglePlay, addToQueue } from "$lib/stores/player";
     import { contextMenu } from "$lib/stores/ui";
+    import { putInQueue, queueItems } from "$lib/auralis/put";
     import { getTrackAlbumCover } from "$lib/stores/library";
     import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
     import { _ } from "svelte-i18n";
@@ -43,7 +44,7 @@
             y: e.clientY,
             items: [
                 { label: $_('contextMenu.play'), action: () => playTracks(trackList, index) },
-                { label: $_('contextMenu.addToQueue'), action: () => addToQueue([track]) },
+                ...queueItems($_, { label: $_('contextMenu.addToQueue'), action: () => addToQueue([track]) }, (how) => putInQueue([track], how, $_)),
                 { type: "separator" },
                 { label: $_('contextMenu.goToArtist'), action: () => goToArtistDetail(track.artist || "") },
                 {

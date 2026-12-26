@@ -6,7 +6,10 @@ import { get, writable } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
 import { activeBackend, type PlaybackContext } from '$lib/stores/player/stores';
 import type { Item } from './api';
-import type { OfShow, Whole } from './player';
+import type { OfShow, QueueType, Snapshot, Whole } from './player';
+
+/** Play next, or Play last. */
+export type How = 'next' | 'end';
 
 /** Audion's functions that Auralis's queue answers in their place. */
 export interface QueueOwner {
@@ -27,15 +30,17 @@ export interface QueueOwner {
     playItem(key: string, from?: { at?: number; of?: OfShow }): Promise<void>;
     /** Whether it has the queue, or takes it back to play a book or an episode. */
     takesItem(): boolean;
-    /** Play last, for a book or an episode. */
-    queueItem(item: Item): Promise<void>;
+    /** Play next or Play last, for a book or an episode. */
+    queueItem(item: Item, how: How): Promise<void>;
     dismissPlayer(): void;
     toggleShuffle(): void;
     cycleRepeat(): void;
-    addToQueue(tracks: Track[], context?: PlaybackContext): void;
+    addToQueue(tracks: Track[], context?: PlaybackContext, how?: How): Promise<void>;
     removeFromQueue(index: number): void;
     reorderQueue(fromIndex: number, toIndex: number): void;
     clearUpcoming(): void;
+    /** Has what waits in the queue that does not play go on, whole and from where it was. */
+    bringBack(queue: QueueType): Promise<void>;
     /** Has it stop once the current song is over, or not after all. */
     stopAfterThis(on: boolean): void;
     /** Runs this once Audion's own queue goes on with what plays. Never, when the queue is not on its way there. */
@@ -48,6 +53,9 @@ export interface QueueOwner {
 
 /** Whether Auralis has the queue. `queue.ts` sets it. */
 export const queueOwned = writable(false);
+
+/** All there is to show of Auralis's queue, once the stores show it. It keeps that while Audion's own queue plays. */
+export const snapshot = writable<Snapshot | null>(null);
 
 /** All of the book or episode that Auralis's queue plays, and where its current chapter ends. */
 export const whole = writable<Whole | null>(null);

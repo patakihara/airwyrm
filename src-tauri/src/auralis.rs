@@ -193,6 +193,7 @@ impl Auralis {
         if !path.starts_with("/api/") {
             return Err("Not an Auralis address".into());
         }
+        let changes = method != Method::GET;
         let mut request = self
             .api
             .request(method, format!("{}{path}", saved.server))
@@ -211,6 +212,10 @@ impl Auralis {
             self.tell_status();
         }
         self.heard_of(path, status.as_u16(), &answer);
+        if changes && status == 200 && path == SETTINGS && saved.server_queue {
+            // The queue's style is one of them, and whether anything plays by itself after it.
+            self.tell_queue(Message::Changed);
+        }
         Ok((status.as_u16(), answer))
     }
 
@@ -219,7 +224,7 @@ impl Auralis {
         if status != 200 || answer.is_null() || !self.saved.lock().unwrap().server_queue {
             return;
         }
-        let autoplays = if path == "/api/settings" { autoplays_in(answer) } else { None };
+        let autoplays = if path == SETTINGS { autoplays_in(answer) } else { None };
         if autoplays.is_some() && self.saved().autoplays != autoplays {
             self.update(|s| s.autoplays = autoplays);
         }
@@ -288,6 +293,8 @@ fn person_in(status: u16, session: &Value) -> Result<Option<String>, String> {
 fn is_refused(status: u16, answer: &Value, server_queue: bool) -> bool {
     status == 401 && (answer["error"].is_string() || !server_queue)
 }
+
+const SETTINGS: &str = "/api/settings";
 
 /// Whether music goes on by itself, as the answer about the person's settings has it.
 fn autoplays_in(answer: &Value) -> Option<bool> {

@@ -2,12 +2,14 @@
  * Audion's own queue, which holds what Auralis's cannot: as it goes on from Auralis's, as it is set aside while a book
  * or a podcast plays, and as it is once nobody is signed in. The set aside one outlives the app.
  */
-import { get } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
 import {
     currentTime, currentTrack, duration, playbackContext, queue, queueIndex, repeat, shuffle, shuffledIndex, shuffledIndices,
-    userQueueCount, type PlaybackContext,
+    addToQueue, userQueueCount, type PlaybackContext,
 } from '$lib/stores/player';
+import { syncPlayerQueue } from '$lib/stores/player/playback';
+import type { How } from './owner';
 
 export interface OwnQueue {
     queue: Track[];
@@ -51,6 +53,20 @@ function show(own: OwnQueue): void {
     duration.set(track?.duration ?? 0);
 }
 
+/** Puts tracks in Audion's queue, right after its current one or last. Without `how`, behind what was put there before. */
+export function putInOwn(tracks: Track[], how?: How): void {
+    if (!how) return addToQueue(tracks);
+    // Audion puts them behind as many as it counts.
+    const added = get(userQueueCount);
+    const length = get(queue).length;
+    userQueueCount.set(how === 'next' ? 0 : Math.max(0, length - get(queueIndex) - 1));
+    addToQueue(tracks);
+    userQueueCount.set(how === 'next' ? added + tracks.length : added);
+    if (how === 'next' || !get(shuffle)) return;
+    shuffledIndices.update((order) => [...order.filter((i) => i < length), ...order.filter((i) => i >= length)]);
+    void syncPlayerQueue();
+}
+
 /** The songs from the current one on, in the order they play. A queue that repeats goes round. */
 export function toPlay(own: OwnQueue): Track[] {
     const order = own.shuffle && own.shuffledIndices.length > 0 ? own.shuffledIndices : own.queue.map((_, i) => i);
@@ -86,6 +102,7 @@ export function without(own: OwnQueue, gone: (track: Track) => boolean): OwnQueu
 const isMusic = (own: OwnQueue) => own.queue.length > 0 && !own.queue[own.queueIndex]?.spoken;
 
 function keep(own: OwnQueue | null): void {
+    aside.set(own);
     if (own) localStorage.setItem(ASIDE, JSON.stringify(own));
     else localStorage.removeItem(ASIDE);
 }
@@ -98,6 +115,9 @@ export function ownAside(): OwnQueue | null {
         return null;
     }
 }
+
+/** The same, for a page to show. */
+export const aside = writable<OwnQueue | null>(null);
 
 /** Sets Audion's queue of music aside, before something else takes its place. A book after a book leaves the music. */
 export function setOwnAside(): void {

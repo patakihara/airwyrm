@@ -11,6 +11,7 @@ import { tellSorts, underWay as begunOf, wasPlayed } from './episodes';
 import { queueOwned, queueOwner } from './owner';
 import { playItem, queueItem } from './play';
 import type { OfShow } from './player';
+import { putItemInQueue, queueItems } from './put';
 
 export type Spoken = 'books' | 'podcasts';
 
@@ -81,7 +82,7 @@ export async function playCard(card: Pick<Card, 'ref' | 'kind'>, of: OfShow = { 
 /** An episode's marks: how it stands, and what to do with a new one. The server that has none leaves them out. */
 export interface Marks { finished: boolean; played: boolean; set: (played: boolean) => void }
 
-type Translate = (key: string, options?: { default?: string; values?: Record<string, string> }) => string;
+type Translate = (key: string, options?: { default?: string; values?: Record<string, string | number> }) => string;
 
 /** What a book, a podcast or an episode offers on a long press or a right click. */
 export function itemMenu(card: Pick<Card, 'ref' | 'kind'> & { progress?: number | null; show?: Card['ref'] | null; marks?: Marks | null }, t: Translate): ContextMenuItem[] {
@@ -91,19 +92,25 @@ export function itemMenu(card: Pick<Card, 'ref' | 'kind'> & { progress?: number 
         icon: 'play',
         action: () => void playCard(card),
     };
-    const queue: ContextMenuItem[] = card.kind === 'episode' || (card.kind === 'book' && get(queueOwned)) ? [{
+    const queue: ContextMenuItem[] = card.kind === 'episode' || (card.kind === 'book' && get(queueOwned)) ? queueItems(t, {
         label: t('contextMenu.addToQueue'),
         icon: 'queue',
         action: async () => {
             try {
                 const it = await item(key);
-                queueItem(it);
+                await queueItem(it);
                 addToast(t('trackList.addedToQueueWithTitle', { values: { title: it.title } }), 'success');
             } catch (e) {
                 addToast(e instanceof Error ? e.message : String(e), 'error');
             }
         },
-    }] : [];
+    }, async (how) => {
+        try {
+            await putItemInQueue(await item(key), how, t);
+        } catch (e) {
+            addToast(e instanceof Error ? e.message : String(e), 'error');
+        }
+    }) : [];
     const page: ContextMenuItem = {
         label: { book: t('auralis.goToBook'), show: t('auralis.goToPodcast'), episode: t('auralis.goToEpisode'), album: t('contextMenu.goToAlbum', { default: 'Go to album' }) }[card.kind],
         icon: card.kind === 'book' ? 'headphones' : 'mic-2',

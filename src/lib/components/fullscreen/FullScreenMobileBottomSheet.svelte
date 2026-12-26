@@ -1,6 +1,8 @@
 <script lang="ts">
   import { HEARTS } from "$lib/hearts";
   import { keepStreamed, streamsOnly } from "$lib/auralis/keep";
+  import { session } from "$lib/auralis/api";
+  import { putInQueue, queueItems } from "$lib/auralis/put";
   import { _ } from "svelte-i18n";
   import { createEventDispatcher, onDestroy } from "svelte";
   import { fly, slide } from "svelte/transition";
@@ -174,7 +176,21 @@
     {/if}
 
     <!-- Inline Add to Queue -->
-    {#if $currentTrack}
+    {#if $currentTrack && $session.server_queue}
+      {#each queueItems($_, { label: $_('contextMenu.addToQueue'), icon: 'queue' }, (how) => $currentTrack && putInQueue([$currentTrack], how, $_)) as item (item.label)}
+        <button
+          type="button"
+          class="sheet-item"
+          on:click={() => {
+            void item.action?.();
+            showMobileMenu = false;
+          }}
+        >
+          <Icon name={item.icon ?? "queue"} size={22} />
+          <span>{item.label}</span>
+        </button>
+      {/each}
+    {:else if $currentTrack}
       <button
         type="button"
         class="sheet-item"

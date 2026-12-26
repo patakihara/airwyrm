@@ -16,11 +16,11 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::line::{Added, Both, Chapter, Command, Entry, How, Item, Late, Media, Named, Of, OfKind, Origin, OriginKind};
-use super::line::{Played, Position, QueueType, Repeat, Session, Style, Told, Track, Whole};
+use super::line::{Added, Both, Chapter, Command, Entry, Group, How, Item, Late, Media, More, Named, Of, OfKind};
+use super::line::{Origin, OriginKind, Played, Position, QueueType, Repeat, Session, Style, Told, Track, Whole};
 use super::plays::Play;
 use super::remote::Sign;
-use super::rules::{self, Block, Kind, Luck, Start};
+use super::rules::{self, Block, Kind, List, Luck, Start};
 use spoken::Record;
 pub use spoken::Part;
 
@@ -166,8 +166,14 @@ pub enum Tap {
         again: Option<u32>,
     },
     Remove { ids: Vec<String> },
-    /// Puts an entry right before another of its queue, or last with none.
-    Move { id: String, before: Option<String> },
+    /// Puts an entry right before another of its queue, or last with none. With `after`, right behind that one, at the
+    /// end of the list it is in.
+    Move {
+        id: String,
+        before: Option<String>,
+        #[serde(default)]
+        after: Option<String>,
+    },
     /// Takes out all that follows in the queue that plays.
     Clear,
     Shuffle { on: bool },
@@ -279,7 +285,9 @@ pub enum Effect {
 pub struct Snapshot {
     /// The queue the controls drive. What plays is its item in `currents`.
     pub active: QueueType,
+    pub style: Style,
     pub currents: Both<Option<Row>>,
+    pub frames: Both<Frame>,
     /// How many items have been begun. As long as it stays, the same play goes on, though the server may have given
     /// its entry another id.
     pub begun: u64,
@@ -303,6 +311,23 @@ pub struct Snapshot {
     pub ends: Option<f64>,
     /// Stays until the next tap, or until a song has ended well.
     pub notice: Option<Notice>,
+}
+
+/// What the page shows of a queue besides its entries.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Frame {
+    /// What it plays from. None too when that has no name.
+    pub from: Option<Origin>,
+    /// The show that keeps it going.
+    pub going: Option<Origin>,
+    /// The whole things its entries came with, which they name by `group`.
+    pub groups: Vec<Group>,
+    /// How many entries each of its lists has besides those known here.
+    pub more: More,
+    /// How many wait in it after the item it is on.
+    pub waits: usize,
+    /// Of the queue that does not play: where that item is, in seconds, and in a book from the book's start.
+    pub place: Option<f64>,
 }
 
 /// What the page shows of a whole book or episode.
@@ -348,6 +373,9 @@ pub struct Row {
     pub art: Option<String>,
     /// Picked by Autoplay.
     pub autoplay: bool,
+    /// Which of its queue's lists it waits in. None for what does not wait, and for Autoplay's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list: Option<List>,
 }
 
 /// What the page says once.
@@ -560,7 +588,7 @@ impl From<&Entry> for Song {
 impl From<&Entry> for Row {
     fn from(entry: &Entry) -> Row {
         let Entry { item, queue, art, autoplay, .. } = entry.clone();
-        Row { item, queue, art, autoplay }
+        Row { item, queue, art, autoplay, list: None }
     }
 }
 
@@ -893,12 +921,27 @@ impl Player {
         };
         let heard = self.heard.iter().filter(|entry| entry.queue == session.active);
         let stage = self.now.as_ref().map(|now| now.stage);
+        let lists = rules::lists_of(session);
+        let following = self.line().iter().map(|entry| Row { list: lists.get(entry.id()).copied(), ..entry.into() }).collect();
+        let frame = |queue: QueueType| {
+            let q = session.queues.of(queue);
+            Frame {
+                from: q.context.as_ref().and_then(|context| context.from.clone()),
+                going: q.going.clone(),
+                groups: q.groups.clone(),
+                more: q.more,
+                waits: q.rest().filter(|item| q.current.is_some() || !item.paused).count() + q.more.all(),
+                place: session.current_entry(queue).filter(|_| queue != session.active).map(|entry| entry.start_at),
+            }
+        };
         Some(Snapshot {
             active: session.active,
+            style: session.style,
+            frames: Both { music: frame(QueueType::Music), spoken: frame(QueueType::Spoken) },
             currents: Both { music: row(QueueType::Music), spoken: row(QueueType::Spoken) },
             begun: self.begun,
             heard: heard.map(Row::from).collect(),
-            following: self.line().iter().map(Row::from).collect(),
+            following,
             shuffle: session.shuffle,
             repeat: session.repeat,
             stops_after_this: self.stops_after,
@@ -1012,7 +1055,14 @@ impl Player {
                     self.edit(Told::Remove { item_ids: ids }, to, world);
                 }
             }
-            Tap::Move { id, before } => {
+            Tap::Move { id, after: Some(after), .. } => {
+                if let Some((moves, to)) = rules::moved_behind(&session, &id, &after) {
+                    let told = moves.map(|(id, before)| Told::Move { item_id: id, before: Some(before) });
+                    self.log(told.into(), world);
+                    self.hold(to);
+                }
+            }
+            Tap::Move { id, before, after: None } => {
                 if let Some(to) = rules::moved(&session, &id, before.as_deref()) {
                     self.edit(Told::Move { item_id: id, before }, to, world);
                 }
@@ -2432,6 +2482,14 @@ mod tests {
         Tap::Jump { id: id.into(), again: None }
     }
 
+    fn put_before(id: &str, before: &str) -> Tap {
+        Tap::Move { id: id.into(), before: Some(before.into()), after: None }
+    }
+
+    fn put_behind(id: &str, after: &str) -> Tap {
+        Tap::Move { id: id.into(), before: None, after: Some(after.into()) }
+    }
+
     fn one(mode: Repeat) -> Tap {
         Tap::Repeat { mode }
     }
@@ -2510,7 +2568,7 @@ mod tests {
         let mut bench = Bench::playing();
         assert_eq!(bench.taps(Tap::Remove { ids: vec!["c".into(), "gone".into()] }), [""; 0]);
         assert_eq!(bench.told, [Told::Remove { item_ids: vec!["c".into()] }]);
-        assert_eq!(bench.taps(Tap::Move { id: "d".into(), before: Some("b".into()) }), ["load d"]);
+        assert_eq!(bench.taps(put_before("d", "b")), ["load d"]);
         assert_eq!(bench.taps(put_next(list(&["x", "y"]))), ["load x"]);
         assert_eq!(bench.next(), ["x", "y", "d", "b", "p"]);
         assert_eq!(bench.taps(Tap::Clear), ["load p"]);
@@ -3205,9 +3263,9 @@ mod tests {
         bench.taps(Tap::Shuffle { on: true });
         assert_eq!(bench.next(), ["c", "d", "b", "p"]);
         bench.taps(put_next(list(&["x"])));
-        bench.taps(Tap::Move { id: "b".into(), before: Some("c".into()) });
+        bench.taps(put_before("b", "c"));
         assert_eq!(bench.next(), ["x", "b", "c", "d", "p"]);
-        bench.taps(Tap::Move { id: "d".into(), before: Some("b".into()) });
+        bench.taps(put_before("d", "b"));
         assert_eq!(bench.next(), ["x", "d", "b", "c", "p"]);
         bench.taps(Tap::Shuffle { on: false });
         assert_eq!(bench.next(), ["x", "d", "b", "c", "p"]);
@@ -3499,6 +3557,10 @@ mod tests {
             }
             row
         };
+        let listed_as = |list: &str, mut row: serde_json::Value| {
+            row["list"] = json!(list);
+            row
+        };
         assert_eq!(
             shown,
             json!({
@@ -3506,7 +3568,18 @@ mod tests {
                 "currents": { "music": row("a", json!(1)), "spoken": null },
                 "begun": 2,
                 "heard": [row("a", json!(null))],
-                "following": [row("b", json!(1)), row("a", json!(2))],
+                "following": [listed_as("user", row("b", json!(1))), row("a", json!(2))],
+                "style": "youtube",
+                "frames": {
+                    "music": {
+                        "from": null, "going": null, "groups": [], "waits": 1, "place": null,
+                        "more": { "user": 0, "context": 0, "line": 0 },
+                    },
+                    "spoken": {
+                        "from": null, "going": null, "groups": [], "waits": 0, "place": null,
+                        "more": { "user": 0, "context": 0, "line": 0 },
+                    },
+                },
                 "shuffle": false, "repeat": "queue", "stopsAfterThis": false,
                 "playing": true, "loading": true, "position": 0.0, "whole": null, "ends": null,
                 "notice": { "kind": "skipped", "title": "b", "inARow": 1 },
@@ -3557,6 +3630,63 @@ mod tests {
             Tap::QueueItem { item: listed("x"), chapters, how: How::End }
         );
         assert_eq!(read(json!({ "type": "skip", "by": -15 })), Tap::Skip { by: -15.0 });
+        assert_eq!(read(json!({ "type": "move", "id": "b", "before": "a" })), put_before("b", "a"));
+        assert_eq!(read(json!({ "type": "move", "id": "b", "after": "a" })), put_behind("b", "a"));
+    }
+
+    /// Music in Auralis style: a song put next, an album played from, and one lined up.
+    fn layered() -> Bench {
+        let mut bench = Bench::plays(styled(Style::Auralis, queue_with(&[], &[])));
+        bench.taps(play_whole(&["p", "q", "r"], 0, Page::Album(1)));
+        bench.taps(put_next(list(&["n"])));
+        bench.taps(Tap::AddToQueue { songs: list(&["x", "y"]), page: Some(Page::Playlist(1)) });
+        bench
+    }
+
+    #[test]
+    fn the_page_is_told_which_list_each_entry_waits_in_and_what_it_came_with() {
+        let bench = layered();
+        let shown = bench.shown.as_ref().unwrap();
+        let told: Vec<_> = shown.following.iter().map(|row| (row.item.title.as_str(), row.list)).collect();
+        let (user, context, line) = (Some(List::User), Some(List::Context), Some(List::Line));
+        assert_eq!(told, [("n", user), ("q", context), ("r", context), ("x", line), ("y", line)]);
+        let frame = &shown.frames.music;
+        assert_eq!((frame.waits, frame.place, shown.style), (5, None, Style::Auralis));
+        let came = |at: usize| frame.groups.iter().find(|group| Some(&group.id) == shown.following[at].item.group.as_ref());
+        assert_eq!(came(1).unwrap().from, frame.from);
+        assert!(came(0).is_none() && came(3).unwrap().from.is_some() && came(3).unwrap().from != frame.from);
+    }
+
+    #[test]
+    fn an_entry_can_be_put_at_the_end_of_a_list_that_another_follows() {
+        let mut bench = layered();
+        let id = |bench: &Bench, at: usize| bench.shown.as_ref().unwrap().following[at].item.id().to_string();
+        let (n, r, y) = (id(&bench, 0), id(&bench, 2), id(&bench, 4));
+        bench.taps(put_behind(&y, &n));
+        assert_eq!(lists(&bench), [vec!["n", "y"], vec!["q", "r"], vec!["x"]]);
+        bench.taps(put_behind(&n, &r));
+        assert_eq!(lists(&bench), [vec!["y"], vec!["q", "r", "n"], vec!["x"]]);
+        let moved = |id: &String, before: &String| Told::Move { item_id: id.clone(), before: Some(before.clone()) };
+        assert_eq!(bench.told, [moved(&n, &r), moved(&r, &n)]);
+        assert_eq!(bench.taps(put_behind(&n, &n)), [""; 0]);
+    }
+
+    #[test]
+    fn the_queue_that_is_paused_says_where_and_how_much_waits() {
+        let mut s = with_spoken(queue_with(&["b"], &[]), Some(spoken("tale")), vec![spoken("two"), spoken("three")]);
+        s.queues.spoken.position = Some(Position { ms: 12_500, taken_at: 1 });
+        let mut bench = Bench::plays(s);
+        let frame = |bench: &Bench| bench.shown.as_ref().unwrap().frames.spoken.clone();
+        assert_eq!((frame(&bench).place, frame(&bench).waits), (Some(12.5), 2));
+        // What is put next there waits before the one it was paused on, and that one is still the one it is on.
+        let item = Song { media: spoken("new").item.named.media, ..listed("new") };
+        bench.taps(Tap::QueueItem { item, chapters: vec![], how: How::Next });
+        assert_eq!((frame(&bench).place, frame(&bench).waits), (Some(12.5), 3));
+        assert_eq!(bench.shown.as_ref().unwrap().currents.spoken.as_ref().unwrap().item.title, "tale");
+        bench.taps(Tap::Switch { queue: QueueType::Spoken });
+        let shown = bench.shown.as_ref().unwrap();
+        assert_eq!((shown.currents.spoken.as_ref().unwrap().item.title.as_str(), shown.position), ("tale", 12.5));
+        assert_eq!(titles(&shown.following), ["new", "two", "three"]);
     }
 
     #[test]

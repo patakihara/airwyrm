@@ -13,6 +13,7 @@
     import { pinnedItems } from "$lib/stores/pinned";
     import { contextMenu } from "$lib/stores/ui";
     import { buildPlaylistContextMenu } from "$lib/menus/contextMenus";
+    import { putInQueue } from "$lib/auralis/put";
     import { playTracks, addToQueue, currentPlaylistId, isPlaying, togglePlay } from "$lib/stores/player";
     import EmptyState from "./EmptyState.svelte";
     import { goToPlaylists, goToTracksMultiSelect, activeHeroKey } from "$lib/stores/view";
@@ -393,9 +394,12 @@
                 selectedTracks,
                 variant: "detail",
                 onPlay: handlePlayAll,
-                onAddToQueue: () => {
+                onAddToQueue: (how) => {
                     const targets = selectedTracks ?? tracks;
-                    if (targets.length > 0) addToQueue(targets, { type: "playlist", playlistId });
+                    // Those that were selected are not the playlist.
+                    const whole = { type: "playlist" as const, playlistId, displayName: playlist?.name };
+                    if (how) void putInQueue(targets, how, $_, selectedTracks ? undefined : whole);
+                    else if (targets.length > 0) addToQueue(targets, { type: "playlist", playlistId });
                 },
                 onRename: startEditing,
                 onDelete: handleDelete,

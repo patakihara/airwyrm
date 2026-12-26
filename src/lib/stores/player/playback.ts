@@ -65,6 +65,7 @@ import { sendRemoteCommand, throttledRemoteCommand } from './remote';
 import { wsStore } from '$lib/stores/websocket';
 import { globalProviders } from '$lib/plugins/providers';
 import { isQueuedEpisode, streamUrl as auralisStreamUrl } from '$lib/auralis/paths';
+import { autoplaysMusic } from '$lib/auralis/choices';
 import { ownsControls, ownsFor, ownsQueue, queueOwner } from '$lib/auralis/owner';
 import {
     registerPlayerDirectiveHandler, playerSyncQueue, playerAdvance,
@@ -338,7 +339,7 @@ function _queueRanOut(): void {
         void follows.then((plays) => {
             if (!plays && ended === _currentSessionId && !ownsQueue()) _stopAtQueueEnd();
         });
-    } else if (get(appSettings).autoplay) {
+    } else if (autoplaysMusic()) {
         if (!queueOwner?.goesOn(playRandomFromLibrary)) playRandomFromLibrary();
     } else {
         _stopAtQueueEnd();
@@ -1619,10 +1620,8 @@ export function nextTrack(): void {
 /** The next in the queue, whatever Next means for what is playing. */
 function playNext(): void {
     const q = get(queue);
-    const settings = get(appSettings);
-
     if (q.length === 0) {
-        if (settings.autoplay) playRandomFromLibrary();
+        if (autoplaysMusic()) playRandomFromLibrary();
         return;
     }
 

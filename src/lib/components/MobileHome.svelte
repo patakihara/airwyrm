@@ -82,6 +82,8 @@
     import Cover from "$lib/auralis/Cover.svelte";
     import HomeNotice from "$lib/auralis/HomeNotice.svelte";
     import NewMark from "$lib/auralis/NewMark.svelte";
+    import OtherQueue from "$lib/auralis/OtherQueue.svelte";
+    import { resumable } from "$lib/auralis/resume";
     import SongRows from "$lib/auralis/SongRows.svelte";
     import { loadTop } from "$lib/auralis/top";
     import TopPlayed from "$lib/auralis/TopPlayed.svelte";
@@ -577,6 +579,7 @@
 
         <!-- Customizable Home Sections (shared order/visibility with Desktop) -->
         <HomeNotice />
+        {#if $resumable}<OtherQueue waiting={$resumable} card />{/if}
         {#each $homeLayout as section (section.id)}
             {#if section.visible}
                 {#if section.id === "stats"}

@@ -13,7 +13,7 @@ import { isAndroid, submitLastfmNowPlaying, submitListenbrainzListen, type Track
 import { recordRecentPlayContext, recordTrackPlay } from '$lib/stores/activity';
 import { loadPersistedState, savePersistedState, type PersistedState } from '$lib/stores/persist';
 import {
-    activeBackend, addToQueue, bufferedProgress, clearUpcoming, currentTime, currentTrack, cycleRepeat, dismissPlayer,
+    activeBackend, bufferedProgress, clearUpcoming, currentTime, currentTrack, cycleRepeat, dismissPlayer,
     duration, isPlaying, isStreaming, isTrackLoading, nextTrack, pause, playbackContext, playFromQueue, playTrack, playTracks,
     pluginEvents, previousTrack, queue, queueIndex, removeFromQueue, reorderQueue, repeat, resume, seek, shuffle,
     shuffledIndex, shuffledIndices, togglePlay, toggleShuffle, userQueueCount, type PlaybackContext,
@@ -32,8 +32,9 @@ import { expireTimer, sleepTimerMode, stopAfterCurrentTrack } from '$lib/stores/
 import { addToast } from '$lib/stores/toast';
 import { currentView } from '$lib/stores/view';
 import { byline, refKey, session, setLearning, type MediaRef, type Session } from './api';
-import { dropFromAside, dropFromOwn, dropOwnAside, hold, setOwnAside, toPlay, type OwnQueue } from './own';
-import { chapterEnd, opening, queueOwned, registerQueueOwner, whole, type QueueOwner } from './owner';
+import { loadChoices } from './choices';
+import { aside, bringOwnBack, dropFromAside, dropFromOwn, dropOwnAside, hold, ownAside, putInOwn, setOwnAside, toPlay, type OwnQueue } from './own';
+import { chapterEnd, opening, queueOwned, registerQueueOwner, snapshot as onPage, whole, type QueueOwner } from './owner';
 import { coverPath, isCover, trackPath } from './paths';
 import {
     handedOver, handOver, libraryTracks, onSnapshot, onTaken, readSnapshot, sayOnline, setAside, setElsewhere, setLoudness,
@@ -82,7 +83,8 @@ function currentTrackOf(s: Snapshot, row: Row): Track {
     const track = trackOf(row);
     if (row.queue === 'music' || (!s.whole && row.chapter === undefined)) return track;
     const { title, by, length } = s.whole ?? { title: row.sub ?? row.title, by: row.title, length: s.ends ?? track.duration };
-    return { ...track, title, artist: byline(by, row.youtube), album: title, duration: length };
+    const artist = byline(by, row.youtube);
+    return { ...track, title, artist, artists: artist ? [artist] : [], album: title, duration: length };
 }
 
 /** `track` as Auralis names it, or null when it cannot: a file of the phone's, another server's song, or a book. */
@@ -184,6 +186,7 @@ function isOwn(): void {
     shown = rows = drawn = play = null;
     lent = get(session).owns_queue;
     queueOwned.set(false);
+    void showWaiting();
     savePersistedState();
 }
 
@@ -297,6 +300,13 @@ function give(on: boolean, waits: boolean): void {
     if (on) before = null;
     queueOwned.set(on && !lent);
     mark();
+    if (!get(queueOwned)) void showWaiting();
+}
+
+/** Has the page know what waits in Auralis's queue while Audion's own has the engine. */
+async function showWaiting(): Promise<void> {
+    const waits = lent ? await readSnapshot().catch(() => null) : null;
+    if (!get(queueOwned)) onPage.set(waits);
 }
 
 /** Whether songs played are told. Off, music goes on from Audion's queue, and nothing of it reaches the server. */
@@ -349,12 +359,6 @@ function giveKept(snapshot: Snapshot | null): void {
     queueOwned.set(true);
 }
 
-/** Has the player know whether Autoplay is on, for when Auralis can't be reached. It takes that from the answer. */
-async function readAutoplay(): Promise<void> {
-    await invoke('auralis_request', { method: 'GET', path: '/api/settings' })
-        .catch((e) => console.warn('[Auralis] The settings could not be read:', e));
-}
-
 // ── What the player shows ───────────────────────────────────────────────────
 
 function show(snapshot: Snapshot | null): void {
@@ -362,6 +366,7 @@ function show(snapshot: Snapshot | null): void {
     shown = snapshot;
     count();
     draw();
+    onPage.set(shown);
     announce();
     if (!snapshot) return;
     if (!snapshot.loading) opening.set(null);
@@ -633,8 +638,8 @@ const auralis: QueueOwner = {
         opening.set(key);
         await tap({ type: 'playItem', ref: { source, id: id.join(':') } as MediaRef, ...(at !== undefined && { from: at }), ...(of && { of }) });
     },
-    async queueItem({ ref, title, sub, duration, art, chapters }) {
-        await tap({ type: 'queueItem', item: { ref, title, sub, duration, art }, chapters, how: 'end' });
+    async queueItem({ ref, title, sub, duration, art, chapters }, how) {
+        await tap({ type: 'queueItem', item: { ref, title, sub, duration, art }, chapters, how });
     },
     async seek(position, previous = get(currentTime)) {
         if (!get(currentTrack)) return;
@@ -653,12 +658,12 @@ const auralis: QueueOwner = {
     },
     toggleShuffle: () => void tap({ type: 'shuffle', on: !get(shuffle) }),
     cycleRepeat: () => void tap({ type: 'repeat', mode: REPEAT_AFTER[get(repeat)] }),
-    addToQueue(tracks, context) {
+    async addToQueue(tracks, context, how) {
         const songs = songsOf(tracks);
         const page = pageOf(context);
         if (!songs && shown?.active === 'spoken') addToast('Songs that are only on this device can’t follow what plays', 'warning');
-        else if (!songs) void goOver(() => handItOver(), { plays: false, does: () => addToQueue(tracks) });
-        else if (songs.length > 0) void tap({ type: 'addToQueue', songs, ...(page && { page }) });
+        else if (!songs) await goOver(() => handItOver(), { plays: false, does: () => putInOwn(tracks, how) });
+        else if (songs.length > 0) await tap({ type: how === 'next' ? 'playNext' : 'addToQueue', songs, ...(page && { page }) });
     },
     removeFromQueue(index) {
         // What was heard stays, and what plays is not taken from under the listener.
@@ -674,6 +679,22 @@ const auralis: QueueOwner = {
         void tap({ type: 'move', id: row.itemId, before: before?.itemId ?? null });
     },
     clearUpcoming: () => void tap({ type: 'clear' }),
+    async bringBack(queue) {
+        if (queue === 'music' && get(aside)) {
+            return lend(() => {
+                bringOwnBack();
+                const track = get(currentTrack);
+                return track && playTrack(track, false, get(currentTime));
+            });
+        }
+        const isCurrent = !get(queueOwned) && get(onPage)?.active === queue;
+        if (!get(queueOwned)) {
+            setOwnAside();
+            takeBack(false);
+        }
+        playHere();
+        await tap(isCurrent ? { type: 'play' } : { type: 'switch', queue });
+    },
     stopAfterThis: (on) => void tap({ type: 'stopAfterThis', on }),
     later: () => {},
     goesOn(then) {
@@ -720,11 +741,11 @@ const LATER: Asked = {
     seek: (...given) => () => seek(...given),
     skip: (seconds) => () => auralis.skip(seconds),
     playItem: (key, from) => async () => void (await (await import('./play')).playItem(key, from)),
-    queueItem: (it) => async () => (await import('./play')).queueItem(it),
+    queueItem: (...given) => async () => void (await (await import('./play')).queueItem(...given)),
     dismissPlayer: () => dismissPlayer,
     toggleShuffle: () => toggleShuffle,
     cycleRepeat: () => cycleRepeat,
-    addToQueue: (tracks) => () => addToQueue(tracks),
+    addToQueue: (tracks, _, how) => () => putInOwn(tracks, how),
     removeFromQueue(index) {
         const at = placeOf(index);
         return () => at() >= 0 && removeFromQueue(at());
@@ -761,6 +782,7 @@ const owner = new Proxy(auralis, {
 /** Follows the player from now on, for as long as Auralis has the queue. Whether it has is known once this is done. */
 export async function initAuralisQueue(): Promise<void> {
     registerQueueOwner(owner);
+    aside.set(ownAside());
     let told = 0;
     void onSnapshot((snapshot) => {
         told++;
@@ -769,6 +791,7 @@ export async function initAuralisQueue(): Promise<void> {
             return;
         }
         if (snapshot) shuffled = snapshot.shuffle;
+        if (lent) onPage.set(snapshot);
         giveKept(snapshot);
     });
     queueOwned.subscribe(async (on) => {
@@ -821,13 +844,14 @@ export async function initAuralisQueue(): Promise<void> {
         console.error('[Auralis] not available:', e);
     }
     let was = get(session);
-    if (was.owns_queue) void readAutoplay();
+    // The player takes from the answer whether Autoplay is on, for when Auralis can't be reached.
+    if (was.owns_queue) void loadChoices();
     await startAsLeft();
     session.subscribe((now) => {
         const { signed_in, owns_queue, learns, username, server_queue } = was;
         was = now;
         const isOther = !now.signed_in || (username !== null && now.username !== null && username !== now.username);
-        if (now.owns_queue && (!owns_queue || isOther)) void readAutoplay();
+        if (now.owns_queue && (!owns_queue || isOther)) void loadChoices();
         // Music goes on when it may be told of again, until a list is played.
         if (now.owns_queue !== owns_queue) give(now.owns_queue, get(currentTrack) !== null || (signed_in && !learns));
         // Nobody gets another's songs. What only this device has stays.

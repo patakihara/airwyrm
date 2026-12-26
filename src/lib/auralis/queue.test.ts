@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
-import type { Adopted, Handed, Row, Snapshot, Tap } from './player';
+import type { Adopted, Frame, Handed, Row, Snapshot, Tap } from './player';
 
 const { rust, spies, network } = vi.hoisted(() => {
     const none = () => vi.fn(async () => {});
@@ -125,8 +125,10 @@ import {
     chapters, comingUp, initAuralisPlayback, itemTime, opening, playingKey, playItem, queueItem, refreshComing, seekItem, skip,
     skipsByTime, stepChapter,
 } from './play';
+import { putInQueue, putItemInQueue, queueItems } from './put';
 import { itemMenu, playCard } from './spoken';
 import { initAuralisQueue, setLearns } from './queue';
+import { bringBack, resumable } from './resume';
 import { initPlayerBridge } from '$lib/stores/player/player';
 
 const toggleScrobbling = () => {
@@ -143,9 +145,12 @@ const row = (id: string, more: Partial<Row> = {}): Row => ({
     autoplay: false, ...more,
 });
 const wanted = (id: string) => ({ ref: { source: 'jellyfin', id }, title: id, sub: 'Her', duration: 200, art: null });
+const frame = (waits: number, more: Partial<Frame> = {}): Frame =>
+    ({ from: null, going: null, groups: [], more: { user: 0, context: 0, line: 0 }, waits, place: null, ...more });
 /** "s1" and "s2" were heard, "s3" plays, "s4" to "s6" follow. */
 const snapshot = (more: Partial<Snapshot> = {}): Snapshot => ({
-    active: 'music', currents: { music: row('s3'), spoken: null }, begun: 3, heard: [row('s1'), row('s2')],
+    active: 'music', style: 'youtube', frames: { music: frame(3), spoken: frame(0) },
+    currents: { music: row('s3'), spoken: null }, begun: 3, heard: [row('s1'), row('s2')],
     following: [row('s4'), row('s5'), row('s6')], shuffle: false, repeat: 'off', stopsAfterThis: false, playing: true,
     loading: false, position: 12, whole: null, ends: null, notice: null, ...more,
 });
@@ -289,7 +294,7 @@ describe('what the player shows, in Audion’s stores', () => {
 
     it('shows all of a book, once that is known, whichever chapter it is in', async () => {
         await told(reading());
-        expect(get(player.currentTrack)).toMatchObject({ title: 'Tale', artist: 'Ann', duration: 3000 });
+        expect(get(player.currentTrack)).toMatchObject({ title: 'Tale', artist: 'Ann', artists: ['Ann'], duration: 3000 });
         expect([get(player.duration), get(player.currentTime)]).toEqual([3000, 700]);
         expect([get(playingKey), get(itemTime), get(chapters).length, get(skipsByTime)]).toEqual(['abs:b1', 700, 3, true]);
         const drawn = vi.fn();
@@ -581,10 +586,13 @@ describe('books and podcasts', () => {
         const item = { ref, title: 'Tale', sub: 'Ann', duration: 3000, art: null };
         expect(await taps()).toEqual([{ type: 'queueItem', item, chapters: book.chapters, how: 'end' }]);
         expect(get(queueOwned)).toBe(true);
-        const labels = (kind: 'book' | 'episode') => itemMenu({ ref, kind }, (key) => key).map((it) => ('label' in it ? it.label : ''));
-        expect([labels('book').includes('contextMenu.addToQueue'), labels('episode').includes('contextMenu.addToQueue')]).toEqual([true, true]);
+        const queues = (kind: 'book' | 'episode') =>
+            itemMenu({ ref, kind }, (key) => key).flatMap((it) => ('label' in it && /queue/i.test(it.label) ? [it.label.split('.').at(-1)] : []));
+        expect([queues('book'), queues('episode')]).toEqual([['playNext', 'playLast'], ['playNext', 'playLast']]);
         queueOwned.set(false);
-        expect(labels('book')).not.toContain('contextMenu.addToQueue');
+        expect([queues('book'), queues('episode')]).toEqual([[], ['playNext', 'playLast']]);
+        session.update((s) => ({ ...s, server_queue: false }));
+        expect([queues('book'), queues('episode')]).toEqual([[], ['addToQueue']]);
     });
 
     it('are sought and skipped through by the player, over all of a book', async () => {
@@ -765,6 +773,114 @@ describe('whose queue it is', () => {
         expect(get(sleepTimerMode)).toBe('end_of_track');
         await told(playing('s4', 4, { playing: false }));
         expect(get(sleepTimerMode)).toBeNull();
+    });
+});
+
+describe('what waits in the queue not in use', () => {
+    it('is brought back by the player, whole', async () => {
+        expect(get(resumable)).toBeNull();
+        await told(reading({ frames: { music: frame(3, { place: 42 }), spoken: frame(1) } }));
+        expect(get(resumable)).toMatchObject({ queue: 'music', words: { key: 'auralis.queue.resume.music' }, row: { title: 's3' }, at: 42, more: 3 });
+        player.activeBackend.set('remote');
+        await bringBack(get(resumable)!);
+        expect(await taps()).toEqual([{ type: 'switch', queue: 'music' }]);
+        expect(get(player.activeBackend)).not.toBe('remote');
+    });
+
+    it('is nobody’s once signed out', async () => {
+        await told(reading());
+        await told(null);
+        session.update((s) => ({ ...s, signed_in: false, owns_queue: false }));
+        await settled();
+        expect(get(resumable)).toBeNull();
+    });
+});
+
+describe('Play next and Play last', () => {
+    const say = (key: string, given?: { values?: Record<string, unknown> }) => [key.replace('auralis.queue.', ''), ...Object.values(given?.values ?? {})].join(' ');
+    const said = () => spies.addToast.mock.calls.splice(0).map(([words]) => words);
+    const blue = { type: 'album' as const, albumId: 5, displayName: 'Blue' };
+    const own = async () => {
+        session.update((s) => ({ ...s, owns_queue: false }));
+        await settled();
+        player.playTracks([song('s1'), song('s2'), song('s3')], 0);
+        await vi.advanceTimersByTimeAsync(10);
+        said();
+    };
+
+    it('put songs in, those of an album as one whole', async () => {
+        await Promise.all([putInQueue([song('s7')], 'next', say), putInQueue([song('s7'), song('s8')], 'end', say, blue), vi.advanceTimersByTimeAsync(5000)]);
+        expect(await taps()).toEqual([
+            { type: 'playNext', songs: [wanted('s7')] }, { type: 'addToQueue', songs: [wanted('s7'), wanted('s8')], page: { kind: 'album', id: 5 } },
+        ]);
+        await putInQueue([], 'next', say);
+        // Without a word of where they went there is none to be said.
+        expect([await taps(), said()]).toEqual([[], []]);
+    });
+
+    it('say when it plays, once the player has it', async () => {
+        const next = putInQueue([song('s7')], 'next', say);
+        await told(snapshot({ position: 13 }));
+        expect(said()).toEqual([]);
+        await told(snapshot({ following: [row('s7'), row('s4'), row('s5'), row('s6')], frames: { music: frame(4), spoken: frame(0) } }));
+        await next;
+        expect(said()).toEqual(['said.next named s7 1']);
+        const last = putInQueue([song('s8'), song('s9')], 'end', say);
+        await told(snapshot({ following: [row('s7'), row('s8'), row('s9')] }));
+        await last;
+        expect(said()).toEqual(['said.behind s7 songs 2 2']);
+        const whole = putInQueue([song('s8'), song('s9')], 'end', say, blue);
+        await told(snapshot({ following: [row('s7'), row('s6'), row('s5')] }));
+        await whole;
+        expect(said()).toEqual(['said.behind s7 named Blue 1']);
+    });
+
+    it('put a book or an episode in, and say what it waits for', async () => {
+        const it = { ref: { source: 'abs', id: 'ep' }, title: 'Pilot', sub: 'The show', duration: 900, art: null, chapters: [] } as unknown as Item;
+        const next = putItemInQueue(it, 'next', say);
+        await told(snapshot({ following: [row('ep', { queue: 'spoken' })], frames: { music: frame(3), spoken: frame(1) } }));
+        await next;
+        expect(await taps()).toMatchObject([{ type: 'queueItem', how: 'next' }]);
+        expect(said()).toEqual(['said.afterCurrent s3 named Pilot 1']);
+    });
+
+    it('say only why not, where a song cannot be put', async () => {
+        await told(reading());
+        const no = putInQueue([song('mine', { external_id: null })], 'next', say);
+        await vi.advanceTimersByTimeAsync(5000);
+        await no;
+        expect([await taps(), said()]).toEqual([[], ['Songs that are only on this device can’t follow what plays']]);
+    });
+
+    it('are right after the current song and at the very end of Audion’s own queue too', async () => {
+        await own();
+        await putInQueue([song('s4')], 'next', say);
+        await putInQueue([song('s5')], 'next', say);
+        await putInQueue([song('s6')], 'end', say);
+        expect(titles()).toEqual(['s1', 's5', 's4', 's2', 's3', 's6']);
+        expect(get(player.userQueueCount)).toBe(2);
+        expect(said()).toEqual(['said.next named s4 1', 'said.next named s5 1', 'said.added named s6 1']);
+        // As Audion's own button does it: behind what was put there before.
+        player.addToQueue([song('s7')]);
+        expect(titles()).toEqual(['s1', 's5', 's4', 's7', 's2', 's3', 's6']);
+    });
+
+    it('are so too when that is shuffled', async () => {
+        await own();
+        player.toggleShuffle();
+        await putInQueue([song('s4')], 'next', say);
+        await putInQueue([song('s5')], 'end', say);
+        const order = get(player.shuffledIndices).map((i) => titles()[i]);
+        const at = get(player.shuffledIndex);
+        expect([order[at], order[at + 1], order.at(-1), order.length]).toEqual(['s1', 's4', 's5', 5]);
+    });
+
+    it('stand in a menu for “Add to Queue” only where there may be a queue on the server', () => {
+        const add = { label: 'contextMenu.addToQueue (3)', icon: 'queue', disabled: true, action: () => {} };
+        const items = () => queueItems((key) => key, add, () => {}).map(({ label, disabled }) => [label, disabled]);
+        expect(items()).toEqual([['auralis.queue.playNext (3)', true], ['auralis.queue.playLast (3)', true]]);
+        session.update((s) => ({ ...s, server_queue: false }));
+        expect(queueItems((key) => key, add, () => {})).toEqual([add]);
     });
 });
 
@@ -1113,6 +1229,31 @@ describe('a song only the phone has joins', () => {
             expect([titles(), plays(), get(player.currentTime)]).toEqual([['s1', 's2', 's3', 'mine', 's4', 's5'], 's3', 77]);
             expect([get(player.shuffle), get(player.shuffledIndices).length]).toEqual([true, 6]);
             expect(bringOwnBack()).toBe(false);
+        });
+
+        it('it is what Home offers to resume, and plays on from where it was', async () => {
+            await playItem('abs:b1');
+            await settled();
+            await told(reading());
+            expect(get(resumable)).toMatchObject({ queue: 'music', row: { title: 's3', sub: 'Her' }, at: 77, more: 3 });
+            rust.did = [];
+            await bringBack(get(resumable)!);
+            await vi.advanceTimersByTimeAsync(10);
+            expect([get(queueOwned), plays(), get(player.currentTime), titles().length]).toEqual([false, 's3', 77, 6]);
+            expect(rust.asides).toContain(true);
+            expect(vi.mocked(html5Play).mock.lastCall?.[2]).toBe(77);
+        });
+
+        it('a book paused in Auralis’s queue meanwhile is offered in its turn', async () => {
+            expect(get(resumable)).toBeNull();
+            await told(reading({ playing: false }));
+            expect(get(resumable)).toMatchObject({ queue: 'spoken', row: { title: 'Two', sub: 'Tale' }, at: 700, words: { values: { title: 'Tale' } } });
+            await taps();
+            await bringBack(get(resumable)!);
+            expect([await taps(), get(queueOwned)]).toEqual([[{ type: 'play' }], true]);
+            expect(ownAside()?.currentTime).toBe(77);
+            // Unless music was what Auralis had last.
+            await told(snapshot());
         });
 
         it('it is gone once another list of music plays', async () => {

@@ -9,6 +9,9 @@ import type { Chapter, MediaRef } from './api';
 
 export type QueueType = 'music' | 'spoken';
 export type Repeat = 'off' | 'queue' | 'one';
+export type Style = 'youtube' | 'spotify' | 'auralis';
+/** Where an entry waits: what plays right after, what is played from, or what is lined up behind it. */
+export type List = 'user' | 'context' | 'line';
 
 export interface Song {
     ref: MediaRef;
@@ -30,6 +33,33 @@ export interface Row extends Song {
     queue: QueueType;
     /** Picked by Autoplay. */
     autoplay: boolean;
+    /** Only where it is still to come. */
+    list?: List;
+    /** The whole thing it came with, one of its queue's `groups`. */
+    group?: string;
+    /** It comes once the other queue, in which it was put last, has nothing left. */
+    called?: boolean;
+}
+
+/** A whole thing that entries came from. */
+export interface Origin {
+    kind: 'album' | 'playlist' | 'book' | 'show';
+    title: string | null;
+}
+
+/** What a queue has besides its entries. */
+export interface Frame {
+    /** What it plays from. */
+    from: Origin | null;
+    /** The show that keeps it going. */
+    going: Origin | null;
+    groups: { id: string; from: Origin | null }[];
+    /** How many entries of each list are not among those shown. */
+    more: Record<List, number>;
+    /** How many wait after the item it is on, all in all. */
+    waits: number;
+    /** Of the queue that does not play: at what second that item is. */
+    place: number | null;
 }
 
 export type Notice =
@@ -70,7 +100,9 @@ export interface Page {
 /** All there is to show, whole each time. The position is that of the moment. */
 export interface Snapshot {
     active: QueueType;
+    style: Style;
     currents: Record<QueueType, Row | null>;
+    frames: Record<QueueType, Frame>;
     /** Goes up with each item begun. */
     begun: number;
     heard: Row[];
@@ -101,6 +133,8 @@ export type Tap =
     | { type: 'jump'; id: string; again?: number }
     | { type: 'remove'; ids: string[] }
     | { type: 'move'; id: string; before: string | null }
+    /** Right behind another, as the last of its list. */
+    | { type: 'move'; id: string; after: string }
     | { type: 'shuffle' | 'stopAfterThis'; on: boolean }
     | { type: 'repeat'; mode: Repeat }
     | { type: 'switch'; queue: QueueType }

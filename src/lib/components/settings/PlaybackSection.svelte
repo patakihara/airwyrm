@@ -11,6 +11,8 @@
     audioSetCacheLimit,
     type AudioCacheStats,
   } from "$lib/api/tauri";
+  import { session } from "$lib/auralis/api";
+  import QueueChoices from "$lib/auralis/QueueChoices.svelte";
   import { addToast } from "$lib/stores/toast";
   import { confirm } from "$lib/stores/dialogs";
   import SettingRow from "./SettingRow.svelte";
@@ -84,6 +86,9 @@
 
 <section class="settings-section" aria-labelledby="playback-heading">
   <div class="settings-card">
+    {#if $session.server_queue && $session.signed_in}
+      <QueueChoices />
+    {:else}
     <SettingRow
       id="setting-autoplay"
       label={$_('settings.autoplay', { default: 'Autoplay' })}
@@ -95,6 +100,7 @@
         on:change={(e) => appSettings.setAutoplay(e.detail)}
       />
     </SettingRow>
+    {/if}
 
     <SettingRow
       id="setting-smart-shuffle"

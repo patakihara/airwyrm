@@ -8,6 +8,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { isTauri } from '$lib/api/tauri';
 import { goToSettings } from '$lib/stores/view';
+import type { QueueType, Style } from './player';
 
 export type Medium = 'music' | 'podcasts' | 'books';
 
@@ -274,6 +275,12 @@ async function send<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: u
         ? 'It has changed on the server meanwhile'
         : `The server answered ${answer.status}`);
 }
+
+/** The person's own, the same on every device. */
+export interface QueueSettings { queueStyle: Style; autoplay: Record<QueueType, boolean> }
+export const queueSettings = () => read<QueueSettings>('/api/settings');
+export const changeQueueSettings = (change: { queueStyle?: Style; autoplay?: Partial<Record<QueueType, boolean>> }) =>
+    send<QueueSettings>('PUT', '/api/settings', change);
 
 export interface Why { title: string; heard: boolean }
 

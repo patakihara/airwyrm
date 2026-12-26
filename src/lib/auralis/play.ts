@@ -7,13 +7,14 @@ import { derived, get, writable } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/api/tauri';
 import {
-    activeBackend, addToQueue, currentTime, currentTrack, duration, isPlaying, isTrackLoading, pause, playbackSpeed, playFromQueue,
+    activeBackend, currentTime, currentTrack, duration, isPlaying, isTrackLoading, pause, playbackSpeed, playFromQueue,
     playTracks, queue, queueIndex, registerItemHooks, seek, shuffle, toggleShuffle,
 } from '$lib/stores/player';
-import { appSettings } from '$lib/stores/settings';
 import { addToast } from '$lib/stores/toast';
 import { artUrl, byline, followingOf, item, plan, refKey, reordered, session, type Card, type Chapter, type Item, type Plan } from './api';
-import { opening, ownsQueue, queueOwned, queueOwner, whole } from './owner';
+import { autoplaysMusic } from './choices';
+import { putInOwn } from './own';
+import { opening, ownsQueue, queueOwned, queueOwner, whole, type How } from './owner';
 import { artPath, AURALIS, isQueuedEpisode, isSpokenKey, streamUrl, trackPath } from './paths';
 import type { OfShow } from './player';
 
@@ -153,11 +154,11 @@ function follow(now: Playing): void {
     else if (showOf(from) !== null && showOf(from) === showOf(now)) main.set({ ...now, guest: from.guest });
 }
 
-/** Puts an episode in the queue, after what was put there before. In Auralis's, a book too. */
-export function queueItem(it: Item): void {
-    if (ownsQueue()) return void queueOwner.queueItem(it);
+/** Puts an episode in the queue, after what was put there before or in front of it. In Auralis's, a book too. */
+export async function queueItem(it: Item, how?: How): Promise<void> {
+    if (ownsQueue()) return queueOwner.queueItem(it, how ?? 'end');
     const key = refKey(it.ref);
-    addToQueue([{
+    putInOwn([{
         id: trackId(key),
         path: trackPath(key),
         title: it.title,
@@ -172,7 +173,7 @@ export function queueItem(it: Item): void {
         source_type: AURALIS,
         spoken: true,
         external_id: `${key}#0`,
-    } as Track]);
+    } as Track], how);
 }
 
 /** A queued episode's turn: it plays from where the person left it. */
@@ -314,14 +315,14 @@ function playNextItem(failed: boolean): Promise<boolean> | null {
     const ended = get(currentTrack);
     const from = get(main);
     // After music Auralis's queue goes on with its own picks, where there is one.
-    const hasPicks = !ended?.spoken && get(session).owns_queue && get(appSettings).autoplay;
+    const hasPicks = !ended?.spoken && get(session).owns_queue && autoplaysMusic();
     if (!from || !queued(from.key)) {
         // A queue put back from before the app closed has no plan to go on from.
         return itemOf(ended) && !hasPicks ? Promise.resolve(false) : null;
     }
     if (from.guest && itemOf(ended) !== from.key) return null;
     if (from.plan.meta.variant === 'music' && hasPicks) return null;
-    if (failed || (from.plan.meta.variant === 'music' && !get(appSettings).autoplay)) return Promise.resolve(false);
+    if (failed || (from.plan.meta.variant === 'music' && !autoplaysMusic())) return Promise.resolve(false);
     return (async () => {
         const music = from.plan.meta.variant === 'music';
         const next = music ? from.plan.next : (await lookAhead(from.key))[0]?.ref;

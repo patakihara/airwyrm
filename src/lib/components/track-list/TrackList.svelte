@@ -34,6 +34,8 @@
   import { customArtworks } from "$lib/stores/customArtwork";
   import { pluginStore } from "$lib/stores/plugin-store";
   import { addToast } from "$lib/stores/toast";
+  import { session } from "$lib/auralis/api";
+  import { putInQueue } from "$lib/auralis/put";
   import { editError, listsRead } from "$lib/auralis/lists";
   import { isOnline } from "$lib/stores/network";
   import { onDestroy, onMount, tick } from "svelte";
@@ -1143,8 +1145,11 @@
       if (trackIndex !== undefined) {
         const track = sortedTracks[trackIndex];
         if (track) {
-          addToQueue([track]);
-          addToast($_('trackList.addedToQueueWithTitle', { values: { title: track.title } }), "success");
+          if ($session.server_queue) void putInQueue([track], "end", $_);
+          else {
+            addToQueue([track]);
+            addToast($_('trackList.addedToQueueWithTitle', { values: { title: track.title } }), "success");
+          }
         }
       }
 

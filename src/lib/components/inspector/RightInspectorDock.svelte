@@ -12,7 +12,10 @@
     type InspectorTab,
   } from "$lib/stores/inspector";
   import { isBackgroundFrozen } from "$lib/stores/offstage";
+  import { isClearable } from "$lib/auralis/layers";
+  import { queueOwned, snapshot } from "$lib/auralis/owner";
   import {
+    activeBackend,
     currentTrack,
     isPlaying,
     queue,
@@ -268,7 +271,7 @@
     $lyricsData.lines.some((l) => l.time > 0);
 
   function handleClearUpcoming() {
-    if (upcomingCount <= 0) return;
+    if (!canClear) return;
     if (confirm($_("player.clearUpcomingConfirm", { default: "Clear all upcoming tracks from the queue?" }))) {
       clearUpcoming();
     }
@@ -401,6 +404,7 @@
   // Queue stats
   // =========================================================================
   $: upcomingCount = Math.max(0, $queue.length - $queueIndex - 1);
+  $: canClear = $queueOwned && $snapshot && $activeBackend !== "remote" ? isClearable($snapshot) : upcomingCount > 0;
 
   // Lifecycle
   onMount(() => {
@@ -953,7 +957,7 @@
           Next Up <strong>({upcomingCount})</strong>
         </span>
 
-        {#if upcomingCount > 0}
+        {#if canClear}
           <button
             class="clear-queue-action"
             on:click={handleClearUpcoming}

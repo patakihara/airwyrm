@@ -107,6 +107,8 @@ pub enum Message {
     Online,
     /// The server answered something that was not asked for this queue.
     Reached,
+    /// The server's session changed by something else asked of it.
+    Changed,
     /// Something else was shown outside the page.
     ShowAgain,
     /// What Audion's queue has the engine play, or None once that is nothing.
@@ -326,6 +328,7 @@ impl<O: Outside> Shell<O> {
                 self.online.notify_one();
             }
             Message::Reached => self.tell(Word::Reached),
+            Message::Changed => self.tell(Word::Read { after: Duration::ZERO }),
             Message::ShowAgain => self.board.forget(),
             Message::Engine(event) => {
                 if !self.aside {

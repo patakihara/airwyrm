@@ -11,6 +11,8 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+use serde::Serialize;
+
 use super::line::{Context, Entry, Group, How, Item, Known, Media, More, Named, Origin, OriginKind, Position, Put};
 use super::line::{QUEUES, Queue, QueueType, Repeat, Session, Style};
 
@@ -124,8 +126,9 @@ fn hash(text: &str) -> u64 {
 // ── Where things land ───────────────────────────────────────────────────────
 
 /// A queue's lists, in the order they play.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum List {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum List {
     User,
     Context,
     Line,
@@ -189,6 +192,12 @@ impl More {
             List::Line => &mut self.line,
         }
     }
+}
+
+/// Which of its queue's lists each entry waits in, by its id.
+pub fn lists_of(session: &Session) -> HashMap<&str, List> {
+    let both = QUEUES.into_iter().map(|queue| session.queues.of(queue));
+    both.flat_map(|q| q.lists().flat_map(|list| q.list(list).iter().map(move |item| (item.id(), list)))).collect()
 }
 
 impl Queue {
@@ -1310,8 +1319,25 @@ pub fn switched(session: &Session, queue: QueueType) -> Session {
     let Turn { s, picks, .. } = &mut turn;
     end_walk(s, None);
     s.switch_after_current = None;
+    // It comes back as it was left: what was put next there since plays after the item it was paused on.
+    let q = s.queues.of_mut(queue);
+    let left = q.rest().find(|item| item.paused).filter(|_| q.current.is_none()).cloned();
+    if let Some(on) = left {
+        q.retain(|item| item.id() != on.id());
+        q.start(on);
+    }
     play(s, queue, picks);
     turn.done()
+}
+
+/// The entry `id` right after `after`, in the list that is in, though another begins there. Answers what is moved right
+/// before what, one after the other, and the session that makes.
+pub fn moved_behind(session: &Session, id: &str, after: &str) -> Option<([(String, String); 2], Session)> {
+    if id == after {
+        return None;
+    }
+    let to = moved(&moved(session, id, Some(after))?, after, Some(id))?;
+    Some(([(id.into(), after.into()), (after.into(), id.into())], to))
 }
 
 /// `block` put in by the command `id`, made at `now`. Its entries have the ids they go under, but for one that another

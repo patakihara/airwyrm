@@ -153,13 +153,25 @@ Steps 8 and 10 wait for a yes.
     from its start, right after the one that took its place. The page says once that songs wait. A song that is tapped is tried even so.
   - **With nothing left, a random download plays,** or a song of the cache where there is no download, told as a new song. With Autoplay for
     music off, with Repeat all on, or with no such song it pauses and the page says why. It never starts by itself after that;
-    the next press plays what is first in the queue then. Whether Autoplay is on is read when the app starts and at each sign-in.
+    the next press plays what is first in the queue then. Whether Autoplay is on is read when the app starts, at each sign-in and on the settings page.
   - **A book or an episode plays as far as its file was loaded,** as neither can be downloaded yet. It then tries again for
     under two minutes, or as soon as the server answers, and stops with its place kept. The next episode stays queued, and music does not take over.
   - **What is changed meanwhile acts at once** and is told in order later, a shuffled order with it. A queue of over 100 songs is known here
     only by its first 100 until the server answers.
   - **The server is asked again** after 10 seconds, then more and more rarely, down to once a minute, and only while something plays or
     waits to be told, so an idle phone wakes for nothing. A tap, the network's return and any other answer from Auralis have it asked at once.
+- **What the page shows of Auralis's queue** (while `server_queue` is on; off, every screen is as Audion has it):
+  - **Play Next and Play Last** stand where "Add to Queue" is, and a swipe on a song is Play Last (`put.ts`). An album or a playlist
+    goes in as one whole; an artist's songs and a selection go in as single songs. A message then says where it went and what
+    it waits for, from the queue as the player has it after (`said.ts`), and says nothing if the player has not answered within 5 seconds.
+  - **The queue page** (`layers.ts`, `Layers.svelte`) has a heading for each part that holds something: one list in YouTube Music's
+    style, what was added and what it plays from in Spotify's, and in Auralis's what is next, what it plays from, what is lined
+    up and what keeps going. A whole thing has a line with its title. What is called over from the other queue at the end, and
+    Autoplay's picks, come last and can't be moved. With something put next in the other queue, that one's order is shown, as it is what will play.
+  - **Resume** brings back the queue not in use (`resume.ts`), from Home and from the end of the queue page: what was paused at
+    its second first, then what was put next there, then the rest. It brings back music set aside in Audion's queue too.
+  - **The queue's style and Autoplay,** one for music and one for podcasts and books, are in Settings under Playback and kept by the
+    server for each person (`choices.ts`). Audion's own Autoplay switch is not shown then and does not count. Offline they are greyed and say why.
 - **Two broken songs in a row are passed over, and the third stops the player,** as in Audion's queue. Only a song heard for
   5 seconds begins the count anew. Songs passed over for want of a network do not count.
 - **A song that Auralis cannot name,** a file of the phone's or another server's, has Audion's own queue take over with what
@@ -181,7 +193,7 @@ Steps 8 and 10 wait for a yes.
   buttons.
 - **On the desktop the page has the media controls,** whichever queue plays.
 - **Audion keeps only its own queue over a restart,** as the app keeps Auralis's. While that queue plays a book, its music
-  is set aside (`own.ts`), and `bringOwnBack` puts it back, which nothing asks for yet. Signing out leaves in it only what is the phone's.
+  is set aside (`own.ts`), and Resume puts it back. Signing out leaves in it only what is the phone's.
   The queue it had when Auralis's was first switched on goes to Auralis, if that can name all of it.
 - **The server's address** comes from the repository secret `AURALIS_SERVER` at build time. The repo never names it.
 - **Changes to Audion's engine:** it seeks by seconds; it keeps its place when it reopens the output after a

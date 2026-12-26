@@ -42,6 +42,8 @@
         appBootTransitionActive,
     } from "$lib/stores/ui";
     import { buildPlaylistContextMenu } from "$lib/menus/contextMenus";
+    import { putInQueue } from "$lib/auralis/put";
+    import type { How } from "$lib/auralis/owner";
     import { appSettings } from "$lib/stores/settings";
     import { likedCount } from "$lib/stores/liked";
     import {
@@ -544,9 +546,10 @@
         }
     }
 
-    async function handleAddToQueue(id: number) {
+    async function handleAddToQueue(id: number, how?: How) {
         try {
             const tracks = await getPlaylistTracks(id);
+            if (how) return await putInQueue(tracks, how, $_, { type: "playlist", playlistId: id, displayName: $playlists.find((p) => p.id === id)?.name });
             if (tracks.length > 0) {
                 addToQueue(tracks, { type: "playlist", playlistId: id });
             }
@@ -593,7 +596,7 @@
                 playlist,
                 variant: "sidebar",
                 onPlay: () => handlePlayPlaylist(playlist.id),
-                onAddToQueue: () => handleAddToQueue(playlist.id),
+                onAddToQueue: (how) => handleAddToQueue(playlist.id, how),
                 // no onRename: factory falls back to inline prompt + renamePlaylist
                 onDelete: () => handleDeletePlaylist(playlist.id, playlist.name),
                 t: $_,

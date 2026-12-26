@@ -1569,6 +1569,70 @@
         "unavailable": "Spotify no longer has it",
         "listFull": "The playlist was full"
       }
+    },
+    "queue": {
+      "playNext": "Play Next",
+      "playLast": "Play Last",
+      "named": "“{title}”",
+      "songs": "{n, plural, one {# song} other {# songs}}",
+      "said": {
+        "plays": "Playing {title}",
+        "next": "{title} {n, plural, one {plays} other {play}} next",
+        "nextOnceOff": "{title} {n, plural, one {plays} other {play}} next, once Repeat is off",
+        "behind": "{title} {n, plural, one {plays} other {play}} after “{ahead}”",
+        "last": "{title} {n, plural, one {plays} other {play}} last",
+        "afterCurrent": "{title} {n, plural, one {plays} other {play}} when “{current}” ends",
+        "afterChapter": "{title} {n, plural, one {plays} other {play}} when this chapter ends",
+        "after": {
+          "music": "{title} {n, plural, one {plays} other {play}} once your music has ended",
+          "spoken": "{title} {n, plural, one {plays} other {play}} once your podcasts and books have ended"
+        },
+        "onceOff": "{title} {n, plural, one {waits} other {wait}} until Repeat is off",
+        "added": "{title} added to the queue"
+      },
+      "next": "Next",
+      "added": "Added",
+      "nextFrom": "Next from: {title}",
+      "nextFromSongs": "Next from what you played",
+      "linedUp": "Lined up",
+      "keepsGoing": "Keeps going: {title}",
+      "after": {
+        "music": "After your music",
+        "spoken": "After your podcasts and books"
+      },
+      "then": {
+        "music": "Then your music goes on",
+        "spoken": "Then your podcasts and books go on"
+      },
+      "more": "and {n} more",
+      "only": "{n} more",
+      "left": {
+        "music": "{n, plural, one {# song waits} other {# songs wait}} until you go back to your music",
+        "spoken": "{n, plural, one {# episode or chapter waits} other {# episodes or chapters wait}} until you go back to them"
+      },
+      "resume": {
+        "music": "Resume music",
+        "spoken": "Resume podcasts and books",
+        "named": "Resume {title}"
+      },
+      "moveNamed": "Move {title}. Drag it, or press the up and down arrow keys",
+      "removeNamed": "Remove {title} from the queue",
+      "style": "Queue",
+      "styleDesc": "What happens to what you add",
+      "styles": {
+        "youtube": "YouTube Music",
+        "youtubeDesc": "One list. You add right after this or at the end.",
+        "spotify": "Spotify",
+        "spotifyDesc": "What you add plays before the album goes on.",
+        "auralis": "Auralis",
+        "auralisDesc": "Songs play next, albums wait in line."
+      },
+      "autoplayMusic": "Autoplay Music",
+      "autoplayMusicDesc": "Similar music plays when your queue ends",
+      "autoplaySpoken": "Autoplay Podcasts and Books",
+      "autoplaySpokenDesc": "The next episode or book plays when your queue ends",
+      "away": "Can’t reach Auralis. This can be changed once it is back.",
+      "notChanged": "Can’t reach Auralis, so that was not changed"
     }
   }
 }

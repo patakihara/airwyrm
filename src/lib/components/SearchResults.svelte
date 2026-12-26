@@ -47,6 +47,8 @@
         buildPlaylistContextMenu,
         isTrackUnavailable,
     } from "$lib/menus/contextMenus";
+    import { putInQueue } from "$lib/auralis/put";
+    import type { How } from "$lib/auralis/owner";
 
     import EmptyState from "./EmptyState.svelte";
     import Icon from "$lib/components/Icon.svelte";
@@ -231,9 +233,10 @@
         }
     }
 
-    async function handleAddPlaylistToQueue(playlist: Playlist) {
+    async function handleAddPlaylistToQueue(playlist: Playlist, how?: How) {
         try {
             const tracks = await getPlaylistTracks(playlist.id);
+            if (how) return await putInQueue(tracks, how, $_, { type: "playlist", playlistId: playlist.id, displayName: playlist.name });
             if (tracks.length > 0) addToQueue(tracks, { type: "playlist", playlistId: playlist.id });
         } catch (err) {
             console.error("Failed to add playlist to queue:", err);
@@ -276,7 +279,7 @@
                 playlist,
                 variant: 'grid',
                 onPlay: () => handlePlayPlaylist(playlist),
-                onAddToQueue: () => handleAddPlaylistToQueue(playlist),
+                onAddToQueue: (how) => handleAddPlaylistToQueue(playlist, how),
                 onDelete: () => handleDeletePlaylist(playlist),
                 t: $_,
             }),

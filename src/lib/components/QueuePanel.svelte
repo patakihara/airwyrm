@@ -25,6 +25,7 @@
     import { buildTrackContextMenu, isTrackUnavailable } from "$lib/menus/contextMenus";
     import { get } from "svelte/store";
     import {
+        activeBackend,
         queue,
         queueIndex,
         currentTrack,
@@ -46,6 +47,10 @@
     import { onMount, onDestroy } from "svelte";
     import Icon from "$lib/components/Icon.svelte";
     import ComingUp from "$lib/auralis/ComingUp.svelte";
+    import Layers from "$lib/auralis/Layers.svelte";
+    import { isClearable } from "$lib/auralis/layers";
+    import { queueOwned, snapshot } from "$lib/auralis/owner";
+    import { resumable } from "$lib/auralis/resume";
     
     export let hideheader: boolean = false;
     export let forceVisible: boolean = false;
@@ -134,7 +139,9 @@
         }
     }
 
-    $: hasUpcoming = upcomingTracks.length > 0;
+    // Auralis's queue has more to say of what follows than Audion's list of it
+    $: hasLayers = $queueOwned && !!$snapshot && $activeBackend !== "remote";
+    $: hasUpcoming = hasLayers ? isClearable($snapshot!) : upcomingTracks.length > 0;
 
     // Virtual scroll state for upcoming tracks
     let upcomingVirtualState = {
@@ -587,7 +594,9 @@
                 </section>
             {/if}
 
-            {#if upcomingTracks.length > 0}
+            {#if hasLayers}
+                <Layers artOf={getTrackArt} onMenu={handleTrackContextMenu} onArtist={handleArtistSelect} />
+            {:else if upcomingTracks.length > 0}
                 <section class="queue-section upcoming-section">
                     <h4 class="section-title">
                         {$_('player.nextUp')}
@@ -787,7 +796,7 @@
                 </section>
             {/if}
 
-            {#if $queue.length === 0}
+            {#if $queue.length === 0 && !(hasLayers && $resumable)}
                 <div class="empty-state">
                     <Icon name="list-music" size={48} />
                     <p>{$_('player.queueEmpty')}</p>
@@ -917,7 +926,7 @@
         margin-bottom: 0;
     }
 
-    .queue-content:not(:has(.upcoming-section)) .queue-section.history {
+    .queue-content:not(:has(.upcoming-section, .layers)) .queue-section.history {
         flex: 1;
         max-height: none;
         margin-top: 0;
