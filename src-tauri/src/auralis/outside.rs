@@ -29,6 +29,8 @@ use crate::sync::SyncState;
 
 /// The engine answers at once, unless it is gone.
 const ENGINE_ANSWERS: Duration = Duration::from_secs(2);
+/// How long a song may wait for the audio cache to be told of it.
+const CACHE_TAKES: Duration = Duration::from_millis(100);
 
 /// How loudness is evened out, by the settings on the page. Whether it is at all, the engine knows.
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -352,11 +354,25 @@ impl Here {
     /// Has the audio cache keep a stream that is about to be opened, and notes that a file of it is in use.
     fn use_cache(&mut self, sound: &Sound) {
         let Some(Cached { url, id }) = self.cached.remove(&sound.path) else { return };
-        let (db, sync) = (self.me.app.state::<Database>(), self.me.app.try_state::<SyncState>());
-        if let Some(sync) = sync {
-            let _ = tauri::async_runtime::block_on(crate::audio::resolve_audio_path(&url, Some(id), &db, &sync));
-        }
+        let app = self.me.app.clone();
+        briefly(move || {
+            let (db, sync) = (app.state::<Database>(), app.try_state::<SyncState>());
+            if let Some(sync) = sync {
+                let _ = tauri::async_runtime::block_on(crate::audio::resolve_audio_path(&url, Some(id), &db, &sync));
+            }
+        });
     }
+}
+
+/// Does `work` beside the player's thread, which waits for it only for a moment: a sync of the library may have the
+/// database for long. A song that starts before the cache knows of it is not kept this time.
+fn briefly(work: impl FnOnce() + Send + 'static) {
+    let (done, is_done) = crossbeam::channel::bounded::<()>(1);
+    std::thread::spawn(move || {
+        work();
+        let _ = done.send(());
+    });
+    let _ = is_done.recv_timeout(CACHE_TAKES);
 }
 
 impl Luck for Here {
@@ -839,6 +855,21 @@ mod tests {
         let louder = Loudness { preamp: 5.0, ..plain };
         assert!((louder.gain(Measured { track_peak: Some(0.9), ..song }).unwrap() - 0.915).abs() < 0.01);
         assert_eq!(Loudness { prevent_clipping: false, ..louder }.gain(song), Some(6.0));
+    }
+
+    #[test]
+    fn a_song_is_noted_for_the_cache_before_it_starts_but_does_not_wait_for_a_database_in_use() {
+        let database = std::sync::Arc::new(std::sync::Mutex::new(0));
+        let note = || {
+            let database = database.clone();
+            briefly(move || *database.lock().unwrap() += 1);
+        };
+        note();
+        assert_eq!(*database.lock().unwrap(), 1);
+        let in_use = database.lock().unwrap();
+        // This returns at all.
+        note();
+        assert_eq!(*in_use, 1);
     }
 
     #[test]
