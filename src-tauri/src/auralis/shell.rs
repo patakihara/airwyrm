@@ -22,13 +22,14 @@ use std::time::{Duration, Instant};
 use crossbeam::channel::{self, Receiver, RecvTimeoutError, Sender};
 use reqwest::Method;
 use serde::Deserialize;
+use serde_json::json;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::files::{file_of, read_kept, write_private};
-use super::line::Session;
+use super::line::{Media, Session, Whole};
 use super::log::{self, Log, Next, SESSION};
 use super::plays::{Listens, Play};
-use super::queue::{Adopted, Effect, Event, Handed, Kept, Page, Player, Snapshot, Song, Tap, World};
+use super::queue::{Adopted, Effect, Event, Handed, Kept, Page, Planned, Player, Snapshot, Song, Tap, World};
 use super::remote::{Board, Press, Sign};
 
 /// How soon a change is on the disk, and how often where the song is.
@@ -76,8 +77,6 @@ pub trait Outside: World + Send + 'static {
     fn show(&self, shown: Option<Box<Snapshot>>);
     /// Shows this outside the page, or nothing any more. Asked only while this queue plays here, or as it ends.
     fn sign(&mut self, sign: Option<Sign>);
-    /// Whether what is pressed outside the page is for this queue, as long as it plays here.
-    fn takes_presses(&self, takes: bool);
     /// The songs of the album that the library's song `track` is on, its place there, and the album. None when Auralis
     /// cannot name them all.
     fn album_with(&mut self, track: i64) -> Option<(Vec<Song>, usize, Option<Page>)>;
@@ -143,6 +142,8 @@ enum Word {
     FindPerson,
     /// There is more in the log.
     Logged,
+    /// Plan this book or episode, in the place of any other still to be planned.
+    Plan(Media),
     /// Read the session after this long, in the place of a read still to come.
     Read { after: Duration },
     /// The server may be reached again.
@@ -206,6 +207,7 @@ pub struct Talk {
     to: Option<(u64, Arc<Mutex<Log>>)>,
     reads: bool,
     finds: bool,
+    plan: Option<Media>,
     read: Option<Instant>,
     /// The server is left alone until then.
     rests: Option<Instant>,
@@ -251,7 +253,7 @@ pub fn new<O: Outside>(outside: O, dir: PathBuf, (say, inbox): (Sender<Message>,
         hopes: None,
     };
     let talk =
-        Talk { words, say, changes, to: None, reads: false, finds: false, read: None, rests: None, tries: 0, online };
+        Talk { words, say, changes, to: None, reads: false, finds: false, plan: None, read: None, rests: None, tries: 0, online };
     (shell, talk)
 }
 
@@ -627,8 +629,6 @@ impl<O: Outside> Shell<O> {
             return self.board.forget();
         }
         let sign = self.sign_now();
-        // Books and podcasts play from Audion's queue still, which the page has go on with them.
-        self.outside.takes_presses(!sign.as_ref().is_some_and(|sign| sign.skips_by_time));
         if sign.as_ref().is_some_and(|sign| sign.playing) {
             (self.is_new, self.is_away) = (false, false);
         }
@@ -661,6 +661,7 @@ impl<O: Outside> Shell<O> {
                         self.outside.heard(play, over);
                     }
                 }
+                Effect::Plan(media) => words.push(Word::Plan(media)),
                 Effect::ReadSession { after } => words.push(Word::Read { after }),
                 Effect::Wake { after, turn } => self.wake = Some((Instant::now() + after, turn)),
                 Effect::Show(shown) => {
@@ -764,6 +765,7 @@ impl Talk {
                 self.finds = true;
             }
             Word::Logged => {}
+            Word::Plan(media) => self.plan = Some(media),
             Word::Read { after } => self.read = Some(Instant::now() + after),
             Word::Online => {
                 self.answered();
@@ -775,7 +777,7 @@ impl Talk {
     }
 
     fn close(&mut self) {
-        (self.to, self.finds, self.read) = (None, false, None);
+        (self.to, self.finds, self.plan, self.read) = (None, false, None, None);
         self.answered();
     }
 
@@ -785,11 +787,17 @@ impl Talk {
 
     /// When the server is to be asked something next. None when there is nothing to ask.
     fn due(&self) -> Option<Instant> {
-        let at = if self.finds || self.logged() { Some(Instant::now()) } else { self.read.filter(|_| self.to.is_some() && self.reads) };
+        let reads = self.to.is_some() && self.reads;
+        let at = if self.finds || self.logged() || reads && self.plan.is_some() {
+            Some(Instant::now())
+        } else {
+            self.read.filter(|_| reads)
+        };
         at.map(|at| self.rests.map_or(at, |rests| at.max(rests)))
     }
 
-    /// Asks the one thing that comes first. The log goes before the session is read, as each answer to it has that.
+    /// Asks the one thing that comes first. The log goes before the session is read, as each answer to it has that. A
+    /// plan has the server play what it is of, so the server is to know first how that came about.
     async fn ask(&mut self, server: &impl Listens) {
         if self.finds {
             match server.find_person().await {
@@ -804,6 +812,8 @@ impl Talk {
             }
         } else if self.logged() {
             self.send(server).await;
+        } else if let Some(media) = self.plan.clone().filter(|_| self.reads) {
+            self.plan(media, server).await;
         } else {
             self.read(server).await;
         }
@@ -816,13 +826,35 @@ impl Talk {
         self.rests = None;
         match sent.then {
             Next::Nothing | Next::More => self.answered(),
-            Next::Wait(wait) => self.rests = Some(Instant::now() + wait),
+            Next::Wait(wait) => {
+                self.rests = Some(Instant::now() + wait);
+                self.is_unreached();
+            }
             // They hear of it from the sign-in.
             Next::SignedOut => self.to = None,
             Next::OtherPerson(person) => return self.is_other(visit, person),
         }
         if let Some(answer) = sent.taken {
             self.answer(visit, &log, answer.session, asked);
+        }
+    }
+
+    async fn plan(&mut self, media: Media, server: &impl Listens) {
+        let Some((visit, _)) = self.to.clone() else { return };
+        let plan = match server.ask(Method::POST, "/api/play", Some(json!({ "ref": media }))).await {
+            Ok((200, plan)) => {
+                Whole::read(media.clone(), &plan).map_or(Planned::Refused, |whole| Planned::Whole(Box::new(whole)))
+            }
+            Ok((400 | 403 | 404 | 422, body)) if body["error"].is_string() => Planned::Refused,
+            _ => Planned::Unreached,
+        };
+        self.plan = None;
+        let _ = self.say.send(Message::Answered { visit, event: Event::Planned { media, plan } });
+    }
+
+    fn is_unreached(&self) {
+        if let Some((visit, _)) = self.to {
+            let _ = self.say.send(Message::Answered { visit, event: Event::Unreached });
         }
     }
 
@@ -837,9 +869,13 @@ impl Talk {
                     self.read = None;
                     return;
                 }
+                self.is_unreached();
                 return self.rest(&format!("the server answered {status}"));
             }
-            Err(e) => return self.rest(&e),
+            Err(e) => {
+                self.is_unreached();
+                return self.rest(&e);
+            }
         };
         self.read = None;
         self.answered();
@@ -894,7 +930,7 @@ mod tests {
 
     use super::super::files::tests::Folder;
     use super::super::line::tests::{pick, session_of, song, spoken, with_spoken};
-    use super::super::line::{Command, Entry, Media, Origin, OriginKind, Told};
+    use super::super::line::{Command, Entry, Origin, OriginKind, Told, Track};
     use super::super::lists::Server;
     use super::super::plays::Listener;
     use super::super::queue::{Song, Sound};
@@ -913,9 +949,8 @@ mod tests {
         heard: Vec<(Play, bool)>,
         ids: usize,
         inbox: Option<Sender<Message>>,
-        /// What is shown outside the page, whether what is pressed there is for this queue, and whether that plays here.
+        /// What is shown outside the page, and whether this queue plays here.
         signs: Vec<Option<Sign>>,
-        takes: bool,
         here: bool,
         /// The songs of the album that each song of the library is on.
         album: Vec<Song>,
@@ -970,7 +1005,10 @@ mod tests {
             1
         }
         fn sound(&mut self, entry: &Entry) -> Option<Sound> {
-            Some(Sound { path: path(&entry.item.title), gain: None, streamed: true })
+            Some(Sound { path: path(&entry.item.title), gain: None, streamed: true, part: None })
+        }
+        fn address(&mut self, media: &Media, track: &Track) -> Option<String> {
+            Some(path(&format!("{}@{}", media.id.trim_start_matches("song"), track.offset)))
         }
         fn whole(&mut self, page: &Page, _: &[Song]) -> Option<Origin> {
             let media = Media { source: "jellyfin".into(), id: format!("{page:?}") };
@@ -1017,9 +1055,6 @@ mod tests {
             let mut state = self.0.lock().unwrap();
             assert!(state.here, "Audion's queue shows what is there now");
             state.signs.push(sign);
-        }
-        fn takes_presses(&self, takes: bool) {
-            self.0.lock().unwrap().takes = takes;
         }
         fn album_with(&mut self, track: i64) -> Option<(Vec<Song>, usize, Option<Page>)> {
             let album = self.0.lock().unwrap().album.clone();
@@ -1221,6 +1256,10 @@ mod tests {
             }
             let session = self.session.lock().unwrap().clone();
             let Some(body) = body else { return Ok((200, session)) };
+            if path == "/api/play" {
+                let track = json!({ "url": "/api/media/x", "mime": "audio/mpeg", "duration": 90, "offset": 0 });
+                return Ok((200, json!({ "ref": body["ref"], "meta": { "title": "tale" }, "tracks": [track], "chapters": [] })));
+            }
             if body["person"] != session["person"] {
                 return Ok((409, json!({ "error": "conflict" })));
             }
@@ -1875,15 +1914,64 @@ mod tests {
         assert_eq!(bench.signs(), [""; 0]);
     }
 
+    // ── Books and podcasts ──────────────────────────────────────────────────
+
+    fn with_tale() -> Session {
+        let mut session = with_spoken(session(), Some(Entry { start_at: 30.0, ..spoken("tale") }), vec![]);
+        session.active = super::super::line::QueueType::Spoken;
+        session
+    }
+
+    fn chooses(title: &str) -> Tap {
+        Tap::PlayItem { media: listed(title).media, from: None, of: None }
+    }
+
     #[test]
-    fn a_book_that_is_current_is_the_page_s_to_play() {
+    fn a_book_is_planned_once_the_server_knows_that_it_plays() {
         let folder = Folder::new();
         let mut bench = Bench::playing(&folder);
-        assert!(bench.app.0.lock().unwrap().takes);
-        bench.answers(with_spoken(session(), Some(spoken("tale")), vec![]));
+        let server = Fake::new();
+        *server.session.lock().unwrap() = serde_json::to_value(with_tale()).unwrap();
+        bench.taps(chooses("tale"));
+        bench.asks(&server);
+        bench.hears_the_server();
+        assert_eq!(bench.app.done(), ["play tale@0 from 30"]);
+        bench.hears("tale@0", 31.0);
         bench.taps(Tap::Pause);
-        bench.taps(Tap::Switch { queue: super::super::line::QueueType::Spoken });
-        assert!(!bench.app.0.lock().unwrap().takes);
+        assert_eq!(server.asked(), ["POST /api/sessions/this/commands"]);
+        bench.asks(&server);
+        bench.asks(&server);
+        assert_eq!(server.asked(), ["POST /api/sessions/this/commands", "POST /api/play"]);
+        bench.hears_the_server();
+        let whole = bench.app.0.lock().unwrap().shown.as_ref().unwrap().whole.clone();
+        assert_eq!(whole.unwrap().length, 90.0);
+        bench.asks(&server);
+        assert!(!server.asked().contains(&"POST /api/play".to_string()));
+    }
+
+    #[test]
+    fn the_buttons_outside_the_page_go_by_time_in_a_book() {
+        let folder = Folder::new();
+        let mut bench = Bench::new(&folder);
+        bench.answers(with_tale());
+        bench.taps(Tap::Play);
+        bench.hears("tale@0", 30.0);
+        assert_eq!(bench.presses("back"), ["seek(15.0)"]);
+        assert_eq!(bench.presses("next"), ["seek(45.0)"]);
+        assert_eq!(bench.presses("seek 50"), ["seek(50.0)"]);
+        assert_eq!(bench.signs().last().unwrap(), "tale plays at 50");
+    }
+
+    #[test]
+    fn with_no_server_what_is_chosen_is_given_up_at_once() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        let server = Fake { is_away: true, ..Fake::new() };
+        bench.taps(chooses("tale"));
+        bench.asks(&server);
+        bench.hears_the_server();
+        assert_eq!(bench.app.done(), ["load b"]);
+        assert_eq!(bench.app.0.lock().unwrap().shown.as_ref().unwrap().notice, Some(super::super::queue::Notice::Unreached));
     }
 
     // ── The sound's other users ─────────────────────────────────────────────

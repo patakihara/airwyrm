@@ -68,17 +68,16 @@ impl Press {
     /// What a button does while `sign` is shown. None for what is no button of the player's.
     pub fn tap(self, sign: Option<&Sign>) -> Option<Tap> {
         let plays = sign.is_some_and(|sign| sign.playing);
-        let by_time = sign.filter(|sign| sign.skips_by_time);
+        let by_time = sign.is_some_and(|sign| sign.skips_by_time);
         Some(match self {
             Press::Play => Tap::Play,
             Press::Pause => Tap::Pause,
             Press::PlayPause if plays => Tap::Pause,
             Press::PlayPause => Tap::Play,
-            Press::Next => by_time.map_or(Tap::Next, |sign| {
-                let end = sign.duration.map_or(f64::MAX, |all| all - 1.0);
-                Tap::Seek { to: (sign.position + FORWARD).min(end).max(sign.position) }
-            }),
-            Press::Back => by_time.map_or(Tap::Back, |sign| Tap::Seek { to: (sign.position - BACK).max(0.0) }),
+            Press::Next if by_time => Tap::Skip { by: FORWARD },
+            Press::Next => Tap::Next,
+            Press::Back if by_time => Tap::Skip { by: -BACK },
+            Press::Back => Tap::Back,
             Press::Stop => Tap::Stop,
             Press::Seek(to) => Tap::Seek { to },
             Press::Shuffle(on) => Tap::Shuffle { on },
@@ -169,8 +168,6 @@ impl Board {
 pub struct Desk {
     /// The page controls another device, and shows what that plays.
     pub elsewhere: AtomicBool,
-    /// What is current is for the page to play.
-    pub is_page_s: AtomicBool,
     is_ducked: AtomicBool,
 }
 
@@ -184,13 +181,13 @@ impl Desk {
     pub fn takes(&self, press: Press, plays: bool, owns: bool) -> bool {
         match press {
             Press::Track(_) => owns && !self.elsewhere.load(Relaxed),
-            _ => self.writes(plays) && !self.is_page_s.load(Relaxed),
+            _ => self.writes(plays),
         }
     }
 
     /// Whether it is this queue's sound that is to be lower for a moment.
     pub fn ducks(&self, plays: bool) -> bool {
-        let ducks = self.writes(plays) && !self.is_page_s.load(Relaxed);
+        let ducks = self.writes(plays);
         self.is_ducked.fetch_or(ducks, Relaxed);
         ducks
     }
@@ -264,11 +261,8 @@ mod tests {
         assert_eq!(Press::Next.tap(Some(&sign("a", 40.0))), Some(Tap::Next));
         assert_eq!(Press::Back.tap(Some(&sign("a", 40.0))), Some(Tap::Back));
         let book = |position| Sign { skips_by_time: true, ..sign("book", position) };
-        assert_eq!(Press::Next.tap(Some(&book(40.0))), Some(Tap::Seek { to: 70.0 }));
-        assert_eq!(Press::Back.tap(Some(&book(40.0))), Some(Tap::Seek { to: 25.0 }));
-        assert_eq!(Press::Next.tap(Some(&book(180.0))), Some(Tap::Seek { to: 199.0 }));
-        assert_eq!(Press::Next.tap(Some(&book(199.5))), Some(Tap::Seek { to: 199.5 }));
-        assert_eq!(Press::Back.tap(Some(&book(4.0))), Some(Tap::Seek { to: 0.0 }));
+        assert_eq!(Press::Next.tap(Some(&book(40.0))), Some(Tap::Skip { by: 30.0 }));
+        assert_eq!(Press::Back.tap(Some(&book(40.0))), Some(Tap::Skip { by: -15.0 }));
     }
 
     #[test]
@@ -333,10 +327,6 @@ mod tests {
         // The page controls another device.
         desk.elsewhere.store(true, Relaxed);
         assert!(!desk.writes(true) && !desk.takes(Press::Next, true, true) && !desk.takes(Press::Track(1), true, true));
-        desk.elsewhere.store(false, Relaxed);
-        // A book is shown from here, and played by the page.
-        desk.is_page_s.store(true, Relaxed);
-        assert!(desk.writes(true) && !desk.takes(Press::Next, true, true));
     }
 
     #[test]
@@ -344,8 +334,6 @@ mod tests {
         let desk = Desk::default();
         assert!(desk.takes(Press::Track(1), false, true));
         assert!(!desk.takes(Press::Track(1), false, false));
-        desk.is_page_s.store(true, Relaxed);
-        assert!(desk.takes(Press::Track(1), true, true));
     }
 
     #[test]

@@ -211,6 +211,74 @@ pub struct Entry {
     pub tracks: Option<Vec<Track>>,
 }
 
+/// One of a book's chapters, in seconds from the book's start.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Chapter {
+    pub title: String,
+    pub start: f64,
+    pub end: f64,
+}
+
+/// How far a chapter's edge may miss that of the file it falls on, by rounding.
+const ROUNDING: f64 = 0.05;
+
+/// A whole book or episode, as the server plans it: all of its files and chapters. An entry has only its own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Whole {
+    #[serde(rename = "ref")]
+    pub media: Media,
+    pub title: String,
+    /// A book's author, or an episode's podcast.
+    pub by: Option<String>,
+    pub art: Option<String>,
+    pub youtube: Option<bool>,
+    pub tracks: Vec<Track>,
+    pub chapters: Vec<Chapter>,
+}
+
+impl Whole {
+    /// What `POST /api/play` answered for `media`. None for what is no plan.
+    pub fn read(media: Media, plan: &Value) -> Option<Whole> {
+        let meta = &plan["meta"];
+        let text = |name: &str| meta[name].as_str().map(str::to_string);
+        Some(Whole {
+            media,
+            title: text("title")?,
+            by: text("sub"),
+            art: text("art"),
+            youtube: meta["youtube"].as_bool(),
+            tracks: Vec::deserialize(&plan["tracks"]).ok().filter(|tracks: &Vec<Track>| !tracks.is_empty())?,
+            chapters: Vec::deserialize(&plan["chapters"]).unwrap_or_default(),
+        })
+    }
+
+    pub fn length(&self) -> f64 {
+        self.tracks.last().map_or(0.0, |track| track.offset + track.duration)
+    }
+
+    /// The chapter that `at` falls in. One begins with the millisecond its start falls in.
+    pub fn chapter_at(&self, at: f64) -> usize {
+        self.chapters.iter().rposition(|chapter| (chapter.start * 1000.0).floor() <= at * 1000.0).unwrap_or(0)
+    }
+
+    /// Its chapter `n` as an entry of the queue, from its start.
+    pub fn entry(&self, n: usize, item_id: String) -> Option<Entry> {
+        let Chapter { title, start, end } = self.chapters.get(n)?.clone();
+        let named = Named { item_id, media: self.media.clone(), chapter: Some(n as u32), again: None };
+        let is_its = |track: &&Track| {
+            track.offset < end - ROUNDING && track.offset + track.duration > start + ROUNDING
+        };
+        let tracks: Vec<Track> = self.tracks.iter().filter(is_its).cloned().collect();
+        Some(Entry {
+            art: self.art.clone(),
+            start_at: start,
+            end_at: Some(end),
+            tracks: Some(tracks).filter(|tracks| !tracks.is_empty()),
+            ..Entry::bare(Item::new(named, title, Some(self.title.clone()), Some(end - start), self.youtube), QueueType::Spoken)
+        })
+    }
+}
+
 /// Where the current item is, in milliseconds, and when it was there.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -350,6 +418,12 @@ pub struct Of {
     /// Where the song was, as the page showed the thing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<usize>,
+    /// How the page of a show is sorted: `newest` or `oldest` first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort: Option<String>,
+    /// Whether that page shows only what was not played yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unplayed: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -526,6 +600,12 @@ impl Item {
     pub fn is_same(&self, other: &Item) -> bool {
         self.named.media == other.named.media && self.named.chapter == other.named.chapter
     }
+
+    /// Whether it is the chapter right after `other`, of the same book.
+    pub fn follows(&self, other: &Item) -> bool {
+        let after = other.named.chapter.map(|chapter| chapter + 1);
+        after.is_some() && self.named.chapter == after && self.named.media == other.named.media
+    }
 }
 
 impl Entry {
@@ -559,7 +639,7 @@ impl Queue {
     }
 
     /// Its current item, or the one it was paused on, which may wait behind what was put next there.
-    fn on(&self) -> Option<&Item> {
+    pub fn on(&self) -> Option<&Item> {
         self.current.as_ref().or_else(|| self.rest().find(|item| item.paused))
     }
 }

@@ -5,19 +5,22 @@
 //! It never waits for the server. It plays on by the rules in `rules`, and logs a command for each change. An answer
 //! takes the session's place once it knows of everything done here, and never touches what plays.
 //!
-//! It follows Auralis's `web/src/player/store.ts`. Books and podcasts play here only as far as an entry of theirs is
-//! one whole file.
+//! It follows Auralis's `web/src/player/store.ts`. What is the player's own of books and podcasts is in `spoken`.
+
+mod spoken;
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::line::{Added, Both, Command, Entry, How, Item, Late, Media, Named, Of, OfKind, Origin, OriginKind};
-use super::line::{Played, Position, QueueType, Repeat, Session, Style, Told};
+use super::line::{Added, Both, Chapter, Command, Entry, How, Item, Late, Media, Named, Of, OfKind, Origin, OriginKind};
+use super::line::{Played, Position, QueueType, Repeat, Session, Style, Told, Track, Whole};
 use super::plays::Play;
 use super::remote::Sign;
 use super::rules::{self, Block, Kind, Luck, Start};
+use spoken::Record;
+pub use spoken::Part;
 
 /// As many songs of a list as are held here, and as one `add` takes. Of an album or a playlist on Auralis the server
 /// queues all.
@@ -51,9 +54,11 @@ pub trait World: Luck {
     /// What Auralis calls the album or playlist of `page`, when `songs` are all of it, in its order. None when it is not
     /// on Auralis, or the page has it sorted another way or only a part of it.
     fn whole(&mut self, page: &Page, songs: &[Song]) -> Option<Origin>;
-    /// What plays `entry`. A song needs no more than its `media`: only the first entries come with their tracks.
+    /// What plays the song `entry`. That needs no more than its `media`: only the first entries come with their tracks.
     /// None when it cannot play now.
     fn sound(&mut self, entry: &Entry) -> Option<Sound>;
+    /// Where the file `track` of the book or episode `media` is streamed from. None when the engine cannot play it.
+    fn address(&mut self, media: &Media, track: &Track) -> Option<String>;
 }
 
 /// What the engine plays an entry from.
@@ -65,6 +70,15 @@ pub struct Sound {
     pub gain: Option<f32>,
     /// Whether it comes over the network, so that it may play when it is tried again.
     pub streamed: bool,
+    /// Which part of a book or an episode it is. None for a song.
+    pub part: Option<Part>,
+}
+
+impl Sound {
+    /// Where in the whole item the file begins, in seconds.
+    fn begins(&self) -> f64 {
+        self.part.map_or(0.0, |part| part.from)
+    }
 }
 
 /// A song of a list on the page.
@@ -116,6 +130,23 @@ pub enum Tap {
         #[serde(default)]
         page: Option<Page>,
     },
+    /// Plays a book or an episode from where the person is in it, or from `from` seconds. `of` is the show whose page it
+    /// was tapped on.
+    PlayItem {
+        #[serde(rename = "ref")]
+        media: Media,
+        #[serde(default)]
+        from: Option<f64>,
+        #[serde(default)]
+        of: Option<Of>,
+    },
+    /// Queues a book, with its `chapters`, or an episode.
+    QueueItem {
+        item: Song,
+        #[serde(default)]
+        chapters: Vec<Chapter>,
+        how: How,
+    },
     Next,
     /// To what was heard before, or to the song's start when it is a while in.
     Back,
@@ -138,8 +169,10 @@ pub enum Tap {
     Pause,
     /// Pauses, and has the engine let go of the song. It plays on from there.
     Stop,
-    /// To a place in the current item, in seconds from its start.
+    /// To a place in the current item, in seconds from its start. In a book that is anywhere in it.
     Seek { to: f64 },
+    /// So many seconds on, or back.
+    Skip { by: f64 },
     /// Whether the player pauses once the current item ends.
     StopAfterThis { on: bool },
     /// Holds `songs`, in the order they are to play in, in the place of the music queued: the first is current, paused
@@ -172,6 +205,10 @@ pub enum Event {
         /// Whether the log is empty, so that the server knows all that was done here.
         all_told: bool,
     },
+    /// The server could not be asked.
+    Unreached,
+    /// What came of a `Plan`.
+    Planned { media: Media, plan: Planned },
     /// The time a `Wake` asked for has passed.
     Woken { turn: u64 },
     /// Audion's queue does not come to play after all, and this one goes on.
@@ -184,6 +221,15 @@ pub enum Event {
     Overheard { song: Option<Song>, path: String, at: f64, listened: f64, playing: bool },
     /// What was heard is not to be told any more, and none of the music queued is to stay.
     Unlearned,
+}
+
+/// The server's answer to a `Plan`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Planned {
+    Whole(Box<Whole>),
+    Unreached,
+    /// It has none, and will not.
+    Refused,
 }
 
 /// What to do, in this order.
@@ -207,6 +253,9 @@ pub enum Effect {
     /// Someone hears this, as if it were left now, or it is `over`. The commands tell of the queue, this of what was
     /// heard of each song.
     Heard { play: Play, over: bool },
+    /// Once the server knows all that was done here, have it open the listening record of this book or episode, and say
+    /// `Planned`.
+    Plan(Media),
     /// Read the session after this long, in the place of any such read still to come.
     ReadSession { after: Duration },
     /// Say `Woken` after this long.
@@ -237,10 +286,25 @@ pub struct Snapshot {
     pub playing: bool,
     /// It is to play, and is being opened or waits to be tried again.
     pub loading: bool,
-    /// Where the current item is, in seconds from its start.
+    /// Where the current item is, in seconds from its start, and a chapter from that of its book.
     pub position: f64,
+    /// The whole book or episode that plays, once the server has said it.
+    pub whole: Option<Shown>,
+    /// Where a chapter ends.
+    pub ends: Option<f64>,
     /// Stays until the next tap, or until a song has ended well.
     pub notice: Option<Notice>,
+}
+
+/// What the page shows of a whole book or episode.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Shown {
+    pub title: String,
+    /// A book's author, or an episode's podcast.
+    pub by: Option<String>,
+    /// In seconds.
+    pub length: f64,
+    pub chapters: Vec<Chapter>,
 }
 
 /// What Audion's queue goes on from.
@@ -289,6 +353,12 @@ pub enum Notice {
     RanOut { title: String },
     /// The sound has nowhere to go, in the engine's words, and the player paused.
     NoOutput { message: String },
+    /// The server could not be asked for what is to play.
+    Unreached,
+    /// The server has no such book or episode any more.
+    Gone,
+    /// This book or episode cannot play on, `for_good` when it never will here. Its place is kept.
+    Halted { title: String, for_good: bool },
 }
 
 /// What is kept of the player on the disk, for the app's next start.
@@ -303,6 +373,8 @@ pub struct Kept {
     hearing: Option<Hearing>,
     #[serde(default)]
     counted: bool,
+    #[serde(default)]
+    whole: Option<Whole>,
 }
 
 impl Kept {
@@ -349,6 +421,11 @@ struct Now {
     well: f64,
     /// How often it was tried again.
     tries: usize,
+    /// Of a book or an episode: whether its place changed since that was last told, where the engine was sent, until
+    /// when it may say something else, and where a file last ended too early.
+    unsaid: bool,
+    aim: Option<(f64, i64)>,
+    cut: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -361,6 +438,8 @@ enum Stage {
     Open,
     /// It failed, and is tried again.
     Waiting,
+    /// The server is to say where it is, or how it plays.
+    Asking,
     /// It ended, and nothing followed.
     Ended,
 }
@@ -379,12 +458,16 @@ struct Asked {
     looks: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Wanted {
     /// What follows the current item.
     Next,
     /// The item the server has gone to.
     Current,
+    /// This book or episode, which a person chose.
+    Item(Media),
+    /// It was given up. What the server went to meanwhile does not play.
+    Nothing,
 }
 
 /// Whose a failure is.
@@ -421,6 +504,11 @@ pub struct Player {
     /// Counts the waits, so that the end of one given up is known.
     turn: u64,
     asked: Option<Asked>,
+    /// The player's `changes` that the server last answered with all of.
+    settled: Option<u64>,
+    /// The book or episode last planned, and its record.
+    whole: Option<Whole>,
+    record: Option<Record>,
     /// How often the session was read again for its picks since it changed.
     looks: u32,
     notice: Option<Notice>,
@@ -472,6 +560,9 @@ impl Now {
             untold: 0.0,
             well: 0.0,
             tries: 0,
+            unsaid: false,
+            aim: None,
+            cut: None,
         }
     }
 
@@ -489,7 +580,7 @@ impl Now {
 
     /// It was heard for `listened` seconds more, until `now`.
     fn hear(&mut self, listened: f64, now: i64) {
-        self.heard = true;
+        (self.heard, self.unsaid) = (true, true);
         self.untold += listened;
         self.well += listened;
         if self.entry.queue == QueueType::Music {
@@ -571,7 +662,7 @@ fn of(from: &Origin, at: Option<usize>) -> Of {
         OriginKind::Playlist => OfKind::List,
         _ => OfKind::Album,
     };
-    Of { kind, media: from.media.clone(), list: from.list.clone(), at }
+    Of { kind, media: from.media.clone(), list: from.list.clone(), at, sort: None, unplayed: None }
 }
 
 /// What `Player::shuffles` knows an album or a playlist by.
@@ -697,11 +788,13 @@ impl Player {
                 }
             }
             Event::Woken { turn } => {
-                let waits = self.now.as_ref().is_some_and(|now| now.stage == Stage::Waiting);
-                if turn == self.turn && waits && !self.lent {
-                    self.begin(world);
+                if turn == self.turn && !self.lent {
+                    self.has_waited(world);
                 }
             }
+            Event::Unreached if self.lent => {}
+            Event::Unreached => self.is_unreached(world),
+            Event::Planned { media, plan } => self.is_planned(media, plan),
             Event::Kept => self.goes_on(world),
             Event::LetGo { sounds, clear } => self.let_go(sounds, clear, world),
             Event::Overheard { song, path, at, listened, playing } => {
@@ -733,7 +826,9 @@ impl Player {
         let now = self.now.as_ref().filter(|now| session.current().is_some_and(|c| c.id() == now.entry.id()));
         if let Some(now) = now {
             let ms = (now.position * 1000.0).round() as u64;
-            session.queues.of_mut(session.active).position = Some(Position { ms, taken_at: world.now() });
+            // Where it only stood still, it may have been moved on elsewhere since.
+            session.queues.of_mut(session.active).position.take_if(|position| position.ms != ms);
+            session.queues.of_mut(session.active).position.get_or_insert(Position { ms, taken_at: world.now() });
         }
         Some(Kept {
             session,
@@ -741,6 +836,7 @@ impl Player {
             shuffles: self.shuffles.clone(),
             hearing: now.and_then(|now| now.hearing),
             counted: now.is_some_and(|now| now.counted),
+            whole: self.whole.clone(),
         })
     }
 
@@ -764,8 +860,15 @@ impl Player {
             stops_after_this: self.stops_after,
             // What Audion's queue plays is not this one's to show.
             playing: self.playing && !self.lent,
-            loading: self.playing && !self.lent && matches!(stage, Some(Stage::Opening | Stage::Waiting)),
+            loading: !self.lent
+                && (self.playing && matches!(stage, Some(Stage::Opening | Stage::Waiting | Stage::Asking))
+                    || self.waits_for_item()),
             position: self.now.as_ref().map_or(0.0, |now| now.position),
+            whole: self.now.as_ref().and_then(|now| {
+                let Whole { title, by, chapters, .. } = self.whole_of(&now.named().media)?.clone();
+                Some(Shown { title, by, length: self.whole.as_ref()?.length(), chapters })
+            }),
+            ends: self.now.as_ref().and_then(|now| now.entry.end_at),
             notice: self.notice.clone(),
         })
     }
@@ -774,13 +877,22 @@ impl Player {
     pub fn sign(&self) -> Option<Sign> {
         let (session, now) = (self.session.as_ref()?, self.now.as_ref()?);
         let item = &now.entry.item;
+        let whole = self.whole_of(&item.named.media);
+        // A chapter is shown under its book, whose length and place are the whole book's.
+        let (title, artist) = match (item.named.chapter, &item.sub) {
+            (Some(_), Some(book)) => (book.clone(), Some(item.title.clone())),
+            _ => (item.title.clone(), item.sub.clone()),
+        };
         Some(Sign {
             media: item.named.media.clone(),
-            title: item.title.clone(),
-            artist: item.sub.clone(),
+            title,
+            artist,
             album: None,
             art: now.entry.art.clone(),
-            duration: item.duration,
+            duration: match item.named.chapter {
+                Some(_) => whole.map(Whole::length),
+                None => item.duration,
+            },
             position: now.position,
             playing: self.is_to_play(),
             moves: now.stage == Stage::Open,
@@ -829,6 +941,8 @@ impl Player {
             Tap::PlayNow { song } => self.start(world, |change, world| change.add(vec![song], How::Now, world)),
             Tap::PlayNext { songs, page } => self.add(songs, page, How::Next, world),
             Tap::AddToQueue { songs, page } => self.add(songs, page, How::End, world),
+            Tap::PlayItem { media, from, of } => self.play_item(media, from, of, world),
+            Tap::QueueItem { item, chapters, how } => self.queue_item(item, chapters, how, world),
             Tap::Next => {
                 if self.go_on(world) {
                     self.playing = true;
@@ -881,6 +995,10 @@ impl Player {
                 self.effects.push(Effect::Stop);
             }
             Tap::Seek { to } => self.seek(to, world),
+            Tap::Skip { by } => {
+                let at = self.now.as_ref().map_or(0.0, |now| now.position);
+                self.seek(at + by, world);
+            }
             Tap::StopAfterThis { on } => {
                 self.stops_after = on;
                 self.tell_loop();
@@ -1000,7 +1118,7 @@ impl Player {
         self.go(to);
         self.playing = true;
         let has_none = self.now.is_none();
-        self.begin(world);
+        self.begin_where_it_was_left(world);
         if has_none {
             // Only the server can pick what an empty queue plays.
             self.ask(Wanted::Current, true, world);
@@ -1008,7 +1126,11 @@ impl Player {
     }
 
     fn back(&mut self, world: &mut dyn World) {
-        if self.now.as_ref().is_some_and(|now| now.position > BACK_RESTARTS) {
+        if self.goes_back_in_it(world) {
+            self.play(world);
+        } else if self.now.as_ref().is_some_and(|now| {
+            now.entry.queue == QueueType::Music && now.position > BACK_RESTARTS
+        }) {
             self.seek(0.0, world);
         } else if self.go_back(world) {
             self.playing = true;
@@ -1037,13 +1159,20 @@ impl Player {
                 self.asked = None;
                 if !self.go_on(world) {
                     self.begun += 1;
+                    if self.now.as_ref().is_some_and(|now| now.entry.queue == QueueType::Spoken) {
+                        self.seek_to(0.0, world);
+                    }
                 }
                 self.playing = true;
                 self.begin(world);
             }
             Some(Stage::Idle) => {
                 self.playing = true;
-                self.begin(world);
+                self.begin_where_it_was_left(world);
+            }
+            Some(_) if !self.playing && self.is_long_paused(world) => {
+                self.playing = true;
+                self.begin_where_it_was_left(world);
             }
             Some(_) if !self.playing => {
                 self.playing = true;
@@ -1072,6 +1201,9 @@ impl Player {
 
     fn seek(&mut self, to: f64, world: &mut dyn World) {
         let Some(now) = &self.now else { return };
+        if now.entry.queue == QueueType::Spoken {
+            return self.seek_to(to, world);
+        }
         let to = to.clamp(0.0, now.entry.item.duration.unwrap_or(f64::MAX).max(0.0));
         if now.starts_over_at(to) {
             self.over();
@@ -1187,7 +1319,7 @@ impl Player {
         }
         if let Some(now) = &mut self.now {
             now.stage = Stage::Open;
-            now.sound = Some(Sound { path: path.clone(), gain: None, streamed: false });
+            now.sound = Some(Sound { path: path.clone(), gain: None, streamed: false, part: None });
         }
         let pauses = self.playing && !playing;
         self.playing = playing;
@@ -1290,7 +1422,11 @@ impl Player {
 
     /// Whether that shows anything new.
     fn is_at(&mut self, path: &str, at: f64, listened: f64, world: &mut dyn World) -> bool {
-        let Some(now) = self.now.as_ref().filter(|now| now.in_engine() && now.plays(path)) else { return false };
+        let Some(now) = self.now.as_mut().filter(|now| now.in_engine() && now.plays(path)) else { return false };
+        let at = at + now.sound.as_ref().map_or(0.0, Sound::begins);
+        if now.is_before_seek(at, world.now()) {
+            return false;
+        }
         // The engine begins a song that repeats again by itself.
         if now.starts_over_at(at) {
             self.over();
@@ -1309,7 +1445,14 @@ impl Player {
             self.say_position(!self.playing, world);
         }
         self.opened();
-        opens
+        if listened > 0.0 {
+            self.keeps_record(world);
+        }
+        let ends = !self.lent && self.now.as_ref().is_some_and(Now::is_past_chapter);
+        if ends {
+            self.chapter_ends(world);
+        }
+        opens || ends
     }
 
     fn advanced(&mut self, path: &str, world: &mut dyn World) {
@@ -1321,6 +1464,15 @@ impl Player {
             // What was loaded had changed at that very moment. The right one is started.
             return self.finished(world);
         };
+        let Some(now) = &mut self.now else { return };
+        if let Some(part) = now.sound.as_ref().and_then(|sound| sound.part) {
+            (now.position, now.unsaid) = (part.to, true);
+            // One chapter, or an episode, across two files.
+            if *now.named() == next.named {
+                now.sound = Some(next.sound);
+                return;
+            }
+        }
         if !self.go_to(&next.named.item_id, next.named.again, world) {
             return self.finished(world);
         }
@@ -1336,7 +1488,23 @@ impl Player {
         if self.now.as_ref().is_none_or(|now| now.stage != Stage::Open) {
             return;
         }
+        if let Some(part) = self.now.as_ref().and_then(|now| now.sound.as_ref()?.part) {
+            if !self.is_over_with(part, world) {
+                return;
+            }
+        }
         self.ended_well();
+        if self.waits_for_item() {
+            // What a person chose is about to play.
+            self.stops_after = false;
+            self.say_position(true, world);
+            self.over();
+            (self.playing, self.loaded) = (false, None);
+            if let Some(now) = &mut self.now {
+                now.stage = Stage::Ended;
+            }
+            return self.effects.push(Effect::Stop);
+        }
         if self.lent {
             // Audion's queue goes on from here.
             self.say_position(true, world);
@@ -1379,7 +1547,9 @@ impl Player {
         self.loaded = None;
         if let Some(now) = &mut self.now {
             now.stage = Stage::Ended;
-            now.position = 0.0;
+            if now.entry.queue == QueueType::Music {
+                now.position = 0.0;
+            }
         }
         self.effects.push(Effect::Stop);
         self.ask(Wanted::Next, goes_on, world);
@@ -1431,9 +1601,13 @@ impl Player {
             Whose::Current => {
                 self.loaded = None;
                 self.effects.push(Effect::Stop);
+                let waits = self.waits_to_try();
                 let Some(now) = &mut self.now else { return };
                 let may_play = now.sound.as_ref().is_some_and(|sound| sound.streamed) && !is_for_good(message);
-                let Some(after) = TRY_AGAIN.get(now.tries).filter(|_| may_play) else {
+                let Some(after) = waits.get(now.tries).filter(|_| may_play) else {
+                    if now.entry.queue == QueueType::Spoken && may_play {
+                        return self.halt(Notice::Halted { title: self.title(), for_good: false }, world);
+                    }
                     return self.step_over(world);
                 };
                 if !self.playing {
@@ -1452,6 +1626,10 @@ impl Player {
 
     /// Goes on from the current item, which cannot play.
     fn step_over(&mut self, world: &mut dyn World) {
+        if self.now.as_ref().is_some_and(|now| now.named().chapter.is_some()) {
+            // The next chapter is no better, and the book's place would be lost.
+            return self.halt(Notice::Halted { title: self.title(), for_good: true }, world);
+        }
         self.failed += 1;
         let (title, in_a_row) = (self.title(), self.failed);
         if in_a_row >= MOST_FAILED {
@@ -1485,13 +1663,37 @@ impl Player {
         }
         let session = rules::received(session, self.session.as_ref());
         let current = session.current_entry(session.active);
+        let place = |session: &Session| session.queues.spoken.position;
+        let (theirs, ours) = (place(&session), self.session.as_ref().and_then(place));
         self.session = Some(session);
+        self.settled = Some(self.changes);
         self.note_shuffles();
+        self.tries_record_again();
         let awaited = self.is_awaited(world);
+        let is_wanted = |entry: &Entry| match self.asked.as_ref().map(|asked| &asked.what) {
+            Some(Wanted::Item(media)) => entry.item.named.media == *media,
+            _ => true,
+        };
+        let awaited = awaited && current.as_ref().is_some_and(is_wanted);
+        if !awaited && self.waits_for_item() {
+            self.gives_up(Notice::Gone, world);
+        }
         match (&mut self.now, current) {
-            (Some(now), Some(current)) if now.entry.id() == current.id() => now.entry = current,
+            (Some(now), Some(current)) if now.entry.id() == current.id() => {
+                now.entry = current;
+                if self.waits_for_item() {
+                    self.asked = None;
+                    return self.play(world);
+                }
+                self.takes_place(theirs, ours, world);
+            }
             // Only the server knew what was to play.
             (_, Some(current)) if awaited => {
+                self.over();
+                let is_same_queue = self.now.as_ref().is_some_and(|now| now.entry.queue == current.queue);
+                if is_same_queue && self.waits_for_item() {
+                    self.remember_left();
+                }
                 self.put(Some(current));
                 self.playing = self.asked.take().is_some_and(|asked| asked.plays);
                 return self.begin(world);
@@ -1521,7 +1723,8 @@ impl Player {
     /// Whether the server's current item is what a person waits for.
     fn is_awaited(&self, world: &dyn World) -> bool {
         let asked = self.asked.as_ref();
-        asked.is_some_and(|asked| asked.what == Wanted::Current && world.now() - asked.since <= ANSWER_WITHIN)
+        let is_current = |asked: &Asked| matches!(asked.what, Wanted::Current | Wanted::Item(_));
+        asked.is_some_and(|asked| is_current(asked) && world.now() - asked.since <= ANSWER_WITHIN)
     }
 
     fn next_answered(&mut self, asked: Asked, world: &mut dyn World) {
@@ -1541,8 +1744,9 @@ impl Player {
 
     /// Has the server say what this device cannot know.
     fn ask(&mut self, what: Wanted, plays: bool, world: &dyn World) {
+        let reads = what == Wanted::Next;
         self.asked = Some(Asked { what, plays, since: world.now(), looks: 0 });
-        if what == Wanted::Next {
+        if reads {
             self.effects.push(Effect::ReadSession { after: Duration::ZERO });
         }
     }
@@ -1558,12 +1762,12 @@ impl Player {
 
     fn sign_in(&mut self, kept: Option<Box<Kept>>, world: &mut dyn World) {
         self.sign_out(world);
-        let Some(Kept { session, heard, shuffles, hearing, counted }) = kept.map(|kept| *kept) else { return };
+        let Some(Kept { session, heard, shuffles, hearing, counted, whole }) = kept.map(|kept| *kept) else { return };
         self.put(session.current_entry(session.active));
         if let Some(now) = &mut self.now {
             (now.heard, now.hearing, now.counted) = (hearing.is_some(), hearing, counted);
         }
-        (self.session, self.heard, self.shuffles) = (Some(session), heard, shuffles);
+        (self.session, self.heard, self.shuffles, self.whole) = (Some(session), heard, shuffles, whole);
     }
 
     /// Lets go of everything. What was heard is logged first, for whom it was.
@@ -1599,9 +1803,12 @@ impl Player {
     }
 
     /// The first of what follows that can play, and how many before it cannot.
-    fn next(&self, world: &mut dyn World) -> Option<(usize, Entry, Sound)> {
+    fn next(&self, world: &mut dyn World) -> Option<(usize, Entry, Option<Sound>)> {
         let mut line = self.line().into_iter().enumerate();
-        line.find_map(|(at, entry)| world.sound(&entry).map(|sound| (at, entry, sound)))
+        line.find_map(|(at, entry)| {
+            let sound = self.sound(&entry, start_of(&entry), world);
+            (sound.is_some() || self.awaits(&entry)).then_some((at, entry, sound))
+        })
     }
 
     /// Goes on to what follows. False when nothing does that can play.
@@ -1634,9 +1841,8 @@ impl Player {
 
     /// Goes back to what was heard before. False when nothing is remembered that can play.
     fn go_back(&mut self, world: &mut dyn World) -> bool {
-        let Some(before) = self.heard.last().filter(|entry| world.sound(entry).is_some()).cloned() else {
-            return false;
-        };
+        let can_play = |entry: &&Entry| entry.queue == QueueType::Spoken || world.sound(entry).is_some();
+        let Some(before) = self.heard.last().filter(can_play).cloned() else { return false };
         self.say_position(true, world);
         let Some(session) = &self.session else { return false };
         let mut entry = before;
@@ -1656,16 +1862,30 @@ impl Player {
     /// Holds `to`, and has its current item for `begin` to play. The one before is remembered if it is over.
     fn go(&mut self, to: Session) {
         self.over();
-        if let Some(left) = self.now.take().filter(|left| left.heard) {
-            let current = to.queues.of(left.entry.queue).current.as_ref();
-            if current.is_none_or(|current| current.named != *left.named()) {
-                self.heard.push(Entry { start_at: 0.0, autoplay: false, ..left.entry });
-                self.heard.drain(..self.heard.len().saturating_sub(MOST_HEARD));
-            }
+        let next = to.current_entry(to.active);
+        // From chapter to chapter of a book, it is the same play.
+        let chapter = |entry: &Entry| entry.item.named.chapter.map(|_| entry.item.named.media.clone());
+        let book = self.now.as_ref().and_then(|now| chapter(&now.entry));
+        let goes_on = book.is_some() && book == next.as_ref().and_then(chapter);
+        if goes_on {
+            self.begun -= 1;
+            self.now = None;
+        } else if self.now.as_ref().is_some_and(|left| {
+            to.queues.of(left.entry.queue).current.as_ref().is_none_or(|current| current.named != *left.named())
+        }) {
+            self.remember_left();
         }
-        self.put(to.current_entry(to.active));
+        self.put(next);
         self.asked = None;
         self.hold(to);
+    }
+
+    /// Lets go of the current item, which Back goes to if it was heard.
+    fn remember_left(&mut self) {
+        let Some(left) = self.now.take().filter(|left| left.heard) else { return };
+        let start_at = if left.entry.queue == QueueType::Music { 0.0 } else { spoken::left_at(&left.entry, left.position) };
+        self.heard.push(Entry { start_at, autoplay: false, ..left.entry });
+        self.heard.drain(..self.heard.len().saturating_sub(MOST_HEARD));
     }
 
     /// Has `entry` for the current item, not yet played.
@@ -1686,30 +1906,46 @@ impl Player {
             }
             return self.effects.push(Effect::Stop);
         };
-        let Some(sound) = world.sound(&now.entry) else { return self.step_over(world) };
+        let (entry, at) = (now.entry.clone(), now.position);
+        let sound = self.sound(&entry, at, world);
+        let awaits = sound.is_none() && self.awaits(&entry);
+        let Some(now) = &mut self.now else { return };
+        if awaits {
+            now.stage = Stage::Asking;
+            return self.asks_for_it(Duration::from_millis(ANSWER_WITHIN as u64));
+        }
+        let Some(sound) = sound else { return self.step_over(world) };
         now.stage = Stage::Opening;
         now.sound = Some(sound.clone());
-        self.effects.push(Effect::Play { sound, from: now.position });
+        let from = (at - sound.begins()).max(0.0);
+        self.effects.push(Effect::Play { sound, from });
     }
 
     /// Has the engine load what follows, as long as the current item is to end in it.
     fn load_next(&mut self, world: &mut dyn World) {
         let Some(now) = self.now.as_ref().filter(|now| now.stage == Stage::Open) else { return };
-        let ends = !self.loops() && !self.stops_after && now.entry.end_at.is_none();
-        // The engine goes on into the start of a sound only.
-        let next = if ends { self.next(world) } else { None };
-        match next.filter(|(_, entry, _)| start_of(entry) == 0.0) {
+        let next = if self.waits_for_item() {
+            None
+        } else if now.entry.queue == QueueType::Spoken {
+            self.follows(world)
+        } else if self.loops() || self.stops_after {
+            None
+        } else {
+            // The engine goes on into the start of a sound only, and plays what is spoken in a way of its own.
+            let next = self.next(world).filter(|(_, e, _)| e.queue == QueueType::Music && start_of(e) == 0.0);
+            next.and_then(|(_, entry, sound)| Some((entry.item.named, sound?)))
+        };
+        match next {
             None => {
                 if self.loaded.take().is_some() {
                     self.effects.push(Effect::Unload);
                 }
             }
-            Some((_, entry, sound)) => {
-                let named = entry.item.named;
-                if self.loaded.as_ref().is_none_or(|loaded| loaded.named != named) {
+            Some((named, sound)) => {
+                if self.loaded.as_ref().is_none_or(|loaded| loaded.sound != sound) {
                     self.effects.push(Effect::Load(sound.clone()));
-                    self.loaded = Some(Loaded { named, sound });
                 }
+                self.loaded = Some(Loaded { named, sound });
             }
         }
     }
@@ -1765,13 +2001,18 @@ impl Player {
             self.effects.push(Effect::Heard { play, over: false });
         }
         let (Some(now), Some(session)) = (&mut self.now, &mut self.session) else { return };
-        if !now.heard || session.current().is_none_or(|current| current.id() != now.entry.id()) {
+        let has_news = match now.entry.queue {
+            QueueType::Music => now.heard,
+            QueueType::Spoken => std::mem::take(&mut now.unsaid),
+        };
+        if !has_news || session.current().is_none_or(|current| current.id() != now.entry.id()) {
             return;
         }
         let (item_id, ms) = (now.entry.id().to_string(), (now.position * 1000.0).round() as u64);
         let listened = std::mem::take(&mut now.untold);
         session.queues.of_mut(session.active).position = Some(Position { ms, taken_at: world.now() });
         self.log(vec![Told::Position { item_id, ms, listened, paused, back_to: None }], world);
+        self.is_told(world.now());
     }
 
     fn log(&mut self, told: Vec<Told>, world: &mut dyn World) {
@@ -1796,6 +2037,8 @@ mod tests {
 
     use super::super::line::tests::{pick, session_of, song, spoken, with_spoken};
     use super::*;
+
+    mod spoken;
 
     /// A world whose chance, ids and time are the test's.
     #[derive(Default)]
@@ -1836,7 +2079,12 @@ mod tests {
             let title = entry.item.title.as_str();
             let streamed = !self.on_phone.contains(&title);
             let path = if streamed { address(title) } else { format!("/phone/{title}") };
-            (!self.cannot_play.contains(&title)).then_some(Sound { path, gain: None, streamed })
+            (!self.cannot_play.contains(&title)).then_some(Sound { path, gain: None, streamed, part: None })
+        }
+        fn address(&mut self, media: &Media, track: &Track) -> Option<String> {
+            let title = media.id.trim_start_matches("song");
+            let at = if track.offset > 0.0 { format!("@{}", track.offset) } else { String::new() };
+            (!self.cannot_play.contains(&title)).then(|| address(&format!("{title}{at}")))
         }
     }
 
@@ -1856,6 +2104,8 @@ mod tests {
         plays: Vec<Play>,
         /// The song that plays, as if it were left now.
         hearing: Option<Play>,
+        /// Leaves out the reads for Autoplay's picks.
+        is_brief: bool,
     }
 
     impl Bench {
@@ -1895,6 +2145,7 @@ mod tests {
                     Effect::Seek(to) => format!("seek {to}"),
                     Effect::Stop => "stop".into(),
                     Effect::Loop(on) => format!("loop {on}"),
+                    Effect::Plan(media) => format!("plan {}", media.key()),
                     Effect::ReadSession { after } => format!("read in {}", after.as_secs()),
                     Effect::Wake { after, .. } => format!("wake in {}", after.as_secs()),
                     Effect::Log(commands) => {
@@ -1913,6 +2164,7 @@ mod tests {
                     }
                 });
             }
+            done.retain(|what| !self.is_brief || what != "read in 4");
             done
         }
 
@@ -2582,6 +2834,8 @@ mod tests {
                 media: Some(Media { source: "jellyfin".into(), id: "album1".into() }),
                 list: None,
                 at: Some(2),
+                sort: None,
+                unplayed: None,
             };
             let refs = vec![Added { media: playing.media, item_id: Some(playing.item_id) }];
             let shuffle = None;
@@ -3115,7 +3369,7 @@ mod tests {
                 "heard": [row("a", json!(null))],
                 "following": [row("b", json!(1)), row("a", json!(2))],
                 "shuffle": false, "repeat": "queue", "stopsAfterThis": false,
-                "playing": true, "loading": true, "position": 0.0,
+                "playing": true, "loading": true, "position": 0.0, "whole": null, "ends": null,
                 "notice": { "kind": "skipped", "title": "b", "inARow": 1 },
             })
         );
@@ -3144,6 +3398,26 @@ mod tests {
             read(json!({ "type": "playList", "from": 0, "songs": [song] })),
             play_list(list(&["x"]), 0)
         );
+        let show = Media { source: "abs".into(), id: "show".into() };
+        let sort = Some("newest".into());
+        let of = Of { kind: OfKind::Show, media: Some(show), list: None, at: None, sort, unplayed: Some(true) };
+        let media = Media { source: "abs".into(), id: "one".into() };
+        assert_eq!(
+            read(json!({
+                "type": "playItem", "ref": { "source": "abs", "id": "one" }, "from": 12.5,
+                "of": { "kind": "show", "ref": { "source": "abs", "id": "show" }, "sort": "newest", "unplayed": true },
+            })),
+            Tap::PlayItem { media, from: Some(12.5), of: Some(of) }
+        );
+        let chapters = vec![Chapter { title: "one".into(), start: 0.0, end: 9.5 }];
+        assert_eq!(
+            read(json!({
+                "type": "queueItem", "how": "end", "item": song,
+                "chapters": [{ "title": "one", "start": 0, "end": 9.5 }],
+            })),
+            Tap::QueueItem { item: listed("x"), chapters, how: How::End }
+        );
+        assert_eq!(read(json!({ "type": "skip", "by": -15 })), Tap::Skip { by: -15.0 });
     }
 
     #[test]

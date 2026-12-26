@@ -1,0 +1,558 @@
+//! Books and podcasts in the player.
+
+use super::super::super::line::Chapter;
+use super::*;
+
+/// A book of two files, 100 and 80 seconds long, and four chapters. The second one ends with the first file, and the
+/// fourth begins in the middle of the second.
+fn book() -> Whole {
+    let track = |offset: f64, duration: f64| Track {
+        url: format!("/api/media/abs:book/tracks/{offset}"),
+        mime: "audio/mpeg".into(),
+        duration,
+        offset,
+        title: None,
+        sub: None,
+    };
+    let chapter = |title: &str, start: f64, end: f64| Chapter { title: title.into(), start, end };
+    Whole {
+        media: Media { source: "abs".into(), id: "book".into() },
+        title: "Tale".into(),
+        by: Some("Ann".into()),
+        art: None,
+        youtube: None,
+        tracks: vec![track(0.0, 100.0), track(100.0, 80.0)],
+        chapters: vec![
+            chapter("one", 0.0, 40.0),
+            chapter("two", 40.0, 100.0),
+            chapter("three", 100.0, 150.0),
+            chapter("four", 150.0, 180.0),
+        ],
+    }
+}
+
+fn chapter(n: usize) -> Entry {
+    book().entry(n, format!("c{n}")).unwrap()
+}
+
+/// The book is on its chapter `n`, `at` seconds in, and `next` plays after it, and then its other chapters.
+fn on_chapter(n: usize, at: f64, next: Vec<Entry>) -> Session {
+    let rest: Vec<Entry> = (n + 1..4).map(chapter).collect();
+    let all = [next, rest].concat();
+    let current = Entry { start_at: at, ..chapter(n) };
+    let mut session = with_spoken(session_of(None, vec![], all.clone()), Some(current), all);
+    session.active = QueueType::Spoken;
+    session.queues.spoken.position = Some(Position { ms: (at * 1000.0) as u64, taken_at: 0 });
+    session
+}
+
+fn episode(title: &str) -> Entry {
+    spoken(title)
+}
+
+/// `Bench::with`, brief.
+fn begun(session: Session) -> Bench {
+    Bench { is_brief: true, ..Bench::with(session) }
+}
+
+/// A song plays, with `queued` after it.
+fn singing(queued: &[&str]) -> Bench {
+    Bench { is_brief: true, ..Bench::plays(queue_with(queued, &[])) }
+}
+
+impl Bench {
+    /// The book plays from `at`, on its chapter `n`, planned.
+    fn reads(n: usize, at: f64, next: Vec<Entry>) -> Bench {
+        let mut bench = begun(on_chapter(n, at, next));
+        bench.taps(Tap::Play);
+        bench.is_in(at);
+        bench.is_planned();
+        bench
+    }
+
+    fn is_planned(&mut self) {
+        let plan = Planned::Whole(Box::new(book()));
+        self.does(Event::Planned { media: book().media, plan });
+    }
+
+    /// The engine plays the book, `at` seconds from its start.
+    fn is_in(&mut self, at: f64) -> Vec<String> {
+        let (file, from) = if at < 100.0 { ("book", 0.0) } else { ("book@100", 100.0) };
+        self.world.now += 1000;
+        self.does(Event::Position { path: address(file), at: at - from, listened: 1.0 })
+    }
+
+    fn at(&self) -> f64 {
+        self.shown.as_ref().unwrap().position
+    }
+
+    fn skips(&mut self, by: f64) -> Vec<String> {
+        self.taps(Tap::Skip { by })
+    }
+
+    fn places(&self) -> Vec<(u64, bool)> {
+        let told = self.told.iter();
+        told.filter_map(|t| if let Told::Position { ms, back_to, .. } = t { Some((*ms, back_to.is_some())) } else { None })
+            .collect()
+    }
+}
+
+// ── From chapter to chapter ─────────────────────────────────────────────────
+
+#[test]
+fn a_book_plays_from_where_the_person_is_in_it() {
+    let mut bench = begun(on_chapter(1, 72.5, vec![]));
+    assert_eq!(bench.taps(Tap::Play), ["play book from 72.5"]);
+    let mut bench = begun(on_chapter(3, 160.0, vec![]));
+    assert_eq!(bench.taps(Tap::Play), ["play book@100 from 60"]);
+}
+
+#[test]
+fn a_chapter_ends_in_the_middle_of_a_file_and_the_engine_hears_nothing_of_it() {
+    let mut bench = Bench::reads(0, 38.0, vec![]);
+    let begun = bench.shown.as_ref().unwrap().begun;
+    assert_eq!(bench.is_in(39.9), [""; 0]);
+    assert_eq!(bench.is_in(40.05), [""; 0]);
+    assert_eq!((bench.now(), bench.state(), bench.at()), ("two", (true, false), 40.05));
+    assert_eq!(bench.told(), ["c0 at 40000, 3 heard, paused", "started book"]);
+    assert_eq!(bench.shown.as_ref().unwrap().begun, begun);
+    // Its place is told on.
+    bench.taps(Tap::Pause);
+    assert_eq!(bench.told(), [""; 0]);
+    bench.taps(Tap::Play);
+    bench.is_in(41.0);
+    bench.taps(Tap::Pause);
+    assert_eq!(bench.told(), ["c1 at 41000, 1 heard, paused"]);
+}
+
+#[test]
+fn the_next_file_of_a_book_is_ready_before_this_one_ends() {
+    let mut bench = begun(on_chapter(0, 38.0, vec![]));
+    bench.taps(Tap::Play);
+    // Over the chapter that ends with the file.
+    assert_eq!(bench.is_in(38.0), ["plan abs:book", "load book@100"]);
+    bench.is_in(40.0);
+    bench.is_in(99.9);
+    assert_eq!(bench.advances("book@100"), ["load nothing"; 0]);
+    assert_eq!((bench.now(), bench.at()), ("three", 100.0));
+    assert_eq!(bench.told(), ["c1 at 100000, 1 heard, paused", "started book"]);
+    assert_eq!(bench.is_in(101.0), [""; 0]);
+    assert_eq!(bench.at(), 100.0);
+}
+
+#[test]
+fn a_file_that_had_not_been_ready_is_begun_as_the_one_before_ends() {
+    let mut bench = Bench::reads(1, 90.0, vec![]);
+    bench.player.loaded = None;
+    bench.is_in(99.8);
+    assert_eq!(bench.does(Event::Finished)[0], "play book@100 from 0");
+    assert_eq!(bench.now(), "three");
+}
+
+#[test]
+fn a_chapter_goes_on_into_the_next_file() {
+    let mut whole = book();
+    whole.chapters[1].end = 120.0;
+    whole.chapters[2].start = 120.0;
+    let mut session = on_chapter(1, 90.0, vec![]);
+    let long = whole.entry(1, "c1".into()).unwrap();
+    session.currents.spoken = Some(Entry { start_at: 90.0, ..long });
+    let mut bench = begun(session);
+    bench.taps(Tap::Play);
+    assert_eq!(bench.is_in(90.0), ["plan abs:book", "load book@100"]);
+    bench.is_in(99.9);
+    bench.advances("book@100");
+    assert_eq!((bench.now(), bench.told()), ("two", vec![]));
+    bench.is_in(110.0);
+    bench.taps(Tap::Pause);
+    assert_eq!(bench.places(), [(110_000, false)]);
+}
+
+#[test]
+fn what_was_put_next_plays_after_the_chapter() {
+    let mut bench = Bench::reads(0, 38.0, vec![episode("talk")]);
+    assert_eq!(bench.is_in(40.0), ["play talk from 0"]);
+    assert_eq!(bench.told(), ["c0 at 40000, 2 heard, paused", "started talk"]);
+    // Then the book goes on where the next chapter begins.
+    bench.hears("talk", 59.0);
+    bench.does(Event::Finished);
+    assert_eq!((bench.now(), bench.at()), ("two", 40.0));
+}
+
+#[test]
+fn a_song_is_not_made_ready_behind_a_book_nor_the_other_way_round() {
+    let mut session = on_chapter(3, 175.0, vec![]);
+    session.upcoming = vec![song("b")];
+    session.queues.music.user = vec![song("b").item];
+    let mut bench = Bench::reads(3, 175.0, vec![]);
+    bench.answers(session);
+    assert_eq!(bench.is_in(179.0), [""; 0]);
+    let mut session = queue_with(&[], &[]);
+    session.upcoming = vec![episode("talk")];
+    session.queues.spoken.user = vec![Item { called: true, ..episode("talk").item }];
+    let mut bench = begun(session);
+    bench.taps(Tap::Play);
+    assert_eq!(bench.hears("a", 1.0), [""; 0]);
+    assert_eq!(bench.does(Event::Finished), ["play talk from 0"]);
+}
+
+#[test]
+fn the_player_stops_after_a_chapter_in_the_middle_of_a_file() {
+    let mut bench = Bench::reads(0, 38.0, vec![]);
+    bench.taps(Tap::StopAfterThis { on: true });
+    assert_eq!(bench.is_in(40.0), ["stop"]);
+    assert_eq!((bench.now(), bench.state(), bench.at()), ("two", (false, false), 40.0));
+    assert_eq!(bench.taps(Tap::Play), ["play book from 40"]);
+}
+
+#[test]
+fn a_book_at_its_end_counts_as_heard_to_the_end_and_play_starts_it_again() {
+    let mut bench = Bench::reads(3, 170.0, vec![]);
+    bench.is_in(179.8);
+    bench.does(Event::Finished);
+    assert_eq!(bench.places(), [(180_000, false)]);
+    assert!(!bench.state().0);
+    assert_eq!(bench.taps(Tap::Play), ["play book from 0"]);
+    assert_eq!((bench.now(), bench.at()), ("one", 0.0));
+}
+
+#[test]
+fn a_file_that_broke_off_plays_on_from_there_once() {
+    let mut bench = Bench::reads(1, 50.0, vec![]);
+    assert_eq!(bench.does(Event::Finished), ["play book from 50"]);
+    bench.is_in(50.2);
+    // The file is only that long.
+    assert_eq!(bench.does(Event::Finished)[0], "play book@100 from 0");
+}
+
+// ── Seeking ─────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_seek_goes_anywhere_in_the_book() {
+    let mut bench = Bench::reads(1, 50.0, vec![]);
+    assert_eq!(bench.taps(Tap::Seek { to: 60.0 }), ["seek 60"]);
+    assert_eq!(bench.told(), ["c1 at 60000, 1 heard"]);
+    // On over a chapter in another file.
+    assert_eq!(bench.taps(Tap::Seek { to: 160.0 }), ["play book@100 from 60"]);
+    assert_eq!((bench.now(), bench.at()), ("four", 160.0));
+    assert_eq!(bench.told(), ["started book", "c3 at 160000, 0 heard"]);
+    assert_eq!(bench.next(), [""; 0]);
+    bench.is_in(160.0);
+    // Back over two. It is no play, and they wait again.
+    assert_eq!(bench.taps(Tap::Seek { to: 50.0 }), ["play book from 50"]);
+    assert_eq!((bench.now(), bench.at(), bench.next()), ("two", 50.0, vec!["three", "four"]));
+    assert_eq!(bench.places(), [(160_000, false), (50_000, true), (50_000, false)]);
+    let Told::Position { item_id, back_to: Some(id), .. } = &bench.told[1] else { panic!() };
+    assert_eq!(item_id, "c3");
+    assert!(matches!(&bench.told[2], Told::Position { item_id, .. } if item_id == id));
+    // Within the file, the engine only seeks.
+    bench.is_in(50.0);
+    assert_eq!(bench.taps(Tap::Seek { to: 10.0 }), ["seek 10"]);
+    assert_eq!((bench.now(), bench.next()), ("one", vec!["two", "three", "four"]));
+}
+
+#[test]
+fn a_seek_over_what_was_put_next_leaves_it_queued() {
+    let mut session = on_chapter(0, 30.0, vec![episode("talk")]);
+    session.style = Style::Auralis;
+    let mut bench = begun(session);
+    bench.taps(Tap::Play);
+    bench.is_in(30.0);
+    bench.is_planned();
+    assert_eq!(bench.taps(Tap::Seek { to: 60.0 }), ["seek 60", "load talk"]);
+    assert!(matches!(&bench.told[1], Told::Add { how: How::Now, from: Some(60_000), .. }));
+    assert_eq!(bench.now(), "two");
+    assert_eq!(bench.next(), ["talk", "three", "four"]);
+}
+
+#[test]
+fn quick_skips_add_up_while_the_engine_seeks() {
+    let mut bench = Bench::reads(1, 45.0, vec![]);
+    assert_eq!(bench.skips(30.0), ["seek 75"]);
+    // The engine still says where it was.
+    bench.is_in(45.5);
+    assert_eq!(bench.skips(-15.0), ["seek 60"]);
+    bench.is_in(60.2);
+    assert_eq!(bench.skips(30.0), ["seek 90.2"]);
+    // Neither end is gone past.
+    bench.skips(1000.0);
+    assert_eq!(bench.at(), 179.0);
+    bench.skips(-1000.0);
+    assert_eq!((bench.at(), bench.now()), (0.0, "one"));
+}
+
+#[test]
+fn a_paused_book_stays_paused_over_a_seek() {
+    let mut bench = Bench::reads(1, 50.0, vec![]);
+    bench.taps(Tap::Pause);
+    assert_eq!(bench.taps(Tap::Seek { to: 160.0 }), ["stop"]);
+    assert_eq!((bench.state(), bench.at()), ((false, false), 160.0));
+    assert_eq!(bench.told(), ["started book", "c3 at 160000, 0 heard, paused"]);
+    assert_eq!(bench.taps(Tap::Play), ["play book@100 from 60"]);
+}
+
+#[test]
+fn next_and_back_go_by_chapters() {
+    let mut bench = Bench::reads(1, 60.0, vec![]);
+    assert_eq!(bench.taps(Tap::Back), ["seek 40"]);
+    assert_eq!(bench.taps(Tap::Back), ["seek 0"]);
+    assert_eq!(bench.now(), "one");
+    bench.is_in(0.0);
+    assert_eq!(bench.taps(Tap::Next)[0], "play book from 40");
+    assert_eq!(bench.now(), "two");
+}
+
+#[test]
+fn before_its_plan_a_book_is_only_its_chapter() {
+    let mut bench = begun(on_chapter(1, 50.0, vec![]));
+    bench.taps(Tap::Play);
+    bench.is_in(50.0);
+    bench.taps(Tap::Seek { to: 10.0 });
+    assert_eq!(bench.at(), 40.0);
+    bench.taps(Tap::Seek { to: 150.0 });
+    assert_eq!((bench.now(), bench.at()), ("two", 99.0));
+}
+
+// ── What a person chooses ───────────────────────────────────────────────────
+
+fn play_item(id: &str, from: Option<f64>) -> Tap {
+    let source = if id == "book" { "abs" } else { "jellyfin" };
+    Tap::PlayItem { media: Media { source: source.into(), id: id.into() }, from, of: None }
+}
+
+#[test]
+fn an_episode_plays_once_the_server_has_said_where_and_music_sounds_until_then() {
+    let mut bench = singing(&["b", "c"]);
+    bench.hears("a", 20.0);
+    assert_eq!(bench.taps(play_item("songtalk", None)), ["wake in 30", "unload"]);
+    assert_eq!(bench.told(), ["a at 20000, 2 heard", "add 1 now"]);
+    assert_eq!(bench.state(), (true, true));
+    let mut session = with_spoken(queue_with(&["b"], &[]), Some(Entry { start_at: 30.0, ..episode("talk") }), vec![]);
+    session.active = QueueType::Spoken;
+    session.queues.music.position = Some(Position { ms: 20_000, taken_at: 0 });
+    assert_eq!(bench.answers(session), ["play talk from 30"]);
+    bench.hears("talk", 31.0);
+    // The song waits with its place.
+    assert_eq!(bench.taps(Tap::Switch { queue: QueueType::Music }), ["play a from 20"]);
+    assert_eq!(bench.told()[1], "switch");
+    bench.hears("a", 21.0);
+    // And so does the episode, which needs no word of the server now.
+    assert_eq!(bench.taps(play_item("songtalk", None)), ["play talk from 31"]);
+}
+
+#[test]
+fn a_song_that_ends_first_waits_for_what_was_chosen() {
+    let mut bench = singing(&["b", "c"]);
+    bench.taps(play_item("songtalk", None));
+    assert_eq!(bench.does(Event::Finished), ["stop"]);
+    let mut session = with_spoken(queue_with(&["b"], &[]), Some(episode("talk")), vec![]);
+    session.active = QueueType::Spoken;
+    assert_eq!(bench.answers(session), ["play talk from 0"]);
+}
+
+#[test]
+fn what_cannot_be_asked_for_is_given_up_and_the_music_goes_on() {
+    let mut bench = singing(&["b", "c"]);
+    bench.taps(play_item("songtalk", None));
+    assert_eq!(bench.does(Event::Unreached), ["load b"]);
+    assert_eq!((bench.notice(), bench.state()), (Some(Notice::Unreached), (true, false)));
+    // The server goes there later, and is told what plays.
+    let mut session = with_spoken(queue_with(&["b"], &[]), Some(episode("talk")), vec![]);
+    session.active = QueueType::Spoken;
+    bench.answers(session);
+    assert_eq!((bench.now(), bench.state(), bench.told()), ("a", (true, false), vec!["started a".to_string()]));
+    // One that the song ended before goes on with the next.
+    let mut bench = singing(&["b", "c"]);
+    bench.taps(play_item("songtalk", None));
+    bench.does(Event::Finished);
+    bench.world.now += 30_000;
+    assert_eq!(bench.wakes(), ["play b from 0"]);
+}
+
+#[test]
+fn an_episode_that_is_gone_is_said_to_be() {
+    let mut bench = singing(&["b", "c"]);
+    bench.taps(play_item("songtalk", None));
+    bench.answers(queue_with(&["b"], &[]));
+    assert_eq!((bench.notice(), bench.now(), bench.state()), (Some(Notice::Gone), "a", (true, false)));
+}
+
+#[test]
+fn a_chapter_of_the_book_that_plays_is_a_seek() {
+    let mut bench = Bench::reads(1, 50.0, vec![]);
+    assert_eq!(bench.taps(play_item("book", Some(150.0))), ["play book@100 from 50"]);
+    assert_eq!(bench.told(), ["c1 at 50000, 1 heard, paused", "started book", "c3 at 150000, 0 heard"]);
+}
+
+#[test]
+fn an_episode_put_last_waits_and_plays_once_the_server_has_said_how() {
+    let mut bench = singing(&[]);
+    let item = listed("talk");
+    bench.taps(Tap::QueueItem { item, chapters: vec![], how: How::End });
+    assert_eq!((bench.told(), bench.next()), (vec!["add 1 end".to_string()], vec!["talk"]));
+    // Its place is not known here, so it is not begun at its start.
+    assert_eq!(bench.does(Event::Finished), ["stop", "read in 0", "wake in 30"]);
+    assert_eq!((bench.now(), bench.state()), ("talk", (true, true)));
+    let current = Entry { item: Item { ..bench.player.now.as_ref().unwrap().entry.item.clone() }, start_at: 30.0, ..episode("talk") };
+    let mut session = with_spoken(session_of(None, vec![], vec![]), Some(current), vec![]);
+    session.active = QueueType::Spoken;
+    session.queues.spoken.position = Some(Position { ms: 30_000, taken_at: 0 });
+    assert_eq!(bench.answers(session), ["play talk from 30"]);
+}
+
+#[test]
+fn a_book_put_next_goes_in_with_all_its_chapters() {
+    let mut bench = singing(&["b"]);
+    let Whole { media, title, by: sub, chapters, .. } = book();
+    let item = Song { media, title, sub, duration: Some(180.0), art: None };
+    bench.taps(Tap::QueueItem { item, chapters, how: How::Next });
+    assert_eq!(bench.told(), ["add 1 next"]);
+    assert!(bench.next().windows(4).any(|w| w == ["one", "two", "three", "four"]), "{:?}", bench.next());
+}
+
+// ── Its place ───────────────────────────────────────────────────────────────
+
+/// The app starts again.
+fn restarted(bench: &Bench, after: i64) -> Bench {
+    let kept = serde_json::to_string(&bench.player.kept(&bench.world).unwrap()).unwrap();
+    let mut again = Bench { is_brief: true, ..Bench::default() };
+    again.world.now = bench.world.now + after;
+    again.does(Event::SignedIn { kept: Some(serde_json::from_str(&kept).unwrap()) });
+    again
+}
+
+fn elsewhere(at: f64, taken_at: i64) -> Session {
+    let mut session = on_chapter(1, at, vec![]);
+    session.queues.spoken.position.as_mut().unwrap().taken_at = taken_at;
+    session
+}
+
+#[test]
+fn after_a_restart_the_server_is_asked_where_the_person_is() {
+    let mut bench = Bench::reads(1, 50.0, vec![]);
+    bench.taps(Tap::Pause);
+    let mut again = restarted(&bench, 1000);
+    assert_eq!(again.taps(Tap::Play), ["stop", "read in 0", "wake in 2"]);
+    assert_eq!(again.state(), (true, true));
+    assert_eq!(again.answers(elsewhere(80.0, again.world.now)), ["play book from 80"]);
+    // Without an answer it plays from where it was here.
+    let mut again = restarted(&bench, 1000);
+    again.taps(Tap::Play);
+    assert_eq!(again.wakes(), ["play book from 50"]);
+    let mut again = restarted(&bench, 1000);
+    again.taps(Tap::Play);
+    assert_eq!(again.does(Event::Unreached), ["play book from 50"]);
+    // The page can seek all over it at once.
+    assert_eq!(again.shown.as_ref().unwrap().whole.as_ref().unwrap().length, 180.0);
+}
+
+#[test]
+fn a_place_the_server_has_not_heard_of_is_not_lost() {
+    let mut bench = Bench::reads(1, 50.0, vec![]);
+    bench.taps(Tap::Pause);
+    bench.taps(Tap::Play);
+    bench.is_in(55.0);
+    // It died there.
+    let mut again = restarted(&bench, 1000);
+    assert_eq!(again.answers(elsewhere(50.0, 1)), [""; 0]);
+    assert_eq!(again.taps(Tap::Play), ["play book from 55"]);
+}
+
+#[test]
+fn after_a_long_pause_the_server_is_asked_too() {
+    let mut bench = Bench::reads(1, 50.0, vec![]);
+    bench.taps(Tap::Pause);
+    bench.world.now += 30_000;
+    assert_eq!(bench.taps(Tap::Play), ["resume"]);
+    bench.is_in(50.5);
+    bench.taps(Tap::Pause);
+    bench.world.now += 100_000;
+    assert_eq!(bench.taps(Tap::Play), ["stop", "read in 0", "wake in 2"]);
+    assert_eq!(bench.answers(elsewhere(50.5, 1)), ["play book from 50.5"]);
+}
+
+#[test]
+fn no_answer_moves_a_book_that_plays() {
+    let mut bench = Bench::reads(1, 50.0, vec![]);
+    bench.world.now += 1000;
+    assert_eq!(bench.answers(elsewhere(80.0, bench.world.now + 5)), [""; 0]);
+    assert_eq!(bench.at(), 50.0);
+    // Paused, it is where it was left last.
+    bench.taps(Tap::Pause);
+    bench.answers(elsewhere(80.0, bench.world.now + 5));
+    assert_eq!(bench.at(), 80.0);
+}
+
+#[test]
+fn a_place_only_shown_is_not_told() {
+    let mut bench = begun(on_chapter(1, 50.0, vec![]));
+    bench.taps(Tap::Switch { queue: QueueType::Music });
+    assert_eq!(bench.told(), ["switch"]);
+}
+
+#[test]
+fn a_stream_that_fails_is_tried_for_long_and_then_waits_with_its_place() {
+    let mut bench = Bench::reads(1, 50.0, vec![]);
+    for wait in ["wake in 2", "wake in 11", "wake in 30", "wake in 60"] {
+        assert_eq!(bench.fails("book", "timed out"), ["stop", wait]);
+        assert_eq!(bench.wakes(), ["play book from 50"]);
+    }
+    bench.fails("book", "timed out");
+    let halted = |title: &str, for_good| Some(Notice::Halted { title: title.into(), for_good });
+    assert_eq!((bench.notice(), bench.at(), bench.now()), (halted("two", false), 50.0, "two"));
+    // One that cannot be decoded is not left for a chapter that cannot either.
+    assert_eq!(bench.taps(Tap::Play)[0], "play book from 50");
+    bench.fails("book", "No audio track found");
+    assert_eq!((bench.notice(), bench.now()), (halted("two", true), "two"));
+    // An episode is, for the next.
+    let mut session = with_spoken(session_of(None, vec![], vec![episode("next")]), Some(episode("talk")), vec![episode("next")]);
+    session.active = QueueType::Spoken;
+    let mut bench = begun(session);
+    bench.taps(Tap::Play);
+    assert_eq!(bench.fails("talk", "No audio track found"), ["stop", "play next from 0"]);
+}
+
+// ── Its record ──────────────────────────────────────────────────────────────
+
+#[test]
+fn a_listen_has_one_record() {
+    let mut bench = begun(on_chapter(0, 30.0, vec![]));
+    bench.taps(Tap::Play);
+    assert!(bench.is_in(30.0).contains(&"plan abs:book".to_string()));
+    bench.does(Event::Planned { media: book().media, plan: Planned::Unreached });
+    assert_eq!(bench.is_in(31.0), [""; 0]);
+    // Asked for again once the server answers.
+    bench.answers(on_chapter(0, 30.0, vec![]));
+    assert_eq!(bench.is_in(32.0), ["plan abs:book"]);
+    bench.is_planned();
+    bench.is_in(41.0);
+    assert_eq!(bench.is_in(42.0), [""; 0]);
+    bench.taps(Tap::Pause);
+    bench.world.now += 51 * 60 * 1000;
+    bench.taps(Tap::Play);
+    bench.wakes();
+    assert_eq!(bench.is_in(42.0)[0], "plan abs:book");
+}
+
+#[test]
+fn a_book_is_shown_whole() {
+    let bench = Bench::reads(1, 50.0, vec![]);
+    let sign = bench.player.sign().unwrap();
+    assert_eq!((sign.title.as_str(), sign.artist.as_deref()), ("Tale", Some("two")));
+    assert_eq!((sign.duration, sign.position, sign.skips_by_time), (Some(180.0), 50.0, true));
+    let shown = bench.shown.as_ref().unwrap();
+    let whole = shown.whole.as_ref().unwrap();
+    assert_eq!((whole.length, whole.chapters.len(), shown.ends), (180.0, 4, Some(100.0)));
+}
+
+#[test]
+fn back_from_an_episode_goes_to_where_the_one_before_was_left() {
+    let mut session = with_spoken(session_of(None, vec![], vec![episode("next")]), Some(episode("talk")), vec![episode("next")]);
+    session.active = QueueType::Spoken;
+    let mut bench = begun(session);
+    bench.taps(Tap::Play);
+    bench.hears("talk", 20.0);
+    bench.taps(Tap::Next);
+    bench.hears("next", 1.0);
+    assert_eq!(bench.taps(Tap::Back)[0], "play talk from 20");
+}

@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -68,7 +68,7 @@ struct Saved {
     library: Option<String>,
     /// Whether the server may not hear of the songs played.
     songs_private: bool,
-    /// Whether music plays from the person's queue on the server. Set by hand while that is being built.
+    /// Whether what plays comes from the person's queue on the server. Set by hand while that is being built.
     server_queue: bool,
 }
 
@@ -78,12 +78,12 @@ impl Saved {
         self.token.is_some() && !self.songs_private
     }
 
-    /// Whether there is a queue on the server for the person, if music may play from it.
+    /// Whether there is a queue on the server for the person, if this app may play from it.
     fn has_queue(&self) -> bool {
         self.server_queue && self.token.is_some()
     }
 
-    /// Whether Auralis has the queue of music.
+    /// Whether Auralis has the queue.
     fn owns_queue(&self) -> bool {
         self.server_queue && self.learns()
     }
@@ -111,6 +111,9 @@ pub(crate) struct Auralis {
     queue_plays: RwLock<bool>,
     loudness: Mutex<outside::Loudness>,
     desk: remote::Desk,
+    manner: Mutex<outside::Manner>,
+    /// Whether that queue has the engine play as books and podcasts do.
+    plays_spoken: AtomicBool,
 }
 
 /// How loud the engine was told to be, as the bits of a number.
@@ -130,7 +133,7 @@ pub struct Status {
     signed_in: bool,
     username: Option<String>,
     learns: bool,
-    /// Whether Auralis has the queue of music.
+    /// Whether Auralis has the queue.
     owns_queue: bool,
     /// Whether it may, as `server_queue` has it.
     server_queue: bool,
@@ -335,6 +338,8 @@ pub fn start(app: &AppHandle) {
         queue_plays: RwLock::new(saved.owns_queue()),
         loudness: Mutex::default(),
         desk: remote::Desk::default(),
+        manner: Mutex::default(),
+        plays_spoken: AtomicBool::new(false),
         app: app.clone(),
         file,
         saved: Mutex::new(saved),
@@ -814,6 +819,13 @@ pub fn engine_crashed(message: String) {
     engine_says(&crate::audio::AudioEvent::Error { message });
 }
 
+/// Songs are to fade into each other over so many seconds. How many it is for what plays now.
+pub fn crossfade_is(seconds: u32) -> u32 {
+    let Some(me) = AURALIS.get() else { return seconds };
+    me.manner.lock().unwrap().crossfade = seconds;
+    if me.plays_spoken.load(Relaxed) { 0 } else { seconds }
+}
+
 pub fn volume_is(volume: f32) {
     VOLUME.store(volume.to_bits(), Relaxed);
 }
@@ -867,7 +879,7 @@ pub fn auralis_elsewhere(on: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether music may play from Auralis's queue, now or later.
+/// Whether Auralis's queue may play, now or later.
 pub fn has_queue() -> bool {
     AURALIS.get().is_some_and(|me| me.saved.lock().unwrap().server_queue)
 }

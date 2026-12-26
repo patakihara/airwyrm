@@ -944,6 +944,54 @@ pub fn gone_back(session: &Session, entry: Entry) -> Session {
     turn.done()
 }
 
+/// The book that plays gone back to an earlier chapter, `ms` from the book's start. `chapters` are that one, under its
+/// new id, and all after it up to the one it leaves. Those wait after it again, but for one that is queued still. A seek
+/// is no play, so nothing is heard or passed over by it. None when no such chapter plays.
+pub fn went_back(session: &Session, mut chapters: Vec<Entry>, ms: u64, now: i64) -> Option<Session> {
+    let mut turn = Turn::of(session);
+    let is_youtube = turn.s.style == Style::Youtube;
+    let lowest = lowest_walk(&turn.s);
+    let queue = turn.s.active;
+    let left = turn.q(queue).current.clone()?;
+    let last = chapters.pop().filter(|last| last.item.is_same(&left) && !chapters.is_empty())?;
+    let target = chapters.remove(0);
+    let q = turn.q(queue);
+    let whole = q.group_of(&left).cloned();
+    let is_queued = |entry: &Entry| {
+        let its = |item: &Item| item.group.is_none() || item.group == left.group;
+        whole.is_some() && q.rest().any(|item| its(item) && item.named.again.is_none() && item.is_same(&entry.item))
+    };
+    chapters.retain(|entry| !is_queued(entry));
+    let of_it = |item: &Item| Item { group: left.group.clone(), ..item.clone() };
+    let mut waiting: Vec<Item> = chapters.iter().map(|entry| of_it(&entry.item)).collect();
+    let named = Named { again: None, ..left.named.clone() };
+    waiting.push(Item { asked: None, called: false, paused: false, back: false, known: Known::default(), named, ..left.clone() });
+    // Cleared, it plays from nothing till there is more of the book again.
+    if let Some(Group { id: group, from, .. }) = whole.filter(|_| q.context.is_none() && !is_youtube) {
+        q.context = Some(Context { group, from, items: vec![] });
+    }
+    let is_from = |context: &Context| match &left.group {
+        Some(group) => *group == context.group,
+        None => context.items.iter().any(|item| item.follows(&left)),
+    };
+    if let Some(lowest) = lowest {
+        q.put_in(List::User, 0, ahead_of_walk(waiting, lowest));
+    } else if !is_youtube && q.context.as_ref().is_some_and(is_from) {
+        q.put_in(List::Context, 0, waiting);
+    } else {
+        let at = q.user.iter().position(|item| item.known.walk.is_none()).unwrap_or(q.user.len());
+        q.put_in(List::User, at, waiting);
+    }
+    q.current = Some(of_it(&target.item));
+    q.position = Some(Position { ms, taken_at: now });
+    for entry in chapters.into_iter().chain([target]) {
+        turn.known.insert(entry.id().to_string(), entry);
+    }
+    // It was in the middle of the one it left, which plays from its start when its turn comes.
+    turn.known.insert(left.id().to_string(), last);
+    Some(turn.done())
+}
+
 /// Takes out the entries `ids`. A current item stays. None when no queue shows any of them.
 pub fn removed(session: &Session, ids: &[String]) -> Option<Session> {
     let gone: HashSet<&str> = ids.iter().map(String::as_str).collect();

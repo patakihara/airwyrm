@@ -659,7 +659,7 @@ pub fn audio_set_crossfade_seconds(
     state: State<'_, PlaybackStateSync>,
 ) -> Result<(), String> {
     let secs = seconds.max(0.0).round() as u32;
-    state.send(AudioCommand::SetCrossfadeSeconds(secs))
+    state.send(AudioCommand::SetCrossfadeSeconds(crate::auralis::crossfade_is(secs)))
 }
 
 #[tauri::command]

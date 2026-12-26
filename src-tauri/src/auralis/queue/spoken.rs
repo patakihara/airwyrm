@@ -1,0 +1,513 @@
+//! What is the player's own of books and podcasts. Every time of theirs is in seconds from the start of the whole book
+//! or episode, whichever of its files plays and whichever chapter is current.
+//!
+//! A chapter is an entry of the queue that ends in the middle of a file, or lies across several. The next one of the
+//! same book takes over where it ends, and the engine hears nothing of that.
+
+use super::*;
+use super::super::line::{Track, Whole};
+
+/// The part of a book or an episode that one file is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Part {
+    pub from: f64,
+    pub to: f64,
+}
+
+/// How far the end of a chapter may miss that of its file, or a file's length what the engine makes of it.
+const ROUNDING: f64 = 0.05;
+/// A chapter that ends this close to the end of its file ends with it.
+const TAIL: f64 = 0.3;
+/// A file that ends this much too early broke off.
+const BROKE_OFF: f64 = 30.0;
+/// A stream is not left as soon as a song's is, as there is a place in it to keep.
+const TRY_AGAIN_SPOKEN: [Duration; 4] =
+    [Duration::from_secs(2), Duration::from_secs(11), Duration::from_secs(30), Duration::from_secs(60)];
+/// With its place last known this many milliseconds ago, the server is asked first whether it was heard elsewhere.
+const PLACE_KEEPS: i64 = 60_000;
+/// For how long that is waited for.
+const PLACE_TAKES: Duration = Duration::from_secs(2);
+/// After a seek the engine may still say where it was, for as many milliseconds.
+const AIMS: i64 = 3_000;
+/// The server keeps a listening record open for an hour without a word.
+const RECORD_KEEPS: i64 = 50 * 60 * 1000;
+
+/// The one listening record of what is heard, which the server opens as it plans it.
+pub(super) struct Record {
+    media: Media,
+    /// When the server last heard of it.
+    told: i64,
+    /// Whether the server could not be asked, and is again once it answers.
+    failed: bool,
+}
+
+impl Now {
+    fn is_spoken(&self) -> bool {
+        self.entry.queue == QueueType::Spoken
+    }
+
+    fn part(&self) -> Option<Part> {
+        self.sound.as_ref().and_then(|sound| sound.part)
+    }
+
+    /// Whether the engine is past the end of the chapter, in the middle of a file.
+    pub(super) fn is_past_chapter(&self) -> bool {
+        let ends = self.part().zip(self.entry.end_at);
+        self.stage == Stage::Open && ends.is_some_and(|(part, end)| self.position >= end && part.to - end > TAIL)
+    }
+
+    /// Whether `at` is only what the engine still says of before a seek.
+    pub(super) fn is_before_seek(&mut self, at: f64, now: i64) -> bool {
+        let is_before = self.aim.is_some_and(|(to, until)| now < until && (at - to).abs() > 2.0);
+        if !is_before {
+            self.aim = None;
+        }
+        is_before
+    }
+}
+
+/// How `book` is named as the whole thing its chapters come with.
+fn book(whole: &Whole) -> Origin {
+    let (media, title) = (Some(whole.media.clone()), Some(whole.title.clone()));
+    Origin { kind: OriginKind::Book, media, list: None, title }
+}
+
+/// All chapters of `whole` as the command `id` puts them in. None when it has none.
+fn block_of(whole: &Whole, id: &str) -> Option<Block> {
+    let mut entries: Vec<Entry> = (0..whole.chapters.len()).filter_map(|n| whole.entry(n, String::new())).collect();
+    let ids = rules::entry_ids(id, entries.iter().map(|entry| &entry.item.named));
+    entries.iter_mut().zip(ids).for_each(|(entry, id)| entry.item.named.item_id = id);
+    (!entries.is_empty()).then(|| Block::whole(Kind::Book, book(whole), entries, false))
+}
+
+/// Where a listener who left `entry` at `position` finds it again: there, or at its start once it was over.
+pub(super) fn left_at(entry: &Entry, position: f64) -> f64 {
+    let end = entry.end_at.or_else(|| last_end(entry.tracks.as_deref()?));
+    let start = match (entry.end_at, entry.item.duration) {
+        (Some(end), Some(length)) => (end - length).max(0.0),
+        _ => 0.0,
+    };
+    if end.is_none_or(|end| position >= end - NEAR_START) { start } else { position }
+}
+
+fn last_end(tracks: &[Track]) -> Option<f64> {
+    tracks.last().map(|track| track.offset + track.duration)
+}
+
+impl Player {
+    // ── What it plays from ──────────────────────────────────────────────────
+
+    pub(super) fn whole_of(&self, media: &Media) -> Option<&Whole> {
+        self.whole.as_ref().filter(|whole| whole.media == *media)
+    }
+
+    fn tracks<'a>(&'a self, entry: &'a Entry) -> Option<&'a [Track]> {
+        let of_whole = self.whole_of(&entry.item.named.media).map(|whole| &whole.tracks[..]);
+        of_whole.or(entry.tracks.as_deref()).filter(|tracks| !tracks.is_empty())
+    }
+
+    /// What the engine plays `entry` from, `at` seconds in.
+    pub(super) fn sound(&self, entry: &Entry, at: f64, world: &mut dyn World) -> Option<Sound> {
+        if entry.queue == QueueType::Music {
+            return world.sound(entry);
+        }
+        let tracks = self.tracks(entry)?;
+        let track = tracks.iter().rfind(|track| track.offset <= at + ROUNDING).unwrap_or(&tracks[0]);
+        let part = Some(Part { from: track.offset, to: track.offset + track.duration });
+        Some(Sound { path: world.address(&entry.item.named.media, track)?, gain: None, streamed: true, part })
+    }
+
+    /// Whether the server is still to say how `entry` plays, and from where.
+    pub(super) fn awaits(&self, entry: &Entry) -> bool {
+        entry.queue == QueueType::Spoken && self.tracks(entry).is_none() && self.settled != Some(self.changes)
+    }
+
+    fn end_of(&self, entry: &Entry) -> Option<f64> {
+        entry.end_at.or_else(|| last_end(self.tracks(entry)?)).or(entry.item.duration)
+    }
+
+    /// What follows the current file without a gap, and as which entry. The way there may lead over chapters.
+    pub(super) fn follows(&self, world: &mut dyn World) -> Option<(Named, Sound)> {
+        let now = self.now.as_ref()?;
+        let part = now.part()?;
+        let mut entry = now.entry.clone();
+        let mut line = self.line().into_iter();
+        loop {
+            let end = self.end_of(&entry)?;
+            if end > part.to + ROUNDING {
+                let sound = self.sound(&entry, part.to, world)?;
+                let is_next = sound.part.is_some_and(|next| next.from > part.from);
+                return is_next.then_some((entry.item.named, sound));
+            }
+            let next = line.next().filter(|next| !self.stops_after && next.queue == QueueType::Spoken)?;
+            let start = start_of(&next);
+            if next.item.follows(&entry.item) && start < part.to - ROUNDING {
+                entry = next;
+                continue;
+            }
+            if end < part.to - TAIL {
+                return None;
+            }
+            let sound = self.sound(&next, start, world)?;
+            let is_whole = sound.part.is_some_and(|part| (start - part.from).abs() <= ROUNDING);
+            return is_whole.then_some((next.item.named, sound));
+        }
+    }
+
+    // ── Where it ends ───────────────────────────────────────────────────────
+
+    /// The engine came to the end of a file of the current book or episode. Whether that is the end of the entry too.
+    pub(super) fn is_over_with(&mut self, part: Part, world: &mut dyn World) -> bool {
+        let Some(entry) = self.now.as_ref().map(|now| now.entry.clone()) else { return true };
+        let end = self.end_of(&entry);
+        let has_more = end.is_some_and(|end| end > part.to + ROUNDING)
+            && self.sound(&entry, part.to, world).and_then(|sound| sound.part).is_some_and(|next| next.from > part.from);
+        let Some(now) = &mut self.now else { return true };
+        // It plays on from there once. If that is the end again, the file is shorter than was said.
+        let is_new = now.cut.is_none_or(|cut| (now.position - cut).abs() > 1.0);
+        if now.position < part.to - BROKE_OFF && is_new {
+            now.cut = Some(now.position);
+            self.begin(world);
+            return false;
+        }
+        now.position = if has_more { part.to } else { end.unwrap_or(part.to) };
+        now.unsaid = true;
+        if has_more {
+            self.begin(world);
+        }
+        !has_more
+    }
+
+    /// The chapter is over in the middle of a file.
+    pub(super) fn chapter_ends(&mut self, world: &mut dyn World) {
+        self.ended_well();
+        let stops = std::mem::take(&mut self.stops_after);
+        if stops {
+            self.playing = false;
+        }
+        let Some(now) = &mut self.now else { return };
+        let (left, at, end) = (now.entry.item.clone(), now.position, now.entry.end_at.unwrap_or(now.position));
+        let (sound, tries) = (now.sound.clone(), now.tries);
+        now.position = end;
+        if !self.go_on(world) {
+            return self.run_out(!stops, world);
+        }
+        let Some(now) = &mut self.now else { return };
+        let goes_on = now.entry.item.follows(&left) && (now.position - end).abs() <= 1.0;
+        if stops || !goes_on {
+            return self.begin(world);
+        }
+        (now.stage, now.sound, now.position, now.tries) = (Stage::Open, sound, at, tries);
+    }
+
+    // ── To another place in it ──────────────────────────────────────────────
+
+    /// To `to` seconds from the start of the book or episode, into whichever chapter that falls. A seek is no play.
+    pub(super) fn seek_to(&mut self, to: f64, world: &mut dyn World) {
+        let Some(now) = &self.now else { return };
+        let Named { media, chapter, .. } = now.named().clone();
+        let whole = self.whole_of(&media).cloned();
+        let end = whole.as_ref().map(Whole::length).or(self.end_of(&now.entry)).unwrap_or(f64::MAX);
+        // Of a book only its chapter is known at first.
+        let first = match (&whole, now.entry.end_at, now.entry.item.duration) {
+            (None, Some(end), Some(length)) => (end - length).max(0.0),
+            _ => 0.0,
+        };
+        let to = to.clamp(first, (end - 1.0).max(first));
+        let to = (to * 1000.0).round() / 1000.0;
+        let has = (now.stage, now.sound.clone());
+        if let Some((whole, from)) = whole.filter(|whole| !whole.chapters.is_empty()).zip(chapter) {
+            let (from, target) = (from as usize, whole.chapter_at(to));
+            let is_there = if target < from {
+                self.goes_back_to(&whole, target, from, to, world)
+            } else {
+                target == from || self.goes_forward_to(&whole, target, to, world)
+            };
+            if !is_there {
+                return;
+            }
+        }
+        self.place_at(to, has, world);
+    }
+
+    fn goes_back_to(&mut self, whole: &Whole, target: usize, from: usize, to: f64, world: &mut dyn World) -> bool {
+        self.say_position(!self.playing, world);
+        let Some((session, now)) = self.session.as_ref().zip(self.now.as_ref()) else { return false };
+        let chapters: Vec<Entry> = (target..=from).filter_map(|n| whole.entry(n, world.new_id())).collect();
+        let Some(back_to) = chapters.first().map(|entry| entry.id().to_string()) else { return false };
+        let ms = (to * 1000.0).round() as u64;
+        let item_id = now.entry.id().to_string();
+        let Some(went) = rules::went_back(session, chapters, ms, world.now()) else { return false };
+        let told = Told::Position { item_id, ms, listened: 0.0, paused: !self.playing, back_to: Some(back_to) };
+        self.log(vec![told], world);
+        self.go(went);
+        true
+    }
+
+    fn goes_forward_to(&mut self, whole: &Whole, target: usize, to: f64, world: &mut dyn World) -> bool {
+        let line = self.line();
+        let is_its = |entry: &&Entry| entry.item.named.media == whole.media && entry.item.named.chapter.is_some();
+        let its = line.iter().take_while(is_its).find(|entry| entry.item.named.chapter == Some(target as u32));
+        if let Some(Named { item_id, again, .. }) = its.map(|entry| entry.item.named.clone()) {
+            return self.go_to(&item_id, again, world);
+        }
+        // Something else is to play on the way, and is not passed over by a seek.
+        self.say_position(!self.playing, world);
+        let Some(session) = &self.session else { return false };
+        let (id, ms) = (world.new_id(), (to * 1000.0).round() as u64);
+        let Some(block) = block_of(whole, &id) else { return false };
+        let block = Block { at: Some(ms), ..block };
+        let went = rules::added(session, How::Now, &id, block, world.now(), world);
+        let refs = vec![Added { media: whole.media.clone(), item_id: None }];
+        let told = Told::Add { refs, how: How::Now, start: None, from: Some(ms), of: None, shuffle: None };
+        self.log_as(vec![(id, told, None)], world);
+        self.go(went);
+        true
+    }
+
+    /// Has the engine go to `to`. `has` is what it had until now.
+    fn place_at(&mut self, to: f64, has: (Stage, Option<Sound>), world: &mut dyn World) {
+        let playing = self.playing;
+        let Some(now) = &mut self.now else { return };
+        (now.position, now.unsaid) = (to, true);
+        let (stage, sound) = has;
+        let in_engine = matches!(stage, Stage::Opening | Stage::Open);
+        let part = sound.as_ref().filter(|_| in_engine).and_then(|sound| sound.part);
+        if let Some(part) = part.filter(|part| part.from <= to + ROUNDING && to < part.to) {
+            (now.stage, now.sound) = (stage, sound);
+            now.aim = Some((to, world.now() + AIMS));
+            self.effects.push(Effect::Seek((to - part.from).max(0.0)));
+        } else if playing {
+            self.begin(world);
+        } else {
+            now.stage = Stage::Idle;
+            self.loaded = None;
+            if in_engine {
+                self.effects.push(Effect::Stop);
+            }
+        }
+        if stage == Stage::Ended {
+            self.asked = None;
+        }
+        self.moved = true;
+        self.say_position(!playing, world);
+    }
+
+    /// Back in a book or an episode: to the start of its chapter, or from there to the one before. False when it is at
+    /// its own start.
+    pub(super) fn goes_back_in_it(&mut self, world: &mut dyn World) -> bool {
+        let Some(now) = self.now.as_ref().filter(|now| now.is_spoken()) else { return false };
+        let start = match (now.entry.end_at, now.entry.item.duration) {
+            (Some(end), Some(length)) => (end - length).max(0.0),
+            _ => 0.0,
+        };
+        let before = now.named().chapter.and_then(|chapter| {
+            let whole = self.whole_of(&now.named().media)?;
+            whole.chapters.get((chapter as usize).checked_sub(1)?).map(|chapter| chapter.start)
+        });
+        let to = if now.position - start > BACK_RESTARTS { Some(start) } else { before };
+        if let Some(to) = to {
+            self.seek_to(to, world);
+        }
+        to.is_some()
+    }
+
+    // ── To another book or episode ──────────────────────────────────────────
+
+    /// Plays the book or episode `media`, from `from` or from where the person is in it. Which run it is in, and where
+    /// that was, the server says; what sounds goes on until then.
+    pub(super) fn play_item(&mut self, media: Media, from: Option<f64>, of: Option<Of>, world: &mut dyn World) {
+        let Some(session) = &self.session else { return };
+        let is_on = session.queues.spoken.current.as_ref().is_some_and(|item| item.named.media == media);
+        if is_on {
+            if session.active != QueueType::Spoken {
+                self.switch(QueueType::Spoken, world);
+            }
+            if let Some(from) = from {
+                self.seek_to(from, world);
+            }
+            return self.play(world);
+        }
+        self.say_position(!self.playing, world);
+        let refs = vec![Added { media: media.clone(), item_id: None }];
+        let from = from.map(|from| (from * 1000.0).round() as u64);
+        self.log(vec![Told::Add { refs, how: How::Now, start: None, from, of, shuffle: None }], world);
+        self.changes += 1;
+        self.ask(Wanted::Item(media), true, world);
+        self.turn += 1;
+        self.effects.push(Effect::Wake { after: Duration::from_millis(ANSWER_WITHIN as u64), turn: self.turn });
+    }
+
+    /// Queues a book, with its chapters, or an episode. With nothing there to follow, it plays.
+    pub(super) fn queue_item(&mut self, song: Song, chapters: Vec<Chapter>, how: How, world: &mut dyn World) {
+        let Some(session) = self.session.as_ref().filter(|_| self.now.is_some()) else {
+            return self.play_item(song.media, None, None, world);
+        };
+        let id = world.new_id();
+        let refs = vec![Added { media: song.media.clone(), item_id: None }];
+        let Song { media, title, sub, duration, art } = song;
+        let whole = Whole { media, title, by: sub, art, youtube: None, tracks: vec![], chapters };
+        let block = block_of(&whole, &id).unwrap_or_else(|| {
+            let Whole { media, title, by: sub, art, .. } = whole;
+            let mut entries = entries_of(vec![Song { media, title, sub, duration, art }], &id);
+            entries.iter_mut().for_each(|entry| entry.queue = QueueType::Spoken);
+            Block::loose(Kind::Episode, entries)
+        });
+        let to = rules::added(session, how, &id, block, world.now(), world);
+        let told = Told::Add { refs, how, start: None, from: None, of: None, shuffle: None };
+        self.log_as(vec![(id, told, None)], world);
+        self.hold(to);
+    }
+
+    /// Whether what a person chose to play is still to come from the server.
+    pub(super) fn waits_for_item(&self) -> bool {
+        self.asked.as_ref().is_some_and(|asked| asked.plays && matches!(asked.what, Wanted::Item(_)))
+    }
+
+    /// The server cannot be asked now. What a person chose is given up, and what is known plays.
+    pub(super) fn is_unreached(&mut self, world: &mut dyn World) {
+        if self.waits_for_item() {
+            self.gives_up(Notice::Unreached, world);
+        }
+        if self.now.as_ref().is_some_and(|now| now.stage == Stage::Asking) {
+            self.plays_as_known(world);
+        }
+    }
+
+    pub(super) fn gives_up(&mut self, notice: Notice, world: &mut dyn World) {
+        if let Some(asked) = &mut self.asked {
+            (asked.what, asked.plays) = (Wanted::Nothing, false);
+        }
+        // What played meanwhile had come to its end.
+        if self.now.as_ref().is_some_and(|now| now.stage == Stage::Ended) && self.go_on(world) {
+            self.playing = true;
+            self.begin(world);
+        }
+        self.notice = Some(notice);
+    }
+
+    fn plays_as_known(&mut self, world: &mut dyn World) {
+        let Some(now) = &self.now else { return };
+        if self.sound(&now.entry, now.position, world).is_some() {
+            self.begin(world);
+        } else {
+            self.halt(Notice::Unreached, world);
+        }
+    }
+
+    // ── Its place ───────────────────────────────────────────────────────────
+
+    /// Plays the current item, once the server has said whether it was heard elsewhere since.
+    pub(super) fn begin_where_it_was_left(&mut self, world: &mut dyn World) {
+        let place = self.session.as_ref().and_then(|session| session.queues.spoken.position);
+        let is_old = place.is_some_and(|place| world.now() - place.taken_at > PLACE_KEEPS);
+        match self.now.as_mut().filter(|now| now.is_spoken() && (self.settled.is_none() || is_old && !now.unsaid)) {
+            Some(now) if self.playing => {
+                now.stage = Stage::Asking;
+                self.asks_for_it(PLACE_TAKES);
+            }
+            _ => self.begin(world),
+        }
+    }
+
+    /// The server is to say where the current item is. After `within`, it plays as it is known.
+    pub(super) fn asks_for_it(&mut self, within: Duration) {
+        self.loaded = None;
+        self.turn += 1;
+        self.effects.push(Effect::Stop);
+        self.effects.push(Effect::ReadSession { after: Duration::ZERO });
+        self.effects.push(Effect::Wake { after: within, turn: self.turn });
+    }
+
+    pub(super) fn has_waited(&mut self, world: &mut dyn World) {
+        let since = self.asked.as_ref().filter(|_| self.waits_for_item()).map(|asked| asked.since);
+        if since.is_some_and(|since| world.now() - since >= ANSWER_WITHIN) {
+            self.gives_up(Notice::Unreached, world);
+        }
+        match self.now.as_ref().map(|now| now.stage) {
+            Some(Stage::Waiting) => self.begin(world),
+            Some(Stage::Asking) => self.plays_as_known(world),
+            _ => {}
+        }
+    }
+
+    /// The server has the current item at `theirs`, and this device had it at `ours`. What sounds stays where it is.
+    pub(super) fn takes_place(&mut self, theirs: Option<Position>, ours: Option<Position>, world: &mut dyn World) {
+        let playing = self.playing;
+        let Some(now) = self.now.as_mut().filter(|now| now.is_spoken()) else { return };
+        let asks = now.stage == Stage::Asking;
+        let is_newer = theirs.is_none_or(|theirs| ours.is_none_or(|ours| theirs.taken_at > ours.taken_at));
+        let there = start_of(&now.entry);
+        let differs = (there - now.position).abs() > 1.0;
+        if (asks || !playing && now.stage != Stage::Ended) && !now.unsaid && is_newer && differs {
+            now.position = there;
+            if now.in_engine() {
+                now.stage = Stage::Idle;
+                self.loaded = None;
+                self.effects.push(Effect::Stop);
+            }
+            self.moved = true;
+        }
+        if asks && playing {
+            self.begin(world);
+        }
+    }
+
+    /// The current book or episode cannot play on. It stays, with its place.
+    pub(super) fn halt(&mut self, notice: Notice, world: &mut dyn World) {
+        self.say_position(true, world);
+        (self.playing, self.loaded) = (false, None);
+        if let Some(now) = &mut self.now {
+            (now.stage, now.tries) = (Stage::Idle, 0);
+        }
+        self.notice = Some(notice);
+        self.effects.push(Effect::Stop);
+    }
+
+    /// Whether the current item is paused for so long that it may have been heard elsewhere.
+    pub(super) fn is_long_paused(&self, world: &dyn World) -> bool {
+        let place = self.session.as_ref().and_then(|session| session.queues.spoken.position);
+        let is_old = place.is_some_and(|place| world.now() - place.taken_at > PLACE_KEEPS);
+        is_old && self.now.as_ref().is_some_and(|now| now.is_spoken() && now.stage == Stage::Open)
+    }
+
+    pub(super) fn waits_to_try(&self) -> &'static [Duration] {
+        if self.now.as_ref().is_some_and(Now::is_spoken) { &TRY_AGAIN_SPOKEN } else { &TRY_AGAIN }
+    }
+
+    // ── Its record ──────────────────────────────────────────────────────────
+
+    /// Has the server open the one record that this listen goes into, and say all there is of a book.
+    pub(super) fn keeps_record(&mut self, world: &dyn World) {
+        let Some(now) = self.now.as_ref().filter(|now| now.is_spoken()) else { return };
+        let media = &now.named().media;
+        let has = self.record.as_ref().is_some_and(|record| {
+            record.media == *media && !record.failed && world.now() - record.told <= RECORD_KEEPS
+        });
+        // One that failed is asked for again once the server answers something else.
+        if has || self.record.as_ref().is_some_and(|record| record.media == *media && record.failed) {
+            return;
+        }
+        self.record = Some(Record { media: media.clone(), told: world.now(), failed: false });
+        self.effects.push(Effect::Plan(media.clone()));
+    }
+
+    pub(super) fn is_told(&mut self, now: i64) {
+        if let Some(record) = &mut self.record {
+            record.told = now;
+        }
+    }
+
+    pub(super) fn is_planned(&mut self, media: Media, plan: Planned) {
+        let Some(record) = self.record.as_mut().filter(|record| record.media == media) else { return };
+        match plan {
+            Planned::Whole(whole) => self.whole = Some(*whole),
+            Planned::Unreached => record.failed = true,
+            Planned::Refused => {}
+        }
+    }
+
+    pub(super) fn tries_record_again(&mut self) {
+        self.record.take_if(|record| record.failed);
+    }
+}

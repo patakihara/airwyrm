@@ -12,7 +12,7 @@ use tauri::{Emitter, Manager, State};
 use tokio::sync::oneshot;
 
 use super::library::{COVER, TRACK, stream_url};
-use super::line::{Entry, Media, Origin, OriginKind, QueueType};
+use super::line::{self as file, Entry, Media, Origin, OriginKind};
 use super::lists;
 use super::plays::{Play, Told};
 use super::queue::{Adopted, CRASHED, Effect, Event, Handed, Page, Snapshot, Song, Sound, Tap, World};
@@ -255,9 +255,32 @@ fn commands(effect: Effect) -> Vec<AudioCommand> {
         Effect::Loop(on) => vec![AudioCommand::SetRepeatOne(on)],
         Effect::Log(_)
         | Effect::Heard { .. }
+        | Effect::Plan(_)
         | Effect::ReadSession { .. }
         | Effect::Wake { .. }
         | Effect::Show(_) => vec![],
+    }
+}
+
+/// How fast things play, by the page's settings, and over how many seconds one song fades into the next.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Manner {
+    spoken: f32,
+    music: f32,
+    pub(super) crossfade: u32,
+}
+
+impl Default for Manner {
+    fn default() -> Manner {
+        Manner { spoken: 1.0, music: 1.0, crossfade: 0 }
+    }
+}
+
+impl Manner {
+    /// Books and podcasts have a speed of their own, and their files never fade into each other.
+    fn commands(self, is_spoken: bool) -> [AudioCommand; 2] {
+        let (speed, crossfade) = if is_spoken { (self.spoken, 0) } else { (self.music, self.crossfade) };
+        [AudioCommand::SetSpeed(speed), AudioCommand::SetCrossfadeSeconds(crossfade)]
     }
 }
 
@@ -297,6 +320,12 @@ impl Here {
         Sign { album, art, ..sign }
     }
 
+    fn tell_engine(&self, command: AudioCommand) {
+        if let Some(engine) = self.me.app.try_state::<PlaybackStateSync>() {
+            let _ = engine.send(command);
+        }
+    }
+
     /// Has the audio cache keep a stream that is about to be opened, and notes that a file of it is in use.
     fn use_cache(&mut self, sound: &Sound) {
         let Some(Cached { url, id }) = self.cached.remove(&sound.path) else { return };
@@ -326,11 +355,7 @@ impl World for Here {
         whole(self.db.as_ref()?, page, songs).inspect_err(|e| tracing::warn!("[AURALIS] {e}")).ok()?
     }
 
-    /// Books and podcasts play from Audion's queue still.
     fn sound(&mut self, entry: &Entry) -> Option<Sound> {
-        if entry.queue != QueueType::Music {
-            return None;
-        }
         let key = entry.item.named.media.key();
         let found = self.db.as_ref().map(|db| find(db, &key, |path| Path::new(path).exists()));
         let found = found.and_then(|found| found.inspect_err(|e| tracing::warn!("[AURALIS] {e}")).ok()).unwrap_or_default();
@@ -342,7 +367,15 @@ impl World for Here {
         if let Some(url) = url.filter(|_| streamed || found.in_cache) {
             self.cached.insert(path.clone(), Cached { url, id });
         }
-        Some(Sound { path, gain, streamed })
+        Some(Sound { path, gain, streamed, part: None })
+    }
+
+    fn address(&mut self, media: &Media, track: &file::Track) -> Option<String> {
+        // The engine plays files, and no list of pieces.
+        let is_file = !track.mime.to_ascii_lowercase().contains("mpegurl") && track.url.starts_with('/');
+        let base = media_base(&self.me.saved());
+        // As `belongs_to` reads it.
+        is_file.then(|| format!("{base}{}?item={}&at={}", track.url, media.key(), track.offset))
     }
 }
 
@@ -358,6 +391,11 @@ impl Outside for Here {
 
     fn plays_here(&self, here: bool) {
         *self.me.queue_plays.write().unwrap() = here;
+        if !here && self.me.plays_spoken.swap(false, Relaxed) {
+            // How fast it plays from here on, the page says.
+            let [_, crossfade] = self.me.manner.lock().unwrap().commands(false);
+            self.tell_engine(crossfade);
+        }
     }
 
     fn engine(&mut self, effect: Effect) {
@@ -366,6 +404,12 @@ impl Outside for Here {
         }
         let Some(engine) = self.me.app.try_state::<PlaybackStateSync>() else { return };
         let plays = matches!(effect, Effect::Play { .. } | Effect::Resume);
+        if let Effect::Play { sound, .. } = &effect {
+            let is_spoken = sound.part.is_some();
+            if self.me.plays_spoken.swap(is_spoken, Relaxed) != is_spoken {
+                self.me.manner.lock().unwrap().commands(is_spoken).into_iter().for_each(|command| self.tell_engine(command));
+            }
+        }
         for command in commands(effect) {
             if let Err(e) = engine.send(command) {
                 tracing::error!("[AURALIS] the engine is gone: {e}");
@@ -405,10 +449,6 @@ impl Outside for Here {
         if !self.me.desk.elsewhere.load(Relaxed) {
             tell(sign.map_or_else(|| json!({ "type": "hide" }), |sign| json!({ "type": "show", "sign": sign })));
         }
-    }
-
-    fn takes_presses(&self, takes: bool) {
-        self.me.desk.is_page_s.store(!takes, Relaxed);
     }
 
     fn album_with(&mut self, track: i64) -> Option<(Vec<Song>, usize, Option<Page>)> {
@@ -481,6 +521,14 @@ pub async fn auralis_queue_handed_over(tells: bool) -> Result<Option<Adopted>, S
 #[tauri::command]
 pub fn auralis_queue_loudness(loudness: Loudness) -> Result<(), String> {
     *auralis()?.loudness.lock().unwrap() = loudness;
+    Ok(())
+}
+
+/// How fast books and podcasts play, and how fast music does.
+#[tauri::command]
+pub fn auralis_queue_speeds(spoken: f32, music: f32) -> Result<(), String> {
+    let mut manner = auralis()?.manner.lock().unwrap();
+    *manner = Manner { spoken, music, ..*manner };
     Ok(())
 }
 
@@ -711,7 +759,7 @@ mod tests {
             };
             commands(effect).into_iter().map(name).collect()
         };
-        let sound = || Sound { path: "/a".into(), gain: Some(-2.0), streamed: false };
+        let sound = || Sound { path: "/a".into(), gain: Some(-2.0), streamed: false, part: None };
         assert_eq!(told(Effect::Play { sound: sound(), from: 0.0 }), ["play /a Some(-2.0)"]);
         assert_eq!(told(Effect::Play { sound: sound(), from: 8.5 }), ["play /a Some(-2.0)", "seek 8.5"]);
         assert_eq!(told(Effect::Load(sound())), ["preload /a Some(-2.0)"]);
@@ -722,5 +770,18 @@ mod tests {
         assert_eq!(told(Effect::Stop), ["stop"]);
         assert_eq!(told(Effect::Loop(true)), ["repeat one true"]);
         assert_eq!(told(Effect::Show(None)), [""; 0]);
+    }
+
+    #[test]
+    fn a_book_has_a_speed_of_its_own_and_never_fades() {
+        let manner = Manner { spoken: 1.5, music: 1.0, crossfade: 6 };
+        assert!(matches!(
+            manner.commands(true),
+            [AudioCommand::SetSpeed(1.5), AudioCommand::SetCrossfadeSeconds(0)]
+        ));
+        assert!(matches!(
+            manner.commands(false),
+            [AudioCommand::SetSpeed(1.0), AudioCommand::SetCrossfadeSeconds(6)]
+        ));
     }
 }
