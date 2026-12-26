@@ -194,6 +194,7 @@
         } finally {
             isDownloading = false;
             downloadProgress = "";
+            tracks = tracks; // a download notes its file on the song itself
         }
     }
 
