@@ -1102,7 +1102,8 @@ mod tests {
         let mut saved = Saved { token: Some("t".into()), ..Saved::default() };
         assert!(saved.has_queue() && saved.owns_queue());
         // As version 0.14.2 answers.
-        saved.lacks_queue = lacks_queue(SESSION, 404, &json!({ "error": "not_found" })).unwrap();
+        let none = json!({ "message": "Route GET:/api/sessions/this not found", "error": "Not Found", "statusCode": 404 });
+        saved.lacks_queue = lacks_queue(SESSION, 404, &none).unwrap();
         assert!(!saved.has_queue() && !saved.owns_queue() && saved.learns());
         saved.lacks_queue = lacks_queue(SESSION, 200, &json!({ "person": "kara" })).unwrap();
         assert!(saved.has_queue() && saved.owns_queue());
