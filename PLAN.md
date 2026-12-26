@@ -145,6 +145,23 @@ Steps 8 and 10 wait for a yes.
     `position` commands keep its place. After a silence of 50 minutes the next one is a new record.
   - **A book whose file breaks off or can't be played** is tried again for under two minutes, then stops where it was and the
     page says so. An episode is skipped then, as a song is. Nothing crossfades into or out of a book or an episode.
+- **Without the server, Auralis's queue plays on with what is on the phone** (`auralis/queue/away.rs`): downloads, the audio
+  cache, and what the engine has loaded. The server counts as away with no network, when an error or a page that is not
+  Auralis's comes in the place of its answer, and when it takes over 15 seconds.
+  - **A song that is not on the phone is passed over and stays queued,** in its order. The one that plays is moved to the front and only then
+    told as started, as the server takes whatever it jumps over for skipped. A song that the network broke off plays again,
+    from its start, right after the one that took its place. The page says once that songs wait. A song that is tapped is tried even so.
+  - **With nothing left, a random download plays,** or a song of the cache where there is no download, told as a new song. With Autoplay for
+    music off, with Repeat all on, or with no such song it pauses and the page says why. It never starts by itself after that;
+    the next press plays what is first in the queue then. Whether Autoplay is on is read when the app starts and at each sign-in.
+  - **A book or an episode plays as far as its file was loaded,** as neither can be downloaded yet. It then tries again for
+    under two minutes, or as soon as the server answers, and stops with its place kept. The next episode stays queued, and music does not take over.
+  - **What is changed meanwhile acts at once** and is told in order later, a shuffled order with it. A queue of over 100 songs is known here
+    only by its first 100 until the server answers.
+  - **The server is asked again** after 10 seconds, then more and more rarely, down to once a minute, and only while something plays or
+    waits to be told, so an idle phone wakes for nothing. A tap, the network's return and any other answer from Auralis have it asked at once.
+- **Two broken songs in a row are passed over, and the third stops the player,** as in Audion's queue. Only a song heard for
+  5 seconds begins the count anew. Songs passed over for want of a network do not count.
 - **A song that Auralis cannot name,** a file of the phone's or another server's, has Audion's own queue take over with what
   plays and what is to come, without a stop in the sound, until a list without such a song is played. `shell.rs` alone
   decides which of the two queues has the engine, and `queueOwned` on the page follows it. The engine first lets go of the

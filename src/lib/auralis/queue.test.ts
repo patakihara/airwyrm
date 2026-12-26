@@ -354,6 +354,14 @@ describe('what the player shows, in Audion’s stores', () => {
         await told(snapshot({ notice: { ...notice, inARow: 2 } }));
         expect(spies.addToast).toHaveBeenCalledTimes(2);
     });
+
+    it('says that a song waits while Auralis can’t be reached, and why nothing plays any more', async () => {
+        await told(snapshot({ notice: { kind: 'waits', title: 's2' } }));
+        expect(spies.addToast).toHaveBeenLastCalledWith('Can’t reach Auralis, so “s2” waits in the queue');
+        await told(snapshot({ playing: false, notice: { kind: 'offline', title: 's1' } }));
+        expect(spies.addToast.mock.lastCall![0]).toBe('Can’t reach Auralis, and nothing that follows is on this device');
+        expect(spies.addToast).toHaveBeenCalledTimes(2);
+    });
 });
 
 describe('what is asked of Audion’s functions, as taps', () => {
@@ -716,6 +724,21 @@ describe('whose queue it is', () => {
         player.playTracks([song('s1')], 0);
         expect(get(queueOwned)).toBe(true);
         await owns(false);
+    });
+
+    it('has the player know whether Autoplay is on, at each sign-in and for another person', async () => {
+        const reads = () => rust.did.filter((did) => did === '/api/settings').length;
+        await told(null);
+        await owns(false);
+        rust.did = [];
+        await owns(true);
+        expect(reads()).toBe(1);
+        session.update((s) => ({ ...s, username: 'kara', learns: true }));
+        expect(reads()).toBe(1);
+        session.update((s) => ({ ...s, username: 'mia' }));
+        expect(reads()).toBe(2);
+        await owns(false);
+        expect(reads()).toBe(2);
     });
 
     it('shows nothing of it once it is Auralis’s no more', async () => {

@@ -158,6 +158,28 @@ fn song_of(db: &Connection, what: &str) -> rusqlite::Result<Option<Song>> {
     Ok(song.optional()?.flatten())
 }
 
+/// A song of Auralis's by chance, none of `but` if there is another: a download, or without any what the audio cache
+/// keeps.
+fn any_song(db: &Connection, but: &[Media], is_there: impl Fn(&str) -> bool) -> rusqlite::Result<Option<Song>> {
+    let mut rows = db.prepare_cached(
+        "SELECT t.external_id, coalesce(t.local_src, c.file_path) FROM tracks t
+         LEFT JOIN audio_cache_entries c ON c.track_id = t.id
+         WHERE t.external_id IS NOT NULL AND coalesce(t.local_src, c.file_path) IS NOT NULL
+         ORDER BY t.local_src IS NULL OR t.local_src IS c.file_path, random()",
+    )?;
+    let mut rows = rows.query([])?;
+    let mut heard = None;
+    while let Some(row) = rows.next()? {
+        let (key, file): (String, String) = (row.get(0)?, row.get(1)?);
+        let Some(media) = named(&key).filter(|_| is_there(&file)) else { continue };
+        if !but.contains(&media) {
+            return song_of(db, &key);
+        }
+        heard.get_or_insert(key);
+    }
+    heard.map_or(Ok(None), |key| song_of(db, &key))
+}
+
 /// How the library has the song `key` look. One saved on this device comes first.
 fn looks_of(db: &Connection, key: &str, is_there: impl Fn(&str) -> bool) -> rusqlite::Result<Option<Looks>> {
     let mut row = db.prepare_cached(
@@ -370,6 +392,12 @@ impl World for Here {
         Some(Sound { path, gain, streamed, part: None })
     }
 
+    fn any_song(&mut self, but: &[Media]) -> Option<Song> {
+        let db = self.db.as_ref().filter(|_| self.me.saved().autoplays())?;
+        let song = any_song(db, but, |path| Path::new(path).exists());
+        song.inspect_err(|e| tracing::warn!("[AURALIS] {e}")).ok()?
+    }
+
     fn address(&mut self, media: &Media, track: &file::Track) -> Option<String> {
         // The engine plays files, and no list of pieces.
         let is_file = !track.mime.to_ascii_lowercase().contains("mpegurl") && track.url.starts_with('/');
@@ -457,6 +485,10 @@ impl Outside for Here {
 
     fn play_as_own(&self, track: i64) {
         tell(json!({ "type": "playTrack", "id": format!("track:{track}") }));
+    }
+
+    fn reached(&self) {
+        let _ = self.me.plays.send(Told::Retry);
     }
 
     fn took_back(&self) {
@@ -590,6 +622,33 @@ mod tests {
         // A file that was deleted is as good as none.
         let gone = find(&conn, "jellyfin:b", |_| false).unwrap();
         assert_eq!((gone.file, gone.id), (None, Some(2)));
+    }
+
+    #[test]
+    fn a_song_by_chance_is_a_download_then_one_the_cache_keeps_and_not_one_just_heard() {
+        let conn = database();
+        conn.execute_batch(
+            "INSERT INTO tracks (id, path, title, content_hash, external_id, local_src) VALUES
+               (5, '/music/own.mp3', 'own', '5', NULL, '/music/own.mp3'),
+               (6, '/music/book.mp3', 'book', '6', 'abs:book', '/music/book.mp3'),
+               (7, '/music/d.flac', 'd', '7', 'jellyfin:d', '/music/d.flac');",
+        )
+        .unwrap();
+        let media = |key: &str| named(key).unwrap();
+        let by_chance = |but: &[&str], gone: &str| {
+            let but: Vec<Media> = but.iter().map(|key| media(key)).collect();
+            any_song(&conn, &but, |path| !gone.contains(path)).unwrap().map(|song| song.media.key())
+        };
+        let mut met: Vec<_> = (0..60).filter_map(|_| by_chance(&[], "")).collect();
+        met.sort();
+        met.dedup();
+        assert_eq!(met, ["jellyfin:b", "jellyfin:d"]);
+        assert_eq!(by_chance(&["jellyfin:b"], "").as_deref(), Some("jellyfin:d"));
+        assert_eq!(by_chance(&["jellyfin:b", "jellyfin:d"], "").as_deref(), Some("jellyfin:c"));
+        // With no other, one of those heard. A file that was deleted is as good as none.
+        assert_eq!(by_chance(&["jellyfin:b", "jellyfin:c"], "/music/d.flac").as_deref(), Some("jellyfin:b"));
+        assert_eq!(by_chance(&[], "/music/b.flac /music/d.flac").as_deref(), Some("jellyfin:c"));
+        assert_eq!(by_chance(&[], "/music/b.flac /music/d.flac /cache/3.audio"), None);
     }
 
     #[test]

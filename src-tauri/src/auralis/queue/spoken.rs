@@ -144,7 +144,7 @@ impl Player {
             let end = self.end_of(&entry)?;
             if end > part.to + ROUNDING {
                 let sound = self.sound(&entry, part.to, world)?;
-                let is_next = sound.part.is_some_and(|next| next.from > part.from);
+                let is_next = sound.part.is_some_and(|next| next.from > part.from) && self.is_loadable(&sound);
                 return is_next.then_some((entry.item.named, sound));
             }
             let next = line.next().filter(|next| !self.stops_after && next.queue == QueueType::Spoken)?;
@@ -157,7 +157,7 @@ impl Player {
                 return None;
             }
             let sound = self.sound(&next, start, world)?;
-            let is_whole = sound.part.is_some_and(|part| (start - part.from).abs() <= ROUNDING);
+            let is_whole = sound.part.is_some_and(|part| (start - part.from).abs() <= ROUNDING) && self.is_loadable(&sound);
             return is_whole.then_some((next.item.named, sound));
         }
     }
@@ -363,12 +363,14 @@ impl Player {
 
     /// The server cannot be asked now. What a person chose is given up, and what is known plays.
     pub(super) fn is_unreached(&mut self, world: &mut dyn World) {
+        (self.away, self.doubts) = (true, false);
         if self.waits_for_item() {
             self.gives_up(Notice::Unreached, world);
         }
         if self.now.as_ref().is_some_and(|now| now.stage == Stage::Asking) {
             self.plays_as_known(world);
         }
+        self.goes_without(world);
     }
 
     pub(super) fn gives_up(&mut self, notice: Notice, world: &mut dyn World) {
@@ -383,7 +385,10 @@ impl Player {
         self.notice = Some(notice);
     }
 
-    fn plays_as_known(&mut self, world: &mut dyn World) {
+    pub(super) fn plays_as_known(&mut self, world: &mut dyn World) {
+        if self.resumes_held() {
+            return;
+        }
         let Some(now) = &self.now else { return };
         if self.sound(&now.entry, now.position, world).is_some() {
             self.begin(world);
@@ -400,6 +405,8 @@ impl Player {
         let is_old = place.is_some_and(|place| world.now() - place.taken_at > PLACE_KEEPS);
         match self.now.as_mut().filter(|now| now.is_spoken() && (self.settled.is_none() || is_old && !now.unsaid)) {
             Some(now) if self.playing => {
+                // What the engine has of it may be all that can be had, so that is kept while the server is away.
+                now.is_held = self.away && now.stage == Stage::Open;
                 now.stage = Stage::Asking;
                 self.asks_for_it(PLACE_TAKES);
             }
@@ -409,9 +416,11 @@ impl Player {
 
     /// The server is to say where the current item is. After `within`, it plays as it is known.
     pub(super) fn asks_for_it(&mut self, within: Duration) {
-        self.loaded = None;
         self.turn += 1;
-        self.effects.push(Effect::Stop);
+        if !self.now.as_ref().is_some_and(|now| now.is_held) {
+            self.loaded = None;
+            self.effects.push(Effect::Stop);
+        }
         self.effects.push(Effect::ReadSession { after: Duration::ZERO });
         self.effects.push(Effect::Wake { after: within, turn: self.turn });
     }
@@ -421,9 +430,11 @@ impl Player {
         if since.is_some_and(|since| world.now() - since >= ANSWER_WITHIN) {
             self.gives_up(Notice::Unreached, world);
         }
+        let streams = self.now.as_ref().and_then(|now| now.sound.as_ref()).is_some_and(|sound| sound.streamed);
         match self.now.as_ref().map(|now| now.stage) {
             Some(Stage::Waiting) => self.begin(world),
             Some(Stage::Asking) => self.plays_as_known(world),
+            Some(Stage::Opening) if self.away && streams => self.leaves_it_queued(world),
             _ => {}
         }
     }
@@ -445,7 +456,7 @@ impl Player {
             }
             self.moved = true;
         }
-        if asks && playing {
+        if asks && playing && (differs && is_newer || !self.resumes_held()) {
             self.begin(world);
         }
     }

@@ -5,7 +5,7 @@ use super::*;
 
 /// A book of two files, 100 and 80 seconds long, and four chapters. The second one ends with the first file, and the
 /// fourth begins in the middle of the second.
-fn book() -> Whole {
+pub(super) fn book() -> Whole {
     let track = |offset: f64, duration: f64| Track {
         url: format!("/api/media/abs:book/tracks/{offset}"),
         mime: "audio/mpeg".into(),
@@ -36,7 +36,7 @@ fn chapter(n: usize) -> Entry {
 }
 
 /// The book is on its chapter `n`, `at` seconds in, and `next` plays after it, and then its other chapters.
-fn on_chapter(n: usize, at: f64, next: Vec<Entry>) -> Session {
+pub(super) fn on_chapter(n: usize, at: f64, next: Vec<Entry>) -> Session {
     let rest: Vec<Entry> = (n + 1..4).map(chapter).collect();
     let all = [next, rest].concat();
     let current = Entry { start_at: at, ..chapter(n) };
@@ -46,12 +46,12 @@ fn on_chapter(n: usize, at: f64, next: Vec<Entry>) -> Session {
     session
 }
 
-fn episode(title: &str) -> Entry {
+pub(super) fn episode(title: &str) -> Entry {
     spoken(title)
 }
 
 /// `Bench::with`, brief.
-fn begun(session: Session) -> Bench {
+pub(super) fn begun(session: Session) -> Bench {
     Bench { is_brief: true, ..Bench::with(session) }
 }
 
@@ -62,7 +62,7 @@ fn singing(queued: &[&str]) -> Bench {
 
 impl Bench {
     /// The book plays from `at`, on its chapter `n`, planned.
-    fn reads(n: usize, at: f64, next: Vec<Entry>) -> Bench {
+    pub(super) fn reads(n: usize, at: f64, next: Vec<Entry>) -> Bench {
         let mut bench = begun(on_chapter(n, at, next));
         bench.taps(Tap::Play);
         bench.is_in(at);
@@ -76,13 +76,13 @@ impl Bench {
     }
 
     /// The engine plays the book, `at` seconds from its start.
-    fn is_in(&mut self, at: f64) -> Vec<String> {
+    pub(super) fn is_in(&mut self, at: f64) -> Vec<String> {
         let (file, from) = if at < 100.0 { ("book", 0.0) } else { ("book@100", 100.0) };
         self.world.now += 1000;
         self.does(Event::Position { path: address(file), at: at - from, listened: 1.0 })
     }
 
-    fn at(&self) -> f64 {
+    pub(super) fn at(&self) -> f64 {
         self.shown.as_ref().unwrap().position
     }
 
@@ -460,7 +460,8 @@ fn a_song_that_ends_first_waits_for_what_was_chosen() {
 fn what_cannot_be_asked_for_is_given_up_and_the_music_goes_on() {
     let mut bench = singing(&["b", "c"]);
     bench.taps(play_item("songtalk", None));
-    assert_eq!(bench.does(Event::Unreached), ["load b"]);
+    // The next song is not on this device.
+    assert_eq!(bench.does(Event::Unreached), [""; 0]);
     assert_eq!((bench.notice(), bench.state()), (Some(Notice::Unreached), (true, false)));
     // The server goes there later, and is told what plays.
     let mut session = with_spoken(queue_with(&["b"], &[]), Some(episode("talk")), vec![]);
@@ -646,7 +647,10 @@ fn a_place_only_shown_is_not_told() {
 fn a_stream_that_fails_is_tried_for_long_and_then_waits_with_its_place() {
     let mut bench = Bench::reads(1, 50.0, vec![]);
     for wait in ["wake in 2", "wake in 11", "wake in 30", "wake in 60"] {
-        assert_eq!(bench.fails("book", "timed out"), ["stop", wait]);
+        let does = bench.fails("book", "timed out");
+        assert_eq!(does[..2], ["stop", wait]);
+        // Whether the server is there is asked once.
+        assert_eq!(does.len(), if wait == "wake in 2" { 3 } else { 2 });
         assert_eq!(bench.wakes(), ["play book from 50"]);
     }
     bench.is_in(58.0);

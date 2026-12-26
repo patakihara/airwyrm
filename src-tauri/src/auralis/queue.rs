@@ -5,8 +5,10 @@
 //! It never waits for the server. It plays on by the rules in `rules`, and logs a command for each change. An answer
 //! takes the session's place once it knows of everything done here, and never touches what plays.
 //!
-//! It follows Auralis's `web/src/player/store.ts`. What is the player's own of books and podcasts is in `spoken`.
+//! It follows Auralis's `web/src/player/store.ts`. What is the player's own of books and podcasts is in `spoken`, and
+//! how it plays on without the server in `away`.
 
+mod away;
 mod spoken;
 
 use std::collections::HashMap;
@@ -39,8 +41,12 @@ const TELL_EVERY: f64 = 15.0;
 const TRY_AGAIN: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(11)];
 /// How the engine's word of its own end begins.
 pub const CRASHED: &str = "Audio engine crashed";
-/// How many songs in a row may fail before the player stops.
-const MOST_FAILED: usize = 5;
+/// So many songs in a row that fail stop the player: two are passed over, and at the third it stops.
+const MOST_FAILED: usize = 3;
+/// A broken file may open too. One that was heard for so many seconds is not, and the failures are counted anew.
+const PLAYS_WELL: f64 = 5.0;
+/// In the engine's error of such a file, which seemed to play until then.
+const NO_SOUND: &str = "gave no sound";
 /// The server works Autoplay's picks out after the change that called for them.
 const LOOK_AGAIN: Duration = Duration::from_secs(4);
 const MOST_LOOKS: u32 = 4;
@@ -57,6 +63,9 @@ pub trait World: Luck {
     /// What plays the song `entry`. That needs no more than its `media`: only the first entries come with their tracks.
     /// None when it cannot play now.
     fn sound(&mut self, entry: &Entry) -> Option<Sound>;
+    /// A song by chance of those on this device, for when nothing queued can play, and none of `but` if there is another.
+    /// None too when the person has Autoplay off.
+    fn any_song(&mut self, but: &[Media]) -> Option<Song>;
     /// Where the file `track` of the book or episode `media` is streamed from. None when the engine cannot play it.
     fn address(&mut self, media: &Media, track: &Track) -> Option<String>;
 }
@@ -355,6 +364,10 @@ pub enum Notice {
     NoOutput { message: String },
     /// The server could not be asked for what is to play.
     Unreached,
+    /// The server is away and this song is not on this device. It stays queued while others play.
+    Waits { title: String },
+    /// The server is away, and of what follows this item nothing is on this device.
+    Offline { title: String },
     /// The server has no such book or episode any more.
     Gone,
     /// This book or episode cannot play on, `for_good` when it never will here. Its place is kept.
@@ -426,6 +439,10 @@ struct Now {
     unsaid: bool,
     aim: Option<(f64, i64)>,
     cut: Option<f64>,
+    /// Whether nobody queued it: Autoplay picked it, here or on the server.
+    picked: bool,
+    /// Whether the engine has it still, paused, while the server is asked where it is.
+    is_held: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -484,6 +501,13 @@ pub struct Player {
     session: Option<Session>,
     /// Whether Audion's own queue plays, or is about to: this one then starts nothing.
     lent: bool,
+    /// Whether the server did not answer when it was last asked, or not as itself. Then only what is on this device
+    /// plays, and the engine's.
+    away: bool,
+    /// Whether a stream failed, and the server is being asked if it is there at all.
+    doubts: bool,
+    /// Whether it was said that songs wait since the server went away.
+    said_waits: bool,
     changes: u64,
     now: Option<Now>,
     begun: u64,
@@ -526,6 +550,13 @@ impl From<Song> for Entry {
     }
 }
 
+impl From<&Entry> for Song {
+    fn from(entry: &Entry) -> Song {
+        let Entry { item: Item { named, title, sub, duration, .. }, art, .. } = entry.clone();
+        Song { media: named.media, title, sub, duration, art }
+    }
+}
+
 impl From<&Entry> for Row {
     fn from(entry: &Entry) -> Row {
         let Entry { item, queue, art, autoplay, .. } = entry.clone();
@@ -563,6 +594,8 @@ impl Now {
             unsaid: false,
             aim: None,
             cut: None,
+            picked: false,
+            is_held: false,
         }
     }
 
@@ -610,13 +643,14 @@ impl Now {
 /// an address ends in the server's answer. Auralis says 404 or 422 of a song that is gone, blocked or too long, and
 /// 503 while it cannot stream at all.
 fn is_for_good(message: &str) -> bool {
-    const SONGS_OWN: [&str; 6] = [
+    const SONGS_OWN: [&str; 7] = [
         "(404 Not Found)",
         "(410 Gone)",
         "(422 Unprocessable",
         "No audio track found",
         "No audio codec params",
         "Failed to create decoder",
+        NO_SOUND,
     ];
     SONGS_OWN.iter().any(|own| message.contains(own))
 }
@@ -767,7 +801,7 @@ impl Player {
     /// Takes in what happened, and says what to do about it.
     pub fn handle(&mut self, event: Event, world: &mut dyn World) -> Vec<Effect> {
         let changes = self.changes;
-        let mut answered = false;
+        let (mut answered, mut was_away) = (false, false);
         match event {
             Event::SignedIn { kept } => self.sign_in(kept, world),
             Event::SignedOut => self.sign_out(world),
@@ -782,6 +816,8 @@ impl Player {
                 }
             }
             Event::Answer { session, asked, all_told } => {
+                was_away = std::mem::take(&mut self.away);
+                (self.doubts, self.said_waits) = (false, false);
                 if let Some(session) = session.filter(|_| all_told && asked == self.changes) {
                     self.take(*session, world);
                     answered = true;
@@ -792,7 +828,7 @@ impl Player {
                     self.has_waited(world);
                 }
             }
-            Event::Unreached if self.lent => {}
+            Event::Unreached if self.lent => self.away = true,
             Event::Unreached => self.is_unreached(world),
             Event::Planned { media, plan } => self.is_planned(media, plan),
             Event::Kept => self.goes_on(world),
@@ -801,6 +837,9 @@ impl Player {
                 self.overhear(song, path, at, listened, playing, world)
             }
             Event::Unlearned => self.unlearn(world),
+        }
+        if was_away {
+            self.tries_at_once(world);
         }
         if !self.lent {
             self.load_next(world);
@@ -813,6 +852,11 @@ impl Player {
         }
         self.show();
         std::mem::take(&mut self.effects)
+    }
+
+    /// Whether the server did not answer when it was last asked.
+    pub fn is_away(&self) -> bool {
+        self.away
     }
 
     /// How often the session was changed here. An answer comes with what this was when it was asked for.
@@ -944,7 +988,7 @@ impl Player {
             Tap::PlayItem { media, from, of } => self.play_item(media, from, of, world),
             Tap::QueueItem { item, chapters, how } => self.queue_item(item, chapters, how, world),
             Tap::Next => {
-                if self.go_on(world) {
+                if self.goes_on_somehow(world) {
                     self.playing = true;
                     self.begin(world);
                 } else {
@@ -1135,6 +1179,10 @@ impl Player {
         } else if self.go_back(world) {
             self.playing = true;
             self.begin(world);
+        } else if self.away {
+            // Nobody can say what was before it.
+            self.seek(0.0, world);
+            self.play(world);
         } else {
             self.say_position(true, world);
             self.log(vec![Told::Back], world);
@@ -1157,7 +1205,12 @@ impl Player {
             // On with what was queued since it ended, or once more.
             Some(Stage::Ended) => {
                 self.asked = None;
-                if !self.go_on(world) {
+                let goes_on = self.goes_on_somehow(world);
+                if !goes_on && self.away && !self.ahead().is_empty() {
+                    // It may be there again.
+                    return self.ask(Wanted::Next, true, world);
+                }
+                if !goes_on {
                     self.begun += 1;
                     if self.now.as_ref().is_some_and(|now| now.entry.queue == QueueType::Spoken) {
                         self.seek_to(0.0, world);
@@ -1192,6 +1245,8 @@ impl Player {
         let Some(now) = &mut self.now else { return };
         if now.in_engine() {
             self.effects.push(Effect::Pause);
+        } else if std::mem::take(&mut now.is_held) {
+            now.stage = Stage::Open;
         } else {
             now.stage = Stage::Idle;
             now.tries = 0;
@@ -1441,7 +1496,6 @@ impl Player {
         }
         if now.well >= TELL_EVERY {
             now.tries = 0;
-            self.failed = 0;
         }
         if now.untold >= TELL_EVERY {
             self.say_position(!self.playing, world);
@@ -1475,10 +1529,13 @@ impl Player {
                 return;
             }
         }
-        if !self.go_to(&next.named.item_id, next.named.again, world) {
+        let Some(entry) = self.ahead().into_iter().find(|entry| entry.item.named == next.named) else {
+            return self.finished(world);
+        };
+        self.ended_well();
+        if !self.goes_to(&entry, world) {
             return self.finished(world);
         }
-        self.ended_well();
         if let Some(now) = &mut self.now {
             now.stage = Stage::Opening;
             now.sound = Some(next.sound);
@@ -1536,13 +1593,19 @@ impl Player {
     }
 
     fn ended_well(&mut self) {
-        self.failed = 0;
+        if self.now.as_ref().is_some_and(|now| now.well >= PLAYS_WELL) {
+            self.failed = 0;
+        }
         self.backwards = false;
         self.notice = None;
     }
 
     /// The current item is over and nothing follows it, unless the server still has something.
     fn run_out(&mut self, goes_on: bool, world: &mut dyn World) {
+        if goes_on && self.away && self.plays_any(world) {
+            self.playing = true;
+            return self.begin(world);
+        }
         self.say_position(true, world);
         self.over();
         self.playing = false;
@@ -1554,7 +1617,12 @@ impl Player {
             }
         }
         self.effects.push(Effect::Stop);
-        self.ask(Wanted::Next, goes_on, world);
+        if goes_on && self.away {
+            self.asked = None;
+            self.notice = Some(Notice::Offline { title: self.title() });
+        } else {
+            self.ask(Wanted::Next, goes_on, world);
+        }
     }
 
     /// The error names the path when a sound could not be opened, and begins with "Stream" when one broke off. Any
@@ -1588,6 +1656,7 @@ impl Player {
             }
             Whose::Loaded => {
                 // The engine says so only once the song before it is over. It plays as if it had not been loaded.
+                self.loaded = None;
                 self.finished(world);
             }
             Whose::Output => {
@@ -1605,7 +1674,17 @@ impl Player {
                 self.effects.push(Effect::Stop);
                 let waits = self.waits_to_try();
                 let Some(now) = &mut self.now else { return };
+                if now.well >= PLAYS_WELL && !message.contains(NO_SOUND) {
+                    self.failed = 0;
+                }
                 let may_play = now.sound.as_ref().is_some_and(|sound| sound.streamed) && !is_for_good(message);
+                let is_music = now.entry.queue == QueueType::Music;
+                let gives_up = now.tries >= waits.len() && self.doubts;
+                if may_play && is_music && self.playing && (self.away || gives_up) {
+                    // With no word from the server in all that time, it is as good as away.
+                    self.away = true;
+                    return self.leaves_it_queued(world);
+                }
                 let Some(after) = waits.get(now.tries).filter(|_| may_play) else {
                     if now.entry.queue == QueueType::Spoken && may_play {
                         return self.halt(Notice::Halted { title: self.title(), for_good: false }, world);
@@ -1622,6 +1701,11 @@ impl Player {
                 now.well = 0.0;
                 self.turn += 1;
                 self.effects.push(Effect::Wake { after: *after, turn: self.turn });
+                if !self.away && !self.doubts {
+                    // Is it the song, or is nothing there?
+                    self.doubts = true;
+                    self.effects.push(Effect::ReadSession { after: Duration::ZERO });
+                }
             }
         }
     }
@@ -1807,21 +1891,39 @@ impl Player {
 
     /// The first of what follows that can play, and how many before it cannot.
     fn next(&self, world: &mut dyn World) -> Option<(usize, Entry, Option<Sound>)> {
-        let mut line = self.line().into_iter().enumerate();
-        line.find_map(|(at, entry)| {
+        let mut ahead = self.ahead().into_iter().enumerate();
+        ahead.find_map(|(at, entry)| {
             let sound = self.sound(&entry, start_of(&entry), world);
-            (sound.is_some() || self.awaits(&entry)).then_some((at, entry, sound))
+            let plays = match &sound {
+                Some(sound) => self.is_there(&entry, sound),
+                None => self.awaits(&entry) && !self.away,
+            };
+            plays.then_some((at, entry, sound))
         })
     }
 
     /// Goes on to what follows. False when nothing does that can play.
     fn go_on(&mut self, world: &mut dyn World) -> bool {
         let Some((passed, entry, _)) = self.next(world) else { return false };
-        if passed > 0 && self.notice.is_none() {
+        if passed > 0 && self.notice.is_none() && !self.away {
             let title = self.line().swap_remove(0).item.title;
             self.notice = Some(Notice::Skipped { title, in_a_row: passed });
         }
-        self.go_to(entry.id(), entry.item.named.again, world)
+        self.goes_to(&entry, world)
+    }
+
+    /// Goes to `entry`, one of those `ahead`. While the server is away, what is passed over on the way stays queued.
+    fn goes_to(&mut self, entry: &Entry, world: &mut dyn World) -> bool {
+        let is_first = self.ahead().first().is_some_and(|first| first.item.named == entry.item.named);
+        let went = if self.away && !is_first {
+            self.goes_past(entry, world)
+        } else {
+            self.go_to(entry.id(), entry.item.named.again, world)
+        };
+        if let Some(now) = self.now.as_mut().filter(|_| went) {
+            now.picked = entry.autoplay;
+        }
+        went
     }
 
     /// Goes to the entry `id`, wherever it is queued. False when it is nowhere. Past others to a later chapter of the
@@ -1849,7 +1951,10 @@ impl Player {
 
     /// Goes back to what was heard before. False when nothing is remembered that can play.
     fn go_back(&mut self, world: &mut dyn World) -> bool {
-        let can_play = |entry: &&Entry| entry.queue == QueueType::Spoken || world.sound(entry).is_some();
+        let is_away = self.away;
+        let can_play = |entry: &&Entry| {
+            entry.queue == QueueType::Spoken || world.sound(entry).is_some_and(|sound| !(is_away && sound.streamed))
+        };
         let Some(before) = self.heard.last().filter(can_play).cloned() else { return false };
         self.say_position(true, world);
         let Some(session) = &self.session else { return false };
@@ -1906,6 +2011,9 @@ impl Player {
     /// Has the engine play the current item, from where it is. Paused, the engine gets it only once it is to play.
     fn begin(&mut self, world: &mut dyn World) {
         self.loaded = None;
+        if let Some(now) = &mut self.now {
+            now.is_held = false;
+        }
         let playing = self.playing;
         let Some(now) = self.now.as_mut().filter(|_| playing) else {
             self.playing = false;
@@ -2046,6 +2154,7 @@ mod tests {
     use super::super::line::tests::{pick, session_of, song, spoken, with_spoken};
     use super::*;
 
+    mod away;
     mod spoken;
 
     /// A world whose chance, ids and time are the test's.
@@ -2056,6 +2165,8 @@ mod tests {
         /// Of these songs the file is on the phone.
         on_phone: Vec<&'static str>,
         cannot_play: Vec<&'static str>,
+        /// What there is by chance, the first of them first.
+        by_chance: Vec<&'static str>,
     }
 
     impl Luck for Fake {
@@ -2088,6 +2199,9 @@ mod tests {
             let streamed = !self.on_phone.contains(&title);
             let path = if streamed { address(title) } else { format!("/phone/{title}") };
             (!self.cannot_play.contains(&title)).then_some(Sound { path, gain: None, streamed, part: None })
+        }
+        fn any_song(&mut self, but: &[Media]) -> Option<Song> {
+            self.by_chance.iter().map(|title| listed(title)).find(|song| !but.contains(&song.media))
         }
         fn address(&mut self, media: &Media, track: &Track) -> Option<String> {
             let title = media.id.trim_start_matches("song");
@@ -2325,6 +2439,11 @@ mod tests {
     const AWAY: &str = "HTTP status server error (503 Service Unavailable) for url (http://127.0.0.1/x)";
     const GONE: &str = "HTTP status client error (404 Not Found) for url (http://127.0.0.1/x)";
 
+    /// The file is not what it says it is.
+    fn broken() -> Event {
+        Event::Failed { message: "Stream gave no sound: read as mp3, 9 packets refused".into() }
+    }
+
     fn broken_off() -> Event {
         Event::Failed { message: "Stream I/O error at 40.00s (9 packets): reset [stream: q=503]".into() }
     }
@@ -2555,10 +2674,13 @@ mod tests {
     fn a_streamed_song_that_fails_is_tried_twice_more_and_then_passed_over() {
         let mut bench = Bench::playing();
         bench.taps(Tap::Next);
-        assert_eq!(bench.fails("b", AWAY), ["stop", "wake in 2"]);
+        assert_eq!(bench.fails("b", AWAY), ["stop", "wake in 2", "read in 0"]);
         assert_eq!((bench.now(), bench.state(), bench.notice()), ("b", (true, true), None));
+        // The server is there, so it is the song.
+        bench.answers_as_of(0, queue_with(&[], &[]));
         assert_eq!(bench.wakes(), ["play b from 0"]);
-        assert_eq!(bench.fails("b", AWAY), ["stop", "wake in 11"]);
+        assert_eq!(bench.fails("b", AWAY), ["stop", "wake in 11", "read in 0"]);
+        bench.answers_as_of(0, queue_with(&[], &[]));
         assert_eq!(bench.wakes(), ["play b from 0"]);
         assert_eq!(bench.fails("b", AWAY), ["stop", "play c from 0"]);
         assert_eq!(bench.notice(), Some(Notice::Skipped { title: "b".into(), in_a_row: 1 }));
@@ -2570,7 +2692,7 @@ mod tests {
     fn one_that_breaks_off_goes_on_from_the_place_it_had_reached() {
         let mut bench = Bench::playing();
         bench.hears("a", 40.0);
-        assert_eq!(bench.does(broken_off()), ["stop", "wake in 2"]);
+        assert_eq!(bench.does(broken_off()), ["stop", "wake in 2", "read in 0"]);
         assert_eq!((bench.now(), bench.state()), ("a", (true, true)));
         assert_eq!(bench.wakes(), ["play a from 40"]);
         assert_eq!(bench.hears("a", 40.1), ["load b"]);
@@ -2632,23 +2754,32 @@ mod tests {
     }
 
     #[test]
-    fn five_songs_that_fail_in_a_row_stop_it() {
-        let mut bench = Bench::plays(queue_with(&["b", "c", "d", "e", "f", "g"], &["p"]));
+    fn two_songs_that_fail_are_passed_over_and_the_third_stops_it() {
+        let mut bench = Bench::plays(queue_with(&["b", "c", "d", "e", "f"], &["p"]));
         bench.taps(Tap::Next);
-        for (song, then) in [("b", "c"), ("c", "d"), ("d", "e"), ("e", "f")] {
-            for _ in 0..2 {
-                bench.fails(song, AWAY);
-                bench.wakes();
-            }
-            assert_eq!(bench.fails(song, AWAY), ["stop".to_string(), format!("play {then} from 0")]);
+        // One that opens and gives no sound is no better.
+        for (song, then) in [("b", "c"), ("c", "d")] {
+            bench.hears_on(song, 0, 60);
+            assert_eq!(bench.does(broken()), ["stop".to_string(), format!("play {then} from 0")]);
         }
-        assert_eq!(bench.fails("f", GONE), ["stop", "stop"]);
-        assert_eq!((bench.now(), bench.state()), ("f", (false, false)));
-        assert_eq!(bench.notice(), Some(Notice::Stopped { title: "f".into(), in_a_row: 5 }));
+        assert_eq!(bench.fails("d", GONE), ["stop", "stop"]);
+        assert_eq!((bench.now(), bench.state()), ("d", (false, false)));
+        assert_eq!(bench.notice(), Some(Notice::Stopped { title: "d".into(), in_a_row: 3 }));
         // It is tried again when asked for, and the count begins anew.
-        assert_eq!(bench.taps(Tap::Play), ["play f from 0"]);
-        assert_eq!(bench.fails("f", GONE), ["stop", "play g from 0"]);
-        assert_eq!(bench.notice(), Some(Notice::Skipped { title: "f".into(), in_a_row: 1 }));
+        assert_eq!(bench.taps(Tap::Play), ["play d from 0"]);
+        assert_eq!(bench.fails("d", GONE), ["stop", "play e from 0"]);
+        assert_eq!(bench.notice(), Some(Notice::Skipped { title: "d".into(), in_a_row: 1 }));
+    }
+
+    #[test]
+    fn songs_that_end_as_they_begin_are_no_better_than_broken_ones() {
+        let mut bench = Bench::plays(queue_with(&["b", "c", "d", "e"], &[]));
+        bench.taps(Tap::Next);
+        bench.fails("b", GONE);
+        bench.hears("c", 1.0);
+        bench.does(Event::Finished);
+        bench.fails("d", GONE);
+        assert_eq!(bench.notice(), Some(Notice::Skipped { title: "d".into(), in_a_row: 2 }));
     }
 
     #[test]
@@ -2656,7 +2787,7 @@ mod tests {
         let mut bench = Bench::playing();
         bench.taps(Tap::Next);
         bench.fails("b", GONE);
-        bench.hears("c", 1.0);
+        bench.hears_on("c", 0, 5);
         bench.does(Event::Finished);
         assert_eq!(bench.notice(), None);
         bench.fails("d", GONE);
@@ -2684,7 +2815,7 @@ mod tests {
         let mut bench = Bench::playing();
         assert_eq!(bench.fails("b", AWAY), ["play b from 0"]);
         assert_eq!((bench.now(), bench.notice(), bench.state()), ("b", None, (true, true)));
-        assert_eq!(bench.fails("b", AWAY), ["stop", "wake in 2"]);
+        assert_eq!(bench.fails("b", AWAY), ["stop", "wake in 2", "read in 0"]);
     }
 
     #[test]
@@ -3512,7 +3643,7 @@ mod tests {
 
         let mut bench = Bench::playing();
         bench.hears("a", 30.0);
-        assert_eq!(bench.does(Event::Failed { message: "Stream broke".into() }), ["stop", "wake in 2"]);
+        assert_eq!(bench.does(Event::Failed { message: "Stream broke".into() }), ["stop", "wake in 2", "read in 0"]);
         bench.player.lend(true);
         // The time to try it again passes just then.
         assert_eq!(bench.wakes(), [""; 0]);

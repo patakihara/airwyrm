@@ -349,6 +349,12 @@ function giveKept(snapshot: Snapshot | null): void {
     queueOwned.set(true);
 }
 
+/** Has the player know whether Autoplay is on, for when Auralis can't be reached. It takes that from the answer. */
+async function readAutoplay(): Promise<void> {
+    await invoke('auralis_request', { method: 'GET', path: '/api/settings' })
+        .catch((e) => console.warn('[Auralis] The settings could not be read:', e));
+}
+
 // ── What the player shows ───────────────────────────────────────────────────
 
 function show(snapshot: Snapshot | null): void {
@@ -469,6 +475,8 @@ function say({ notice, stopsAfterThis, playing }: Snapshot, before: Snapshot | n
     if (notice.kind === 'skipped') addToast(`Can’t play “${notice.title}”, so it was skipped`, 'warning');
     else if (notice.kind === 'stopped') addToast('Playback stopped after multiple track errors', 'error');
     else if (notice.kind === 'noOutput') addToast(`Audio error: ${notice.message}`, 'error');
+    else if (notice.kind === 'waits') addToast(`Can’t reach Auralis, so “${notice.title}” waits in the queue`);
+    else if (notice.kind === 'offline') addToast('Can’t reach Auralis, and nothing that follows is on this device', 'warning');
     else if (notice.kind === 'unreached') addToast('Can’t reach Auralis to play that', 'error');
     else if (notice.kind === 'gone') addToast('Auralis no longer has that', 'error');
     else if (notice.kind === 'halted') {
@@ -813,11 +821,13 @@ export async function initAuralisQueue(): Promise<void> {
         console.error('[Auralis] not available:', e);
     }
     let was = get(session);
+    if (was.owns_queue) void readAutoplay();
     await startAsLeft();
     session.subscribe((now) => {
         const { signed_in, owns_queue, learns, username, server_queue } = was;
         was = now;
         const isOther = !now.signed_in || (username !== null && now.username !== null && username !== now.username);
+        if (now.owns_queue && (!owns_queue || isOther)) void readAutoplay();
         // Music goes on when it may be told of again, until a list is played.
         if (now.owns_queue !== owns_queue) give(now.owns_queue, get(currentTrack) !== null || (signed_in && !learns));
         // Nobody gets another's songs. What only this device has stays.

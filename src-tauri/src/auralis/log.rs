@@ -178,6 +178,21 @@ impl Log {
         batch
     }
 
+    /// How many of the first commands come before one that goes on to another entry. Music played by the order it had
+    /// here then, and by any other the server would take what lies between for passed over.
+    fn played_by_here(&self) -> usize {
+        self.commands.iter().rposition(goes_on).unwrap_or(0)
+    }
+
+    /// Tells the order of `withheld` after all, if music went on by it while the server was asked.
+    fn says_order(&mut self, withheld: Command) {
+        if self.commands.iter().any(goes_on) {
+            let id = uuid::Uuid::new_v4().to_string();
+            self.commands.insert(0, Command { id, late: None, ..withheld });
+            self.save();
+        }
+    }
+
     /// Takes in what came of `batch`, now, in milliseconds since 1970.
     pub fn settle(&mut self, batch: &[Command], verdict: &Verdict, now: i64) -> Then {
         match verdict {
@@ -294,6 +309,14 @@ fn joined(last: &Command, mut next: Command) -> Command {
     next
 }
 
+fn goes_on(command: &Command) -> bool {
+    matches!(command.told, Told::Started(_) | Told::Jump { .. } | Told::Next)
+}
+
+fn orders(command: &Command) -> bool {
+    matches!(command.told, Told::Shuffle { order: Some(_), .. })
+}
+
 /// `command` as it is sent now. How an album is kept, and the order of a shuffle, are the server's to say, which knows
 /// all that is queued. It takes this device's only once music has played by that without it. None when nothing is left.
 fn as_sent(command: &Command, is_late: bool) -> Option<Command> {
@@ -328,9 +351,9 @@ pub enum Next {
 
 /// Sends what waits longest in `log`, a batch at most. `now` is the time in milliseconds since 1970.
 pub(crate) async fn send(server: &impl Server, log: &Mutex<Log>, now: impl Fn() -> i64) -> Sent {
-    let (person, batch) = {
+    let (person, batch, by_here) = {
         let mut log = log.lock().unwrap();
-        (log.person.clone(), log.next_batch())
+        (log.person.clone(), log.next_batch(), log.played_by_here())
     };
     if batch.is_empty() {
         return Sent { then: Next::Nothing, taken: None };
@@ -339,8 +362,10 @@ pub(crate) async fn send(server: &impl Server, log: &Mutex<Log>, now: impl Fn() 
         return Sent { then: Next::SignedOut, taken: None };
     }
     let sent_at = now();
-    let is_late = |command: &Command| !(0..FRESH).contains(&(sent_at - command.at));
-    let mut commands: Vec<Command> = batch.iter().filter_map(|command| as_sent(command, is_late(command))).collect();
+    let is_late = |at: usize| at < by_here || !(0..FRESH).contains(&(sent_at - batch[at].at));
+    let withheld = (0..batch.len()).rfind(|at| !is_late(*at) && orders(&batch[*at])).map(|at| batch[at].clone());
+    let mut commands: Vec<Command> =
+        batch.iter().enumerate().filter_map(|(at, command)| as_sent(command, is_late(at))).collect();
     if commands.is_empty() {
         commands = batch.iter().filter_map(|command| as_sent(command, true)).collect();
     }
@@ -350,7 +375,11 @@ pub(crate) async fn send(server: &impl Server, log: &Mutex<Log>, now: impl Fn() 
     let verdict = verdict(server.ask(Method::POST, COMMANDS, Some(body)).await);
     let mut then = log.lock().unwrap().settle(&batch, &verdict, now());
     if matches!(verdict, Verdict::Taken(_)) && then == Then::GoOn {
-        log.lock().unwrap().let_go(&unsaid.iter().map(|command| command.id.as_str()).collect());
+        let mut log = log.lock().unwrap();
+        log.let_go(&unsaid.iter().map(|command| command.id.as_str()).collect());
+        if let Some(withheld) = withheld {
+            log.says_order(withheld);
+        }
     }
     if then == Then::AskOthers {
         let answered = matches!(server.ask(Method::GET, SESSIONS, None).await, Ok((200, _)));
@@ -794,6 +823,39 @@ mod tests {
         log.lock().unwrap().add([made[1].clone()]);
         assert_eq!(send(&server, &log, || 1_500).await.then, Next::Nothing);
         assert_eq!(sent(&server), [[shuffle("order", order())]]);
+    }
+
+    #[tokio::test]
+    async fn an_order_that_music_went_on_by_is_told_however_soon() {
+        let folder = Folder::new();
+        let log = Mutex::new(Log::open(&folder.0, "kara"));
+        let shuffle = |id: &str, order| command(id, 1_000, Told::Shuffle { on: true, order });
+        let order = || Some(vec!["b".to_string(), "a".to_string()]);
+        let sent = |server: &Fake| -> Vec<Vec<Command>> {
+            let asked = std::mem::take(&mut *server.asked.lock().unwrap());
+            asked.into_iter().map(|(_, body)| Vec::deserialize(&body.unwrap()["commands"]).unwrap()).collect()
+        };
+        let server = Fake::default();
+        log.lock().unwrap().add([shuffle("tap", order()), command("on", 1_100, Told::Next), shuffle("again", order())]);
+        send(&server, &log, || 1_200).await;
+        assert_eq!(sent(&server), [[shuffle("tap", order()), command("on", 1_100, Told::Next), shuffle("again", None)]]);
+        // It goes on while the server is asked. It is told of the order then, as a new command.
+        log.lock().unwrap().add([shuffle("late", order())]);
+        let asked = Mutex::new(Some(command("next", 1_300, Told::Next)));
+        let during = || {
+            let next = asked.lock().unwrap().take();
+            next.into_iter().for_each(|next| log.lock().unwrap().add([next]));
+            1_200
+        };
+        assert_eq!(send(&server, &log, during).await.then, Next::More);
+        send(&server, &log, || 1_400).await;
+        let sent = sent(&server);
+        assert_eq!(sent[0], [shuffle("late", None)]);
+        assert_eq!((sent[1].len(), &sent[1][0].told), (2, &shuffle("late", order()).told));
+        assert!(sent[1][0].id != "late" && sent[1][1].id == "next");
+        // Nothing went on, nothing is told anew.
+        log.lock().unwrap().add([shuffle("calm", order())]);
+        assert_eq!(send(&server, &log, || 1_200).await.then, Next::Nothing);
     }
 
     #[tokio::test]

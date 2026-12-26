@@ -36,6 +36,8 @@ export type Notice =
     | { kind: 'skipped' | 'stopped'; title: string; inARow: number }
     | { kind: 'ranOut'; title: string }
     | { kind: 'noOutput'; message: string }
+    /** Auralis can't be reached, and this song is not on this device: it waits, or with `offline` so does all that follows it. */
+    | { kind: 'waits' | 'offline'; title: string }
     /** Auralis could not be asked for what is to play, or has it no more. */
     | { kind: 'unreached' | 'gone' }
     /** A book or an episode that cannot play on, `forGood` when it never will here. */

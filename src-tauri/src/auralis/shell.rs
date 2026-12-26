@@ -14,6 +14,7 @@
 //! While the engine is this queue's, so are the buttons outside the page and what is shown there (`remote.rs`).
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -46,6 +47,8 @@ const LONGEST_REST: Duration = Duration::from_secs(60);
 /// For how long a change to the next song is waited for as the queue is handed over. The song may still have to be
 /// opened. After that, Audion's queue starts it.
 const CHANGE_TAKES: Duration = Duration::from_secs(6);
+/// How long the server may take for an answer before the player goes on as if it were away. The answer still counts.
+const SLOW: Duration = Duration::from_secs(15);
 /// How soon the page is to have its queue ready.
 const PAGE_TAKES: Duration = Duration::from_secs(10);
 
@@ -82,6 +85,8 @@ pub trait Outside: World + Send + 'static {
     fn album_with(&mut self, track: i64) -> Option<(Vec<Song>, usize, Option<Page>)>;
     /// Has Audion's queue play the library's song `track`, which this one cannot.
     fn play_as_own(&self, track: i64);
+    /// The server is there again, for what else waits for it.
+    fn reached(&self);
     /// Tells the page that this queue has the engine again, which it did not ask for.
     fn took_back(&self);
     /// Whoever is signed in hears this song, or it is over.
@@ -100,6 +105,8 @@ pub enum Message {
     Speed(f64),
     /// The network is there again.
     Online,
+    /// The server answered something that was not asked for this queue.
+    Reached,
     /// Something else was shown outside the page.
     ShowAgain,
     /// What Audion's queue has the engine play, or None once that is nothing.
@@ -148,6 +155,10 @@ enum Word {
     Read { after: Duration },
     /// The server may be reached again.
     Online,
+    /// It was, by something else.
+    Reached,
+    /// Whether something plays. Without that, and with nothing to tell, a server that is away is not asked again.
+    Plays(bool),
 }
 
 /// The player's thread, before it runs.
@@ -188,6 +199,10 @@ pub struct Shell<O> {
     speed: f64,
     /// Since when the server is to say what plays next.
     hopes: Option<Instant>,
+    /// What the task was last told of whether something plays, and what the player last knew of whether the server is
+    /// away.
+    plays: bool,
+    was_away: bool,
 }
 
 /// Whose queue is open.
@@ -212,6 +227,8 @@ pub struct Talk {
     /// The server is left alone until then.
     rests: Option<Instant>,
     tries: u32,
+    plays: bool,
+    slow: Duration,
     online: Arc<Notify>,
 }
 
@@ -251,9 +268,24 @@ pub fn new<O: Outside>(outside: O, dir: PathBuf, (say, inbox): (Sender<Message>,
         is_held: false,
         speed: 1.0,
         hopes: None,
+        plays: false,
+        was_away: false,
     };
-    let talk =
-        Talk { words, say, changes, to: None, reads: false, finds: false, plan: None, read: None, rests: None, tries: 0, online };
+    let talk = Talk {
+        words,
+        say,
+        changes,
+        to: None,
+        reads: false,
+        finds: false,
+        plan: None,
+        read: None,
+        rests: None,
+        tries: 0,
+        plays: false,
+        slow: SLOW,
+        online,
+    };
     (shell, talk)
 }
 
@@ -293,6 +325,7 @@ impl<O: Outside> Shell<O> {
                 // What is being asked now went out over the network that is gone.
                 self.online.notify_one();
             }
+            Message::Reached => self.tell(Word::Reached),
             Message::ShowAgain => self.board.forget(),
             Message::Engine(event) => {
                 if !self.aside {
@@ -541,6 +574,8 @@ impl<O: Outside> Shell<O> {
             return;
         }
         self.is_new = false;
+        // Whoever taps may see that the network is back, before this has.
+        self.tell(Word::Reached);
         if std::mem::take(&mut self.aside) {
             // From here on nothing of Audion's reaches the engine, and what did is stopped.
             self.outside.plays_here(true);
@@ -676,6 +711,14 @@ impl<O: Outside> Shell<O> {
         // Only what is in the log already counts as told once that is empty.
         self.changes.store(self.player.changes(), Ordering::Release);
         words.into_iter().for_each(|word| self.tell(word));
+        let plays = self.player.is_to_play();
+        if std::mem::replace(&mut self.plays, plays) != plays {
+            self.tell(Word::Plays(plays));
+        }
+        let is_away = self.player.is_away();
+        if std::mem::replace(&mut self.was_away, is_away) && !is_away {
+            self.outside.reached();
+        }
         if changed {
             self.keep_within(KEEP_CHANGE);
         }
@@ -767,12 +810,17 @@ impl Talk {
             Word::Logged => {}
             Word::Plan(media) => self.plan = Some(media),
             Word::Read { after } => self.read = Some(Instant::now() + after),
-            Word::Online => {
-                self.answered();
-                if let Some((_, log)) = &self.to {
-                    log.lock().unwrap().try_anew();
-                }
-            }
+            Word::Online => self.tries_anew(),
+            Word::Reached if self.rests.is_some() => self.tries_anew(),
+            Word::Reached => {}
+            Word::Plays(plays) => self.plays = plays,
+        }
+    }
+
+    fn tries_anew(&mut self) {
+        self.answered();
+        if let Some((_, log)) = &self.to {
+            log.lock().unwrap().try_anew();
         }
     }
 
@@ -785,8 +833,13 @@ impl Talk {
         self.to.as_ref().is_some_and(|(_, log)| !log.lock().unwrap().is_empty())
     }
 
-    /// When the server is to be asked something next. None when there is nothing to ask.
+    /// When the server is to be asked something next. None when there is nothing to ask, or when it is away and nobody
+    /// would miss the answer: with nothing to tell and nothing playing, no timer wakes the phone. It is asked once
+    /// something says that it may be there.
     fn due(&self) -> Option<Instant> {
+        if self.rests.is_some() && !self.plays && !self.logged() {
+            return None;
+        }
         let reads = self.to.is_some() && self.reads;
         let at = if self.finds || self.logged() || reads && self.plan.is_some() {
             Some(Instant::now())
@@ -800,7 +853,7 @@ impl Talk {
     /// plan has the server play what it is of, so the server is to know first how that came about.
     async fn ask(&mut self, server: &impl Listens) {
         if self.finds {
-            match server.find_person().await {
+            match self.patiently(server.find_person()).await {
                 Ok(person) => {
                     self.finds = false;
                     self.answered();
@@ -822,7 +875,7 @@ impl Talk {
     async fn send(&mut self, server: &impl Listens) {
         let Some((visit, log)) = self.to.clone() else { return };
         let asked = self.changes.load(Ordering::Acquire);
-        let sent = log::send(server, &log, now).await;
+        let sent = self.patiently(log::send(server, &log, now)).await;
         self.rests = None;
         match sent.then {
             Next::Nothing | Next::More => self.answered(),
@@ -841,7 +894,8 @@ impl Talk {
 
     async fn plan(&mut self, media: Media, server: &impl Listens) {
         let Some((visit, _)) = self.to.clone() else { return };
-        let plan = match server.ask(Method::POST, "/api/play", Some(json!({ "ref": media }))).await {
+        let asked = server.ask(Method::POST, "/api/play", Some(json!({ "ref": media })));
+        let plan = match self.patiently(asked).await {
             Ok((200, plan)) => {
                 Whole::read(media.clone(), &plan).map_or(Planned::Refused, |whole| Planned::Whole(Box::new(whole)))
             }
@@ -850,6 +904,16 @@ impl Talk {
         };
         self.plan = None;
         let _ = self.say.send(Message::Answered { visit, event: Event::Planned { media, plan } });
+    }
+
+    /// Waits for what was `asked`. The player hears of it when that takes long.
+    async fn patiently<T>(&self, asked: impl Future<Output = T>) -> T {
+        tokio::pin!(asked);
+        if let Ok(answer) = tokio::time::timeout(self.slow, &mut asked).await {
+            return answer;
+        }
+        self.is_unreached();
+        asked.await
     }
 
     fn is_unreached(&self) {
@@ -861,7 +925,7 @@ impl Talk {
     async fn read(&mut self, server: &impl Listens) {
         let Some((visit, log)) = self.to.clone() else { return };
         let asked = self.changes.load(Ordering::Acquire);
-        let body = match server.ask(Method::GET, SESSION, None).await {
+        let body = match self.patiently(server.ask(Method::GET, SESSION, None)).await {
             Ok((200, body)) if body["person"].is_string() => body,
             Ok((status, body)) => {
                 // One of an older version has none, and nobody to have one waits for a sign-in.
@@ -933,7 +997,7 @@ mod tests {
     use super::super::line::{Command, Entry, Origin, OriginKind, Told, Track};
     use super::super::lists::Server;
     use super::super::plays::Listener;
-    use super::super::queue::{Song, Sound};
+    use super::super::queue::{Notice, Song, Sound};
     use super::super::rules::Luck;
     use super::*;
 
@@ -954,6 +1018,10 @@ mod tests {
         here: bool,
         /// The songs of the album that each song of the library is on.
         album: Vec<Song>,
+        /// The songs that are on this device.
+        on_phone: Vec<String>,
+        /// How often it was said that the server is there again.
+        reached: usize,
         /// What the engine says before it answers that nothing follows, and whether it is changing to the next song.
         says: Vec<Event>,
         changes: bool,
@@ -1005,7 +1073,11 @@ mod tests {
             1
         }
         fn sound(&mut self, entry: &Entry) -> Option<Sound> {
-            Some(Sound { path: path(&entry.item.title), gain: None, streamed: true, part: None })
+            let streamed = !self.0.lock().unwrap().on_phone.contains(&entry.item.title);
+            Some(Sound { path: path(&entry.item.title), gain: None, streamed, part: None })
+        }
+        fn any_song(&mut self, _: &[Media]) -> Option<Song> {
+            None
         }
         fn address(&mut self, media: &Media, track: &Track) -> Option<String> {
             Some(path(&format!("{}@{}", media.id.trim_start_matches("song"), track.offset)))
@@ -1063,6 +1135,9 @@ mod tests {
         fn play_as_own(&self, track: i64) {
             self.does(format!("audion plays {track}"));
         }
+        fn reached(&self) {
+            self.0.lock().unwrap().reached += 1;
+        }
         fn took_back(&self) {
             self.does("tell the page".into());
         }
@@ -1103,6 +1178,20 @@ mod tests {
             bench.hears("a", 1.0);
             bench.app.done();
             bench
+        }
+
+        fn notice(&self) -> Option<Notice> {
+            self.app.0.lock().unwrap().shown.as_ref().unwrap().notice.clone()
+        }
+
+        fn has_on_phone(&self, songs: &[&str]) {
+            self.app.0.lock().unwrap().on_phone = songs.iter().map(|song| song.to_string()).collect();
+        }
+
+        fn ends(&mut self, title: &str) -> Vec<String> {
+            self.hears(title, 6.0);
+            self.shell.hear(Message::Engine(Event::Finished));
+            self.app.done()
         }
 
         fn taps(&mut self, tap: Tap) -> Vec<String> {
@@ -1186,7 +1275,7 @@ mod tests {
                 self.talk.hear(word);
             }
             if self.talk.due().is_some_and(|at| at <= Instant::now()) {
-                tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(self.talk.ask(server));
+                tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(self.talk.ask(server));
             }
         }
 
@@ -1221,6 +1310,8 @@ mod tests {
         session: Mutex<Value>,
         person: Result<Option<String>, String>,
         is_away: bool,
+        /// What comes in the place of every answer.
+        instead: Option<(u16, Value)>,
         asked: Mutex<Vec<String>>,
         got: Mutex<Vec<Command>>,
         /// Done while it works out an answer.
@@ -1235,6 +1326,7 @@ mod tests {
                 session: Mutex::new(serde_json::to_value(session()).unwrap()),
                 person: Ok(Some("kara".into())),
                 is_away: false,
+                instead: None,
                 asked: Mutex::default(),
                 got: Mutex::default(),
                 meanwhile: Mutex::default(),
@@ -1253,6 +1345,9 @@ mod tests {
             }
             if self.is_away {
                 return Err("away".into());
+            }
+            if let Some(instead) = &self.instead {
+                return Ok(instead.clone());
             }
             let session = self.session.lock().unwrap().clone();
             let Some(body) = body else { return Ok((200, session)) };
@@ -1386,7 +1481,7 @@ mod tests {
             while let Ok(word) = talk.words.try_recv() {
                 talk.hear(word);
             }
-            tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(talk.ask(server));
+            tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(talk.ask(server));
         };
         run(&mut bench.talk, &server);
         assert!(server.meanwhile.lock().unwrap().is_none());
@@ -1411,6 +1506,9 @@ mod tests {
         assert_eq!(server.asked().len(), 1);
         let rest = |talk: &Talk| talk.rests.unwrap().duration_since(Instant::now()).as_secs();
         assert_eq!(rest(&bench.talk), 9);
+        // Nothing plays and nothing is to be told, so it is not asked again by itself.
+        assert_eq!(bench.talk.due(), None);
+        bench.talk.hear(Word::Plays(true));
         bench.talk.rests = Some(Instant::now());
         bench.asks(&server);
         assert_eq!(rest(&bench.talk), 19);
@@ -1970,8 +2068,10 @@ mod tests {
         bench.taps(chooses("tale"));
         bench.asks(&server);
         bench.hears_the_server();
-        assert_eq!(bench.app.done(), ["load b"]);
-        assert_eq!(bench.app.0.lock().unwrap().shown.as_ref().unwrap().notice, Some(super::super::queue::Notice::Unreached));
+        // The song before goes on. The one after it is not on this device.
+        assert_eq!(bench.app.done(), [""; 0]);
+        assert_eq!(bench.app.shown(), Some(("a".into(), true)));
+        assert_eq!(bench.notice(), Some(Notice::Unreached));
     }
 
     // ── The sound's other users ─────────────────────────────────────────────
@@ -2109,5 +2209,188 @@ mod tests {
         let run = async { tokio::join!(talk.run(&server), online) };
         tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(run);
         assert!(log_of(&folder, "kara").is_empty());
+    }
+
+    // ── With no server ──────────────────────────────────────────────────────
+
+    fn away() -> Fake {
+        Fake { is_away: true, ..Fake::new() }
+    }
+
+    /// a plays, and the server does not answer.
+    fn cut_off(folder: &Folder, server: &Fake) -> Bench {
+        let mut bench = Bench::new(folder);
+        bench.has_on_phone(&["a", "c"]);
+        bench.answers(session());
+        bench.taps(Tap::Play);
+        bench.asks(server);
+        bench.hears_the_server();
+        bench.hears("a", 1.0);
+        bench.app.done();
+        bench
+    }
+
+    #[test]
+    fn a_start_with_no_server_has_the_queue_at_once_and_plays_what_is_on_the_phone() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.hears("a", 33.0);
+        bench.shell.pass(bench.shell.keep.unwrap());
+        drop(bench);
+        let server = away();
+        let mut bench = Bench::new(&folder);
+        bench.has_on_phone(&["a", "c"]);
+        assert_eq!(bench.app.shown(), Some(("a".into(), false)));
+        assert_eq!(bench.app.0.lock().unwrap().shown.as_ref().unwrap().position, 33.0);
+        bench.asks(&server);
+        bench.hears_the_server();
+        assert_eq!(bench.app.shown(), Some(("a".into(), false)));
+        assert!(bench.app.done().iter().all(|did| !did.starts_with("play")));
+        assert_eq!(bench.taps(Tap::Play), ["play a from 33"]);
+        assert_eq!(bench.hears("a", 34.0), ["load c"]);
+        assert_eq!(bench.ends("a"), ["play c from 0"]);
+    }
+
+    #[test]
+    fn a_server_that_answers_with_anything_but_the_queue_is_away_and_keeps_all_that_was_told() {
+        let page = Value::String("<html>Sign in</html>".into());
+        let error = json!({ "error": "internal" });
+        for instead in [(500, error), (502, page.clone()), (200, page.clone()), (200, Value::Null), (401, page), (200, json!({}))] {
+            let folder = Folder::new();
+            let mut server = Fake { instead: Some(instead.clone()), ..Fake::new() };
+            // On a read of the session.
+            let mut bench = cut_off(&folder, &server);
+            assert!(bench.shell.player.is_away(), "{instead:?}");
+            // And as it is told something.
+            assert_eq!(bench.taps(Tap::Next), ["play c from 0"], "{instead:?}");
+            bench.talk.rests = None;
+            bench.asks(&server);
+            bench.hears_the_server();
+            assert!(bench.shell.player.is_away(), "{instead:?}");
+            assert_eq!(log_of(&folder, "kara"), ["position", "move", "started"], "{instead:?}");
+            assert_eq!(bench.app.shown(), Some(("c".into(), true)));
+            server.instead = None;
+            bench.shell.hear(Message::Online);
+            bench.asks(&server);
+            assert!(log_of(&folder, "kara").is_empty(), "{instead:?}");
+        }
+    }
+
+    #[test]
+    fn a_server_that_is_away_is_asked_again_while_something_plays_or_is_to_be_told_and_else_when_called_for() {
+        let folder = Folder::new();
+        let server = away();
+        let mut bench = Bench::new(&folder);
+        bench.has_on_phone(&["a"]);
+        bench.answers(session());
+        bench.asks(&server);
+        assert!(bench.talk.rests.is_some() && bench.talk.due().is_none());
+        // Something else heard from it.
+        bench.shell.hear(Message::Reached);
+        server.asked();
+        bench.asks(&server);
+        assert_eq!(server.asked(), ["GET /api/sessions/this"]);
+        assert!(bench.talk.due().is_none());
+        // Whoever taps may know better. While it plays, it is asked every now and then.
+        bench.taps(Tap::Play);
+        bench.asks(&server);
+        assert_eq!(server.asked().len(), 1);
+        let until = bench.talk.due().unwrap().duration_since(Instant::now());
+        assert!(until > Duration::from_secs(8) && until <= FIRST_REST, "{until:?}");
+        // Paused, it has the place to tell.
+        bench.hears("a", 5.0);
+        bench.taps(Tap::Pause);
+        bench.asks(&server);
+        assert!(!log_of(&folder, "kara").is_empty() && bench.talk.due().is_some());
+    }
+
+    #[test]
+    fn a_word_of_the_server_while_it_is_not_away_changes_nothing() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        let server = Fake::new();
+        bench.asks(&server);
+        bench.hears_the_server();
+        bench.asks(&server);
+        server.asked();
+        let read = bench.talk.read;
+        bench.shell.hear(Message::Reached);
+        bench.asks(&server);
+        assert_eq!((server.asked(), bench.talk.read), (vec![], read));
+        assert_eq!(bench.app.0.lock().unwrap().reached, 0);
+    }
+
+    #[test]
+    fn once_it_is_back_the_log_goes_first_and_what_plays_goes_on() {
+        let folder = Folder::new();
+        let mut server = away();
+        let mut bench = cut_off(&folder, &server);
+        bench.taps(Tap::Next);
+        bench.hears("c", 3.0);
+        bench.asks(&server);
+        bench.hears_the_server();
+        assert_eq!(bench.app.0.lock().unwrap().reached, 0);
+        server.is_away = false;
+        server.asked();
+        // The server has it as the player told it.
+        let there = bench.shell.player.kept(&bench.app).unwrap();
+        *server.session.lock().unwrap() = serde_json::to_value(there).unwrap()["session"].take();
+        bench.shell.hear(Message::Online);
+        bench.asks(&server);
+        assert_eq!(server.asked(), ["POST /api/sessions/this/commands"]);
+        bench.app.done();
+        bench.hears_the_server();
+        assert_eq!((bench.app.shown(), bench.app.done()), (Some(("c".into(), true)), vec!["load b".to_string()]));
+        // What else waits for the server hears of it once.
+        assert_eq!(bench.app.0.lock().unwrap().reached, 1);
+        bench.shell.hear(Message::Online);
+        bench.asks(&server);
+        bench.hears_the_server();
+        assert_eq!(bench.app.0.lock().unwrap().reached, 1);
+    }
+
+    #[test]
+    fn a_slow_answer_is_not_waited_for_and_counts_when_it_comes() {
+        let folder = Folder::new();
+        let server = Fake::new();
+        let mut bench = Bench::playing(&folder);
+        bench.asks(&server);
+        bench.hears_the_server();
+        bench.talk.slow = Duration::from_millis(20);
+        *server.is_stuck.lock().unwrap() = true;
+        bench.taps(Tap::Next);
+        while let Ok(word) = bench.talk.words.try_recv() {
+            bench.talk.hear(word);
+        }
+        let asks = async { tokio::time::timeout(Duration::from_millis(100), bench.talk.ask(&server)).await.unwrap_err() };
+        tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(asks);
+        bench.hears_the_server();
+        assert!(bench.shell.player.is_away());
+        // Nothing of the log is lost with it.
+        assert!(log_of(&folder, "kara").contains(&"started".to_string()));
+        bench.asks(&server);
+        bench.hears_the_server();
+        assert!(!bench.shell.player.is_away());
+    }
+
+    #[test]
+    fn what_was_done_with_no_server_is_there_after_the_app_was_killed_and_told_once() {
+        let folder = Folder::new();
+        let mut server = away();
+        let mut bench = cut_off(&folder, &server);
+        bench.taps(Tap::Next);
+        bench.taps(Tap::PlayNext { songs: vec![listed("x")], page: None });
+        bench.asks(&server);
+        let told = log_of(&folder, "kara");
+        assert_eq!(told, ["position", "move", "started", "add"]);
+        bench.shell.pass(bench.shell.keep.unwrap());
+        drop(bench);
+        let mut bench = Bench::new(&folder);
+        assert_eq!(bench.app.shown(), Some(("c".into(), false)));
+        assert_eq!(log_of(&folder, "kara"), told);
+        server.is_away = false;
+        bench.asks(&server);
+        assert!(log_of(&folder, "kara").is_empty());
+        assert_eq!(server.got.lock().unwrap().len(), 4);
     }
 }

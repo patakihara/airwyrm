@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use futures::StreamExt;
-use reqwest::{Client, Method, StatusCode};
+use reqwest::{Client, Method};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -70,9 +70,16 @@ struct Saved {
     songs_private: bool,
     /// Whether what plays comes from the person's queue on the server. Set by hand while that is being built.
     server_queue: bool,
+    /// Whether the person has Autoplay on for music, as the server last said it. None until it has.
+    autoplays: Option<bool>,
 }
 
 impl Saved {
+    /// Whether songs follow once the queue has run out. The server has that on unless the person turned it off.
+    fn autoplays(&self) -> bool {
+        self.autoplays.unwrap_or(true)
+    }
+
     /// Whether songs played are told: the person is signed in and has not turned it off.
     fn learns(&self) -> bool {
         self.token.is_some() && !self.songs_private
@@ -195,13 +202,31 @@ impl Auralis {
         }
         let response = request.send().await.map_err(unreachable_server)?;
         let status = response.status();
+        let text = response.text().await.map_err(unreachable_server)?;
+        let answer: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         // A refused token never works again, unless a new sign-in has replaced it meanwhile.
-        if status == StatusCode::UNAUTHORIZED && self.saved().token.as_deref() == Some(&token) {
+        let saved = self.saved();
+        if is_refused(status.as_u16(), &answer, saved.server_queue) && saved.token.as_deref() == Some(&token) {
             self.update(|s| s.token = None);
             self.tell_status();
         }
-        let text = response.text().await.map_err(unreachable_server)?;
-        Ok((status.as_u16(), serde_json::from_str(&text).unwrap_or(Value::Null)))
+        self.heard_of(path, status.as_u16(), &answer);
+        Ok((status.as_u16(), answer))
+    }
+
+    /// Takes from an answer what the queue needs of it: that the server is there, and whether Autoplay is on.
+    fn heard_of(&self, path: &str, status: u16, answer: &Value) {
+        if status != 200 || answer.is_null() || !self.saved.lock().unwrap().server_queue {
+            return;
+        }
+        let autoplays = if path == "/api/settings" { autoplays_in(answer) } else { None };
+        if autoplays.is_some() && self.saved().autoplays != autoplays {
+            self.update(|s| s.autoplays = autoplays);
+        }
+        // What the queue itself asks, it hears of anyway.
+        if !path.starts_with("/api/sessions") {
+            self.tell_queue(Message::Reached);
+        }
     }
 
     /// Opens a play for `item`. The server closes this device's previous one.
@@ -257,6 +282,16 @@ fn person_in(status: u16, session: &Value) -> Result<Option<String>, String> {
         404 if session["error"].is_string() => Ok(None),
         _ => Err(refusal(status, session)),
     }
+}
+
+/// Whether Auralis refused the sign-in. A login page on the way to it answers the same, but not in Auralis's words.
+fn is_refused(status: u16, answer: &Value, server_queue: bool) -> bool {
+    status == 401 && (answer["error"].is_string() || !server_queue)
+}
+
+/// Whether music goes on by itself, as the answer about the person's settings has it.
+fn autoplays_in(answer: &Value) -> Option<bool> {
+    answer["autoplay"]["music"].as_bool()
 }
 
 fn unreachable_server(e: reqwest::Error) -> String {
@@ -419,6 +454,7 @@ async fn exchange(me: &Auralis, pending: Pending, code: Option<String>) -> Resul
         s.device_id = Some(answer.device_id);
         s.username = None;
         s.person = None;
+        s.autoplays = None;
     });
     me.tell_queue(Message::Look);
     if let Ok((200, who)) = me.call(Method::GET, "/api/auth/me", None).await {
@@ -1048,6 +1084,11 @@ fn is_media(path: &str) -> bool {
     bare.starts_with("/api/media/") || (bare.starts_with("/api/search/") && bare.ends_with("/art"))
 }
 
+/// Whether an answer about a sound or a cover is a page, and so from something on the way to Auralis, which has none.
+fn is_page(content_type: Option<&str>) -> bool {
+    content_type.is_some_and(|kind| kind.trim_start().to_ascii_lowercase().starts_with("text/html"))
+}
+
 async fn answer(me: &Auralis, mut stream: TcpStream) -> std::io::Result<()> {
     let Some(head) = read_head(&mut stream).await? else { return Ok(()) };
     let mut lines = head.split("\r\n");
@@ -1089,6 +1130,11 @@ async fn answer(me: &Auralis, mut stream: TcpStream) -> std::io::Result<()> {
             return plain(&mut stream, "502 Bad Gateway").await;
         }
     };
+    let kind = response.headers().get("content-type").and_then(|kind| kind.to_str().ok());
+    if saved.server_queue && is_page(kind) {
+        tracing::warn!("[AURALIS] media: a page came in its place");
+        return plain(&mut stream, "502 Bad Gateway").await;
+    }
     let status = response.status();
     let mut head = format!("HTTP/1.1 {} {}\r\n", status.as_u16(), status.canonical_reason().unwrap_or(""));
     for name in ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified", "cache-control"] {
@@ -1129,6 +1175,27 @@ mod tests {
         newer["mood"] = json!("calm");
         let saved: Saved = serde_json::from_value(newer).unwrap();
         assert_eq!((saved.port, saved.person.as_deref()), (4100, Some("kara")));
+    }
+
+    #[test]
+    fn a_login_page_on_the_way_is_no_word_of_auralis_s() {
+        assert!(is_refused(401, &json!({ "error": "unauthorized" }), true));
+        assert!(!is_refused(401, &Value::Null, true));
+        assert!(!is_refused(403, &json!({ "error": "forbidden" }), true));
+        // Without the queue it is as it was.
+        assert!(is_refused(401, &Value::Null, false));
+        assert!(is_page(Some("text/html; charset=utf-8")) && is_page(Some("Text/HTML")));
+        assert!(!is_page(Some("audio/flac")) && !is_page(Some("image/jpeg")) && !is_page(None));
+    }
+
+    #[test]
+    fn songs_follow_by_themselves_unless_the_person_turned_that_off() {
+        assert!(Saved::default().autoplays());
+        for on in [true, false] {
+            let autoplays = autoplays_in(&json!({ "autoplay": { "music": on, "podcasts": true } }));
+            assert_eq!(Saved { autoplays, ..Saved::default() }.autoplays(), on);
+        }
+        assert_eq!(autoplays_in(&json!({ "error": "x" })), None);
     }
 
     #[test]
