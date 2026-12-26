@@ -1158,6 +1158,26 @@ describe('a song only the phone has joins', () => {
             expect(await taps()).toEqual([]);
         });
 
+        it('after a break while paused it goes on from where it was moved to, and unmoved from where the server has it', async () => {
+            queueItem(episode, 'end');
+            await settled();
+            void player.playFromQueue(4);
+            await settled();
+            const breaks = async () => {
+                await player.pause();
+                player.activeBackend.set('none');
+            };
+            await breaks();
+            await player.seek(0.5);
+            await player.resume();
+            await settled();
+            expect([get(player.currentTime), isAuralis()]).toEqual([450, false]);
+            await breaks();
+            await player.resume();
+            await settled();
+            expect(get(player.currentTime)).toBe(61);
+        });
+
         it('music after it goes on from Auralis’s picks, with Autoplay on', async () => {
             appSettings.setAutoplay(true);
             queueItem(episode, 'next');

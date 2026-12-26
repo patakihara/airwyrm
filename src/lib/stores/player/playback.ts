@@ -86,6 +86,8 @@ let _autoSkipCount = 0;
 let _errorSkipCount = 0;
 /** Pause was asked for last, and not to play since: nothing still being started or tried again may sound. */
 let _pauseAsked = false;
+/** The track that a seek moved while no backend had it. */
+let _soughtUnloaded: number | null = null;
 let _skippingFromError = false;
 /** When the native track now playing opened, or null. */
 let _openedAt: number | null = null;
@@ -120,7 +122,8 @@ let _itemHooks: {
     step(direction: 1 | -1): boolean;
     /** The queue ran out, on a track that failed if `failed`: whether something follows, once that is known. Null leaves it to Autoplay. */
     ended(failed: boolean): Promise<boolean> | null;
-    restart(track: Track): boolean;
+    /** Or from `at` seconds in the track, where a seek went meanwhile. */
+    restart(track: Track, at?: number): boolean;
     /** Where a queued episode plays from, asked for as it is reached. */
     reached(track: Track): Promise<{ url: string; at: number }>;
 } | null = null;
@@ -1596,7 +1599,9 @@ export async function resume(): Promise<void> {
         if (!track) return;
 
         const ended = get(currentTime) >= get(duration) && get(duration) > 0;
-        if ((ended || get(activeBackend) === 'none') && _itemHooks?.restart(track)) return;
+        const sought = _soughtUnloaded === track.id ? get(currentTime) : undefined;
+        _soughtUnloaded = null;
+        if ((ended || get(activeBackend) === 'none') && _itemHooks?.restart(track, sought)) return;
 
         if (ended) {
             await playTrack(track);
@@ -1780,6 +1785,12 @@ export async function seek(position: number, previousPositionOverride?: number):
                 _stopReckoning(targetSecs);
                 currentTime.set(targetSecs);
             }
+            didSeek = true;
+        } else if (get(activeBackend) === 'none' && get(currentTrack)) {
+            // after a break, or a start of the app: play goes on from there
+            _stopReckoning(targetSecs);
+            currentTime.set(targetSecs);
+            _soughtUnloaded = get(currentTrack)!.id;
             didSeek = true;
         }
 

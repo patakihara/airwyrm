@@ -983,7 +983,9 @@ impl PlaybackStateSync {
                                         let failure = Failure { generation, place, message };
                                         match directive::whose(generation, engine.current_generation) {
                                             directive::Whose::Current => tell_failure(engine, failure),
-                                            directive::Whose::Ahead => engine.failed_ahead = Some(failure),
+                                            directive::Whose::Ahead => {
+                                                engine.failed_ahead = Some(failure.or_later(engine.failed_ahead.take()));
+                                            }
                                             directive::Whose::Left => tracing::debug!(
                                                 "[AUDIO] Discarding the failure of a track already left (gen {} != current {})",
                                                 generation, engine.current_generation

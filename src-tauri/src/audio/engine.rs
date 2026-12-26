@@ -68,6 +68,20 @@ pub struct Failure {
     pub message: String,
 }
 
+impl Failure {
+    /// of two tracks ahead, the one that was made ready last is the one still to play
+    pub fn or_later(self, other: Option<Failure>) -> Failure {
+        other.filter(|other| other.generation > self.generation).unwrap_or(self)
+    }
+
+    /// `generation` was sent to `place` before its failure was told
+    pub fn after_seek(&mut self, generation: u64, place: f64) {
+        if self.generation == generation {
+            self.place = Some(place);
+        }
+    }
+}
+
 pub struct AudioEngine {
     pub paused_flag: Arc<AtomicBool>,
     pub volume_atomic: Arc<AtomicU32>,
@@ -720,6 +734,9 @@ impl AudioEngine {
 
         info.offset = pos;
         info.started = Instant::now();
+        if let Some(failure) = &mut self.failed_ahead {
+            failure.after_seek(self.current_generation, pos.as_secs_f64());
+        }
         Ok(())
     }
 
@@ -1524,6 +1541,26 @@ fn should_attempt_auto_crossfade(repeat_one: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn failure(generation: u64, place: f64) -> Failure {
+        Failure { generation, place: Some(place), message: "Stream I/O error".into() }
+    }
+
+    #[test]
+    fn a_track_preloaded_earlier_that_fails_late_does_not_hide_the_failure_of_the_next() {
+        assert_eq!(failure(3, 1.0).or_later(Some(failure(4, 2.0))).generation, 4);
+        assert_eq!(failure(4, 2.0).or_later(Some(failure(3, 1.0))).generation, 4);
+        assert_eq!(failure(3, 1.0).or_later(None).generation, 3);
+    }
+
+    #[test]
+    fn a_seek_before_the_failure_is_told_is_where_to_go_on() {
+        let mut failed = failure(4, 2.0);
+        failed.after_seek(3, 50.0);
+        assert_eq!(failed.place, Some(2.0), "another track was sought in");
+        failed.after_seek(4, 50.0);
+        assert_eq!(failed.place, Some(50.0));
+    }
 
     #[test]
     fn the_output_rests_a_minute_after_the_last_sound_and_not_while_something_plays() {

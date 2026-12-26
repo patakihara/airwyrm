@@ -152,6 +152,7 @@ import {
     currentTrack,
     isPlaying,
     currentTime,
+    duration,
     isTrackLoading,
 } from './stores';
 import { _advanceQueueIndex } from './queue';
@@ -164,6 +165,9 @@ import {
     resetPlaybackErrorSkipCount,
     onNativeStreamReady,
     pause,
+    resume,
+    seek,
+    registerItemHooks,
     noteNativeError,
     isAwaitingNativeStreamReady,
     retryCurrentStreamTrackOnNative,
@@ -1090,6 +1094,32 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         expect(mocks.nativeAudioSeek).toHaveBeenLastCalledWith(90);
 
         vi.restoreAllMocks();
+    });
+
+    it('plays from where the slider was put after a break while paused, in a book too', async () => {
+        setPlayerNativeAudioUsed(true);
+        const song = makeTrack({ id: 71 });
+        currentTrack.set(song);
+        duration.set(200);
+        currentTime.set(150);
+        activeBackend.set('none');
+        isPlaying.set(false);
+        isTrackLoading.set(false);
+        const restart = vi.fn((_track: unknown, _at?: number) => true);
+        const hooks = { step: () => false, ended: () => null, reached: vi.fn(), restart };
+        registerItemHooks(hooks);
+        await resume();
+        expect(restart).toHaveBeenLastCalledWith(song, undefined);
+        await seek(0.25);
+        expect([get(currentTime), get(isPlaying)]).toEqual([50, false]);
+        await resume();
+        expect(restart).toHaveBeenLastCalledWith(song, 50);
+
+        restart.mockReturnValue(false);
+        await seek(0.5);
+        mocks.nativeAudioSeek.mockClear();
+        await resume();
+        expect(mocks.nativeAudioSeek.mock.calls).toEqual([[100]]);
     });
 
     it('stays paused when pause is pressed while a stream is started or tried again', async () => {

@@ -260,11 +260,11 @@ export function stepChapter(direction: 1 | -1): void {
     if (to < list.length) void seekItem(list[Math.max(0, to)].start);
 }
 
-/** Plays the book or episode `track` belongs to from where it was left, as its queue does not know. */
-function restart(track: Track): boolean {
+/** Plays the book or episode `track` belongs to from `at` in that, or from where it was left, as its queue does not know. */
+function restart(track: Track, at?: number): boolean {
     const key = track.spoken ? itemOf(track) : null;
     if (!key) return false;
-    void playItem(key, { inQueue: true });
+    void playItem(key, { inQueue: true, at: at === undefined ? undefined : offsetOf(track) + at });
     return true;
 }
 
