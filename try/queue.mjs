@@ -296,14 +296,14 @@ async function away() {
     await agree('back online');
     const now = await mine();
     result('the queue has the changes', !now.includes(album[4]) && now.at(-1) === album[1], now);
-    const { history, home, jellyfin } = since(before);
+    const { history } = since(before);
     const ids = (await tracksOf(refs().album)).map((t) => t.ref.id);
     const at = (id) => album[ids.indexOf(id)];
     result('the history has what was heard, once and in its order', same(history.slice(0, 3).map((h) => at(h.id)), [album[0], album[1], album[8]]) && history.every((h) => !h.skipped), history.map((h) => [at(h.id), h.skipped]));
     await wait(4000);
-    const later = since(before).home;
+    const { home: later, jellyfin } = since(before);
     result('each counts for Home once', [0, 1, 8].every((i) => later.filter((h) => h.id === `jellyfin:${ids[i]}` && !h.skipped).length === 1), later.map((h) => [at(h.id.slice(9)), h.played_ms, h.skipped]));
-    result('and at Jellyfin once', [1, 8, 2].every((i) => jellyfin.filter((c) => c.id === ids[i]).length === 1), jellyfin.map((c) => at(c.id)));
+    result('and at Jellyfin once', [0, 1, 8].every((i) => jellyfin.filter((c) => c.id === ids[i]).length === 1), jellyfin.map((c) => at(c.id)));
   });
 
   await scene('mixed', 'without a network, songs in between that are not on the phone', async () => {
@@ -442,7 +442,8 @@ async function spoken() {
     await seek(chapters[2].end - 8);
     const episode = (await snapshot()).following[0].title;
     await plays('the episode after the chapter', episode, { queue: 'spoken' });
-    const long = episodes.find((e) => e.title === episode).duration;
+    // The test server plays the one recorded episode for each, which is the longest.
+    const long = Math.max(...episodes.map((e) => e.duration));
     await seek(Math.floor(long - 9));
     await chapterIs('then the book goes on with its next chapter', 3, 60000);
     result('from that chapter’s start', phone().at >= chapters[3].start - 1 && phone().at < chapters[3].start + 15, [phone(), chapters[3].start]);
