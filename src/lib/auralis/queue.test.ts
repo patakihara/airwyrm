@@ -38,6 +38,7 @@ vi.mock('@tauri-apps/api/core', () => ({
     invoke: vi.fn(async (command: string, given: { tap: unknown; keys: string[]; clear: boolean }) => {
         if (command === 'auralis_queue') rust.taps.push(given.tap);
         else if (/^(audio_(play|pause|resume|stop|preload)|player_|auralis_(learn|online|elsewhere|queue_(aside|hand)))/.test(command)) rust.did.push(command);
+        if (command === 'auralis_out_of_sight') rust.did.push(`${command} ${(given as unknown as { on: boolean }).on}`);
         if (command === 'auralis_queue_hand_over') {
             await rust.lets;
             return rust.handed;
@@ -114,6 +115,7 @@ vi.mock('$lib/stores/player/media-session', async (original) => ({
 import { html5Play } from '$lib/services/html5-audio';
 import * as player from '$lib/stores/player';
 import { searchQuery } from '$lib/stores/search';
+import { isWindowHidden } from '$lib/stores/offstage';
 import { appSettings } from '$lib/stores/settings';
 import { sleepTimerMode, sleepTimerRemainingMs, startSleepTimerEndOfTrack, stopSleepTimer } from '$lib/stores/sleepTimer';
 import { currentView } from '$lib/stores/view';
@@ -519,6 +521,14 @@ describe('what is asked of Audion’s functions, as taps', () => {
         for (const name of ['online', 'offline', 'online']) network.tell(name === 'online');
         await settled();
         expect(rust.did).toEqual(['auralis_online']);
+    });
+
+    it('the player hears whether anyone sees the page', async () => {
+        rust.did = [];
+        isWindowHidden.set(true);
+        isWindowHidden.set(false);
+        await settled();
+        expect(rust.did).toEqual(['auralis_out_of_sight true', 'auralis_out_of_sight false']);
     });
 
     it('a list plays here also when another device was controlled', async () => {

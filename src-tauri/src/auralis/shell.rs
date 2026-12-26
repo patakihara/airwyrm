@@ -33,9 +33,10 @@ use super::plays::{Listens, Play};
 use super::queue::{Adopted, Effect, Event, Handed, Kept, Page, Planned, Player, Snapshot, Song, Tap, World};
 use super::remote::{Board, Press, Sign};
 
-/// How soon a change is on the disk, and how often where the song is.
+/// How soon a change is on the disk, and how often where the song is, also while nobody sees the page.
 const KEEP_CHANGE: Duration = Duration::from_secs(1);
 const KEEP_PLACE: Duration = Duration::from_secs(5);
+const KEEP_PLACE_UNSEEN: Duration = Duration::from_secs(60);
 /// For how long a tap made before there is a session waits for it. Nobody expects music to start after that.
 const TAP_WAITS: Duration = Duration::from_secs(30);
 /// For how long what the server is still to say counts as about to play. The player gives it no longer either.
@@ -111,6 +112,8 @@ pub enum Message {
     Changed,
     /// Something else was shown outside the page.
     ShowAgain,
+    /// Whether nobody sees the page.
+    OutOfSight(bool),
     /// What Audion's queue has the engine play, or None once that is nothing.
     Overheard(Option<Overheard>),
     /// Audion's own queue is to play something else. Answered once this one is silent. With `clear`, no music that was
@@ -198,6 +201,8 @@ pub struct Shell<O> {
     is_away: bool,
     /// It was paused as another app needed the sound for a moment, and goes on after that.
     is_held: bool,
+    /// Whether the page is out of sight.
+    is_unseen: bool,
     speed: f64,
     /// Since when the server is to say what plays next.
     hopes: Option<Instant>,
@@ -268,6 +273,7 @@ pub fn new<O: Outside>(outside: O, dir: PathBuf, (say, inbox): (Sender<Message>,
         is_new: true,
         is_away: false,
         is_held: false,
+        is_unseen: false,
         speed: 1.0,
         hopes: None,
         plays: false,
@@ -330,13 +336,14 @@ impl<O: Outside> Shell<O> {
             Message::Reached => self.tell(Word::Reached),
             Message::Changed => self.tell(Word::Read { after: Duration::ZERO }),
             Message::ShowAgain => self.board.forget(),
+            Message::OutOfSight(on) => self.is_unseen = on,
             Message::Engine(event) => {
                 if !self.aside {
                     let plays = matches!(event, Event::Position { listened, .. } if listened > 0.0);
                     let turns = matches!(event, Event::Advanced { .. } | Event::Finished | Event::Failed { .. });
                     self.happens(event);
                     if plays {
-                        self.keep_within(KEEP_PLACE);
+                        self.keep_within(if self.is_unseen { KEEP_PLACE_UNSEEN } else { KEEP_PLACE });
                     }
                     if turns && matches!(self.passing, Some(Passing::Settling { .. })) {
                         self.settle();
@@ -1646,6 +1653,26 @@ mod tests {
         assert_eq!(bench.app.done(), ["ours"]);
         assert_eq!(bench.app.shown(), Some(("b".into(), false)));
         assert_eq!(bench.taps(Tap::Play), ["play b from 33"]);
+    }
+
+    #[test]
+    fn out_of_sight_the_place_is_kept_once_a_minute() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        let mut wait_for = |bench: &mut Bench, at: f64| {
+            bench.shell.keep = None;
+            bench.hears("a", at);
+            bench.shell.keep.unwrap().duration_since(Instant::now()).as_secs_f64().round()
+        };
+        assert_eq!(wait_for(&mut bench, 20.0), 5.0);
+        bench.shell.hear(Message::OutOfSight(true));
+        assert_eq!(wait_for(&mut bench, 21.0), 60.0);
+        // A change is kept as soon as ever.
+        bench.taps(Tap::Next);
+        assert!(bench.shell.keep.unwrap() <= Instant::now() + KEEP_CHANGE);
+        bench.shell.hear(Message::OutOfSight(false));
+        bench.hears("b", 1.0);
+        assert_eq!(wait_for(&mut bench, 2.0), 5.0);
     }
 
     #[test]

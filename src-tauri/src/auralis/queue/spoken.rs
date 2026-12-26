@@ -195,7 +195,7 @@ impl Player {
         }
         let Some(now) = &mut self.now else { return };
         let (left, at, end) = (now.entry.item.clone(), now.position, now.entry.end_at.unwrap_or(now.position));
-        let (sound, tries) = (now.sound.clone(), now.tries);
+        let (sound, tries, well) = (now.sound.clone(), now.tries, now.well);
         now.position = end;
         if !self.go_on(world) {
             return self.run_out(!stops, world);
@@ -205,7 +205,8 @@ impl Player {
         if stops || !goes_on {
             return self.begin(world);
         }
-        (now.stage, now.sound, now.position, now.tries) = (Stage::Open, sound, at, tries);
+        (now.stage, now.sound, now.position) = (Stage::Open, sound, at);
+        (now.tries, now.well) = (tries, well);
     }
 
     // ── To another place in it ──────────────────────────────────────────────
@@ -467,6 +468,7 @@ impl Player {
         if let Some(now) = &mut self.now {
             (now.stage, now.tries) = (Stage::Idle, 0);
         }
+        self.say_position(true, world);
         self.notice = Some(notice);
         self.effects.push(Effect::Stop);
     }

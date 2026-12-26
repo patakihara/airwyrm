@@ -202,6 +202,9 @@ export const onTaken = (then: () => void) => listen('auralis-queue-taken', then)
 /** Whether another device is controlled from here, which is then shown outside the page too. */
 export const setElsewhere = (on: boolean) => invoke<void>('auralis_elsewhere', { on });
 
+/** Whether nobody sees this page. The player then writes its place down more seldom. */
+export const setOutOfSight = (on: boolean) => invoke<void>('auralis_out_of_sight', { on });
+
 /** The network is there again. On Android the app hears of that by itself. */
 export const sayOnline = () => invoke<void>('auralis_online');
 

@@ -224,7 +224,7 @@ export function setupAutoSave(): void {
     let saved = 0;
     setInterval(() => {
         const hidden = get(isWindowHidden);
-        if (!get(isPlaying) || (hidden && Date.now() - saved < HIDDEN_SAVE_MS)) return;
+        if (!get(isPlaying) || ownsQueue() || (hidden && Date.now() - saved < HIDDEN_SAVE_MS)) return;
         saved = Date.now();
         if (hidden) catchUpReckoning();
         scheduleStateSave();

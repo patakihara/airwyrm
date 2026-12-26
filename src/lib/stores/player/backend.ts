@@ -207,12 +207,14 @@ export async function initAudioBackend(): Promise<void> {
 
     // Register the native audio event listener once
     if (nativeUsed) {
+        // Auralis's queue tells itself where it is
+        const plays = () => get(activeBackend) === 'native' && !ownsQueue();
         listen<AudioEventType>('audio://event', ({ payload: event }) => {
             if (event.type === 'TrackFinished') {
-                if (get(activeBackend) !== 'native') return;
+                if (!plays()) return;
                 _stopReckoning(get(currentTime));
             } else if (event.type === 'TrackAdvanced') {
-                if (get(activeBackend) !== 'native') return;
+                if (!plays()) return;
                 clearNativeStreamAwaiting();
                 noteNativeTrackAdvanced();
                 isTrackLoading.set(false);
@@ -224,7 +226,7 @@ export async function initAudioBackend(): Promise<void> {
                 }
             } else if (event.type === 'StateChanged') {
                 noteNativeStreamStarted();
-                if (get(activeBackend) !== 'native') return;
+                if (!plays()) return;
                 onNativeStreamReady(event.data.position);
                 if (event.data.position === 0) {
                     isPlaying.set(true);
@@ -279,7 +281,7 @@ export async function initAudioBackend(): Promise<void> {
                     bufferedProgress.set(Math.max(0, Math.min(1, ratio)));
                 }
             } else if (event.type === 'Error') {
-                if (get(activeBackend) !== 'native' || ownsQueue()) return;
+                if (!plays()) return;
                 clearNativeStreamAwaiting();
                 // with the window hidden, `currentTime` stands where it was hidden
                 catchUpReckoning();

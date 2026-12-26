@@ -788,6 +788,13 @@ pub fn engine_says(event: &crate::audio::AudioEvent) -> bool {
     true
 }
 
+/// What the engine plays from `path` broke off, and its sound came to `at` seconds. Said just before the error.
+pub fn engine_broke_off(path: &str, at: f64, speed: f64) {
+    if let Some(me) = AURALIS.get().filter(|_| queue_plays()) {
+        me.tell_queue(Message::Engine(Event::BrokeOff { path: path.into(), at, speed }));
+    }
+}
+
 /// The engine broke, and has nothing any more. It may be back already.
 pub fn engine_crashed(message: String) {
     engine_says(&crate::audio::AudioEvent::Error { message });
@@ -850,6 +857,13 @@ pub fn auralis_elsewhere(on: bool) -> Result<(), String> {
     if me.desk.elsewhere.swap(on, Relaxed) != on {
         me.tell_queue(Message::ShowAgain);
     }
+    Ok(())
+}
+
+/// Whether nobody sees the page, and so what is done only for a look at it can rest.
+#[tauri::command]
+pub fn auralis_out_of_sight(on: bool) -> Result<(), String> {
+    auralis()?.tell_queue(Message::OutOfSight(on));
     Ok(())
 }
 

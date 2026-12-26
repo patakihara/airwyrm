@@ -25,6 +25,7 @@ import {
 import { _scrobblePrev, adoptPlayback, broadcastState, syncPlayerQueue } from '$lib/stores/player/playback';
 import { _startReckoning, _stopReckoning } from '$lib/stores/player/reckoning';
 import { speeds } from '$lib/stores/player/speed';
+import { isWindowHidden } from '$lib/stores/offstage';
 import { isOnline } from '$lib/stores/network';
 import { searchQuery } from '$lib/stores/search';
 import { appSettings } from '$lib/stores/settings';
@@ -37,7 +38,7 @@ import { aside, bringOwnBack, dropFromAside, dropFromOwn, dropOwnAside, hold, ow
 import { chapterEnd, opening, queueOwned, registerQueueOwner, snapshot as onPage, whole, type QueueOwner } from './owner';
 import { coverPath, isCover, trackPath } from './paths';
 import {
-    handedOver, handOver, libraryTracks, onSnapshot, onTaken, readSnapshot, sayOnline, setAside, setElsewhere, setLoudness,
+    handedOver, handOver, libraryTracks, onSnapshot, onTaken, readSnapshot, sayOnline, setAside, setElsewhere, setLoudness, setOutOfSight,
     setSpeeds, tap, type Handed, type Page, type Repeat, type Row, type Snapshot, type Song, type Tap,
 } from './player';
 import { songTrack } from './provider';
@@ -818,6 +819,9 @@ export async function initAuralisQueue(): Promise<void> {
     if (!isAndroid()) isOnline.subscribe((on) => {
         if (on && !wasOnline) void sayOnline().catch((e) => console.warn('[Auralis] The network’s return was not passed on:', e));
         wasOnline = on;
+    });
+    isWindowHidden.subscribe((on) => {
+        void setOutOfSight(on).catch((e) => console.warn('[Auralis] The player did not hear whether the page is seen:', e));
     });
     let away = false;
     activeBackend.subscribe((backend) => {

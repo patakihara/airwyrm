@@ -221,6 +221,27 @@ describe('while Auralis has the queue', () => {
         expect(all()).not.toEqual(before);
     });
 
+    it('where the engine is in its file, and that it goes on or ends, is the player’s to show', async () => {
+        await player.initAudioBackend();
+        const told = listeners.get('audio://event')!;
+        player.isPlaying.set(false);
+        player.currentTime.set(700);
+        player.duration.set(3000);
+        const says = async () => {
+            told({ payload: { type: 'StateChanged', data: { generation: 1, position: 0 } } });
+            told({ payload: { type: 'TrackAdvanced', data: { generation: 2, new_path: 'x', duration: { secs: 90, nanos: 0 } } } });
+            told({ payload: { type: 'TrackFinished', data: { generation: 2 } } });
+            await settled();
+        };
+        queueOwned.set(true);
+        const before = all();
+        await says();
+        expect(all()).toEqual(before);
+        queueOwned.set(false);
+        await says();
+        expect(all()).not.toEqual(before);
+    });
+
     it.each(CONTROLS)('%s goes to another device while that is controlled from here', async (name, call) => {
         queueOwned.set(true);
         player.activeBackend.set('remote');

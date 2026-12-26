@@ -227,6 +227,9 @@ impl PlaybackStateSync {
                 if let Some(place) = failure.place {
                     tell_place(engine, place);
                 }
+                if let Some(info) = &engine.current_info {
+                    crate::auralis::engine_broke_off(&info.path, info.offset.as_secs_f64(), engine.speed() as f64);
+                }
                 if engine.decision.current().is_some() {
                     engine.pause();
                 }

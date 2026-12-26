@@ -674,6 +674,26 @@ fn a_stream_that_fails_is_tried_for_long_and_then_waits_with_its_place() {
     assert_eq!(bench.fails("talk", "No audio track found"), ["stop", "play next from 0"]);
 }
 
+#[test]
+fn a_book_that_broke_off_goes_on_from_there_and_the_server_hears_where_it_stopped() {
+    let mut bench = Bench::reads(2, 101.0, vec![]);
+    for at in 102..130 {
+        bench.is_in(at.into());
+    }
+    bench.breaks_off("book@100", 9.0, 1.0);
+    bench.does(Event::Failed { message: "Stream I/O error".into() });
+    assert_eq!(bench.at(), 109.0);
+    assert_eq!(bench.wakes(), ["play book@100 from 9"]);
+    for _ in 0..3 {
+        bench.is_in(110.0);
+        bench.fails("book@100", "timed out");
+        bench.wakes();
+    }
+    bench.is_in(112.0);
+    bench.fails("book@100", "timed out");
+    assert_eq!(bench.told(), ["c2 at 112000, 4 heard, paused"]);
+}
+
 // ── Its record ──────────────────────────────────────────────────────────────
 
 #[test]

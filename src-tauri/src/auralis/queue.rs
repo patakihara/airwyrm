@@ -34,8 +34,11 @@ const BACK_RESTARTS: f64 = 3.0;
 /// Where a song counts as heard to its end, as a part of it, and how near its start it then is a second play.
 const NEAR_END: f64 = 0.9;
 const NEAR_START: f64 = 5.0;
-/// How many seconds of listening are told at a time. A song heard for as long on end plays well.
-const TELL_EVERY: f64 = 15.0;
+/// How many seconds of listening are told at a time. On a phone each time wakes the radio, and the server waits for ten
+/// minutes.
+const TELL_EVERY: f64 = if cfg!(target_os = "android") { 120.0 } else { 15.0 };
+/// A song heard for so many seconds since it last failed is tried as often again.
+const TRIES_ANEW: f64 = 15.0;
 /// The waits before a streamed song that failed is tried again. The server rests streaming for ten seconds when it
 /// is refused too often.
 const TRY_AGAIN: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(11)];
@@ -209,6 +212,9 @@ pub enum Event {
     Finished,
     /// The engine's error, in its own words.
     Failed { message: String },
+    /// `path` broke off: its sound came to `at` seconds, though the engine's clock ran on at `speed` while the stream
+    /// hung. Said just before the error.
+    BrokeOff { path: String, at: f64, speed: f64 },
     /// Where the engine is in `path`, in seconds, and for how many seconds it was heard since the last of these.
     Position { path: String, at: f64, listened: f64 },
     /// The server's answer to commands, or to a question for the session.
@@ -654,6 +660,18 @@ impl Now {
         }
     }
 
+    /// Of what was counted as heard, the last `seconds` were silent.
+    fn unhear(&mut self, seconds: f64) {
+        self.untold = (self.untold - seconds).max(0.0);
+        self.well = (self.well - seconds).max(0.0);
+        let Some(hearing) = &mut self.hearing else { return };
+        hearing.listened -= seconds;
+        if hearing.listened <= 0.0 {
+            self.counted &= !hearing.planned;
+            (self.hearing, self.heard) = (None, false);
+        }
+    }
+
     /// Its play, as if it were left now.
     fn play(&self) -> Option<Play> {
         let Hearing { at, listened, planned } = self.hearing?;
@@ -858,6 +876,11 @@ impl Player {
             }
             Event::Unreached if self.lent => self.away = true,
             Event::Unreached => self.is_unreached(world),
+            Event::BrokeOff { path, at, speed } => {
+                self.broke_off(&path, at, speed);
+                // The error comes next, and has it shown.
+                return vec![];
+            }
             Event::Planned { media, plan } => self.is_planned(media, plan),
             Event::Kept => self.goes_on(world),
             Event::LetGo { sounds, clear } => self.let_go(sounds, clear, world),
@@ -1535,17 +1558,16 @@ impl Player {
             return false;
         }
         // The engine begins a song that repeats again by itself.
-        if now.starts_over_at(at) {
+        let repeats = now.starts_over_at(at);
+        if repeats {
             self.over();
+            self.moved = true;
         }
         let Some(now) = &mut self.now else { return false };
         let opens = now.stage == Stage::Opening;
         now.position = at;
         if listened > 0.0 {
             now.hear(listened, world.now());
-        }
-        if now.well >= TELL_EVERY {
-            now.tries = 0;
         }
         if now.untold >= TELL_EVERY {
             self.say_position(!self.playing, world);
@@ -1558,7 +1580,17 @@ impl Player {
         if ends {
             self.chapter_ends(world);
         }
-        opens || ends
+        opens || ends || repeats
+    }
+
+    fn broke_off(&mut self, path: &str, at: f64, speed: f64) {
+        let Some(now) = self.now.as_mut().filter(|now| now.in_engine() && now.plays(path)) else { return };
+        let at = at + now.sound.as_ref().map_or(0.0, Sound::begins);
+        now.unhear(((now.position - at) / speed).max(0.0));
+        (now.position, now.aim, now.unsaid) = (at, None, true);
+        self.moved = true;
+        // The error is of this song, however soon it failed.
+        now.stage = Stage::Open;
     }
 
     fn advanced(&mut self, path: &str, world: &mut dyn World) {
@@ -1727,6 +1759,9 @@ impl Player {
                 if now.well >= PLAYS_WELL && !message.contains(NO_SOUND) {
                     self.failed = 0;
                 }
+                if now.well >= TRIES_ANEW {
+                    now.tries = 0;
+                }
                 let may_play = now.sound.as_ref().is_some_and(|sound| sound.streamed) && !is_for_good(message);
                 let is_music = now.entry.queue == QueueType::Music;
                 let gives_up = now.tries >= waits.len() && self.doubts;
@@ -1771,6 +1806,7 @@ impl Player {
         if in_a_row >= MOST_FAILED {
             self.notice = Some(Notice::Stopped { title, in_a_row });
             self.playing = false;
+            self.say_position(true, world);
             if let Some(now) = &mut self.now {
                 now.stage = Stage::Idle;
                 now.tries = 0;
@@ -2383,6 +2419,12 @@ mod tests {
             self.does(Event::Failed { message })
         }
 
+        /// The stream of `title` broke off, and its sound came to `at`.
+        fn breaks_off(&mut self, title: &str, at: f64, speed: f64) {
+            let path = self.path(title);
+            assert_eq!(self.does(Event::BrokeOff { path, at, speed }), [""; 0]);
+        }
+
         fn wakes(&mut self) -> Vec<String> {
             self.does(Event::Woken { turn: self.player.turn })
         }
@@ -2759,6 +2801,80 @@ mod tests {
             bench.hears("a", 41.0 + f64::from(at));
         }
         assert_eq!(bench.does(broken_off()), ["stop", "wake in 2"]);
+    }
+
+    #[test]
+    fn a_stream_that_hung_goes_on_from_where_its_sound_came_to_and_the_silence_was_not_heard() {
+        let mut bench = Bench::playing();
+        bench.hears_on("a", 1, 50);
+        bench.breaks_off("a", 38.0, 1.0);
+        assert_eq!(bench.does(broken_off()), ["stop", "wake in 2", "read in 0"]);
+        assert_eq!(bench.shown.as_ref().unwrap().position, 38.0);
+        assert_eq!(bench.wakes(), ["play a from 38"]);
+        bench.hears("a", 39.0);
+        bench.taps(Tap::Next);
+        assert_eq!(bench.over(), ["a from -1000, 39 to 39"]);
+    }
+
+    #[test]
+    fn at_twice_the_speed_half_as_much_time_was_silent() {
+        let mut bench = Bench::playing();
+        for at in 1..=20 {
+            bench.hears("a", f64::from(at * 2));
+        }
+        bench.breaks_off("a", 30.0, 2.0);
+        bench.taps(Tap::Next);
+        assert_eq!(bench.over(), ["a from -1000, 16 to 30"]);
+    }
+
+    #[test]
+    fn a_stream_that_never_gave_a_sound_was_not_heard() {
+        let mut bench = Bench::playing();
+        bench.advances("b");
+        bench.over();
+        bench.hears_on("b", 0, 9);
+        bench.breaks_off("b", 0.0, 1.0);
+        bench.does(broken_off());
+        bench.taps(Tap::Next);
+        assert_eq!((bench.over(), bench.told()), (vec![], vec!["started c".into()]));
+    }
+
+    #[test]
+    fn a_stream_that_hangs_each_time_is_not_tried_for_ever() {
+        let mut bench = Bench::playing();
+        for then in ["wake in 2", "wake in 11"] {
+            bench.hears_on("a", 1, 40);
+            bench.breaks_off("a", 2.0, 1.0);
+            assert_eq!(bench.does(broken_off())[..2], ["stop", then]);
+            bench.answers_as_of(0, queue_with(&[], &[]));
+            assert_eq!(bench.wakes(), ["play a from 2"]);
+        }
+        bench.hears_on("a", 1, 40);
+        bench.breaks_off("a", 2.0, 1.0);
+        assert_eq!(bench.does(broken_off()), ["stop", "play b from 0"]);
+    }
+
+    #[test]
+    fn one_that_breaks_off_before_the_engine_said_where_it_is_is_tried_again() {
+        let mut bench = Bench::playing();
+        bench.taps(Tap::Next);
+        bench.breaks_off("b", 0.0, 1.0);
+        assert_eq!(bench.does(broken_off())[..2], ["stop", "wake in 2"]);
+        // One that was left meanwhile is none of its business.
+        let mut bench = Bench::playing();
+        bench.taps(Tap::Next);
+        bench.breaks_off("a", 0.0, 1.0);
+        assert_eq!(bench.does(broken_off()), [""; 0]);
+    }
+
+    #[test]
+    fn the_page_is_told_when_a_song_that_repeats_begins_again() {
+        let mut bench = Bench::playing();
+        bench.taps(Tap::Repeat { mode: Repeat::One });
+        bench.hears("a", 59.0);
+        bench.shown = None;
+        bench.hears("a", 0.5);
+        assert_eq!(bench.shown.as_ref().map(|shown| shown.position), Some(0.5));
     }
 
     #[test]

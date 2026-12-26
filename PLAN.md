@@ -140,8 +140,8 @@ Steps 8 and 10 wait for a yes.
 
 ### Positions and what is told
 
-- **The queue's commands say where a song, a book or an episode is,** every 15 seconds and at once on a pause, a jump or a
-  change. Those that find no server wait on the phone, in order.
+- **The queue's commands say where a song, a book or an episode is,** every 15 seconds, on a phone every 2 minutes, and at
+  once on a pause, a jump or a change. Those that find no server wait on the phone, in order.
 - **A song's play is told once it is over:** when it began, how long it was heard with pauses left out, and whether it was
   left before nine tenths of it. It waits in a file of the person's own, so signing out loses none. Under half a minute
   counts nothing for Home, and a song left early half. A file that only the phone has is never told.
@@ -150,6 +150,14 @@ Steps 8 and 10 wait for a yes.
 - **While Audion's queue plays a book or an episode,** `play.ts` opens it on the server and `auralis.rs` sends its place,
   as `/api/play` and `/api/progress` have it.
 
+### When a stream breaks off
+
+- **It goes on from where its sound came to.** The decoder says how far that is, as the clock runs on while a stream hangs, and
+  the engine stands still, so nothing unheard is told as heard. A seek made meanwhile is where it goes on instead.
+- **Auralis's queue tries a song twice more** with the engine, after 2 and 11 seconds, and then passes it over. One heard for
+  15 seconds since is tried as often again.
+- **Audion's queue tries it once more with the engine,** and then with the webview.
+
 ### Books and podcasts
 
 - **They play by chapters, with times that count from the start of the whole book.** The place is asked of the server before
@@ -157,9 +165,9 @@ Steps 8 and 10 wait for a yes.
 - **Play waits for the server's answer,** as only that knows the place, the chapters and the files. What sounds goes on until
   then. Offline the page says so at once, and nothing changes.
 - **A listen is one record in Audiobookshelf.** After a silence of 50 minutes the next one is a new record.
-- **A book whose file breaks off** is tried again for under two minutes, then stops where it was and the page says so. An
-  episode is skipped then. Nothing crossfades into or out of either.
-- **Next and Back skip** 30 seconds forward and 15 back, wherever they are pressed. A skip goes on into the next file, stops
+- **A book whose file breaks off** is tried again for under two minutes, then stops where its sound came to, and the page says
+  so. An episode is skipped then. Nothing crossfades into or out of either.
+- **Next and Back skip** 30 seconds back and 15 forward (Sofia, 25 December 2026), wherever they are pressed. A skip goes on into the next file, stops
   at the book's ends, and adds to one that has not landed yet. The chapter list and the arrows beside the chapter's name
   change chapter.
 - **A podcast's episodes sort and filter as in Audiobookshelf** (`episodes.ts`): by date, either way, and all, incomplete, in
@@ -176,7 +184,7 @@ Steps 8 and 10 wait for a yes.
 - **A book or an episode plays as far as its file was loaded,** then stops with its place kept, and music does not take over.
 - **What is changed acts at once** and is told later. A queue of over 100 songs is known only by its first 100 until the
   server answers.
-- **An idle phone wakes for nothing.** The server is asked again after 10 seconds, then down to once a minute, only while
+- **An idle phone wakes for nothing,** and one that plays out of sight writes its place down once a minute. The server is asked again after 10 seconds, then down to once a minute, only while
   something plays or waits to be told, and at once on a tap or the network's return.
 - **Two broken songs in a row are passed over, and the third stops the player.** Those passed over for want of a network do
   not count.

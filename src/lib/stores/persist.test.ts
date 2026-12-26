@@ -22,6 +22,7 @@ vi.mock('./player/reckoning', async () => {
 import { setupAutoSave, loadPersistedState } from './persist';
 import { isPlaying } from './player';
 import { isWindowHidden } from './offstage';
+import { queueOwned } from '$lib/auralis/owner';
 
 describe('the place in the song', () => {
     const kept = new Map<string, string>();
@@ -55,5 +56,14 @@ describe('the place in the song', () => {
         expect(save.mock.calls.length).toBeGreaterThanOrEqual(4);
         expect(save.mock.calls.length).toBeLessThanOrEqual(6);
         expect(loadPersistedState().currentTime).toBeGreaterThan(330);
+
+        // Auralis keeps the place of its own queue.
+        queueOwned.set(true);
+        save.mockClear();
+        vi.advanceTimersByTime(300_000);
+        isWindowHidden.set(false);
+        vi.advanceTimersByTime(60_000);
+        expect(save).not.toHaveBeenCalled();
+        queueOwned.set(false);
     });
 });
