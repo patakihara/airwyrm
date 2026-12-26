@@ -1082,6 +1082,12 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         expect(get(activeBackend)).toBe('none');
         expect(get(currentTime)).toBe(700);
 
+        const file = 'http://127.0.0.1:9/s/api/media/abs:book/tracks/3?item=abs:book&at=5400';
+        await playTrack(makeTrack({ id: 607, path: file, source_type: 'auralis', external_id: 'abs:book#3' }), false, 90);
+        expect(await retryCurrentStreamTrackOnNative(get(currentTrack)!, 'Stream I/O error')).toBe(true);
+        expect(mocks.nativeAudioPlay).toHaveBeenLastCalledWith(file, 607, null);
+        expect(mocks.nativeAudioSeek).toHaveBeenLastCalledWith(90);
+
         vi.restoreAllMocks();
     });
 

@@ -64,7 +64,7 @@ import { _advanceQueueIndex, shuffleArray, registerReorderCallback } from './que
 import { sendRemoteCommand, throttledRemoteCommand } from './remote';
 import { wsStore } from '$lib/stores/websocket';
 import { globalProviders } from '$lib/plugins/providers';
-import { isQueuedEpisode, streamUrl as auralisStreamUrl } from '$lib/auralis/paths';
+import { AURALIS, isQueuedEpisode, streamUrl as auralisStreamUrl } from '$lib/auralis/paths';
 import {
     registerPlayerDirectiveHandler, playerSyncQueue, playerAdvance,
     playerNativeStarted, playerHtml5CrossfadeCommitted, playerHtml5Ended,
@@ -2556,6 +2556,14 @@ async function _refreshStreamForNativeRetry(
     currentUrl: string | null | undefined,
 ): Promise<{ url: string; headers?: Record<string, string>; meta?: Partial<StreamSourceResult> | null } | null> {
     if (track.local_src || !isStreaming(track)) return null;
+    if (track.source_type === AURALIS && currentUrl) {
+        // its addresses hold, and only they say which file of an album, a book or an episode it is
+        try {
+            return { url: auralisStreamUrl(currentUrl) };
+        } catch {
+            return null;
+        }
+    }
     const { sourceType, externalId } = _extractCustomSchemeIdentity(track.path || '', track);
     const runtime = pluginStore.getRuntime();
     let excludeClient: string | undefined;
