@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -90,6 +91,8 @@ pub trait Outside: World + Send + 'static {
     fn reached(&self);
     /// Tells the page that this queue has the engine again, which it did not ask for.
     fn took_back(&self);
+    /// Tells the page that this queue broke and let go of the engine, so that Audion's goes on with what plays.
+    fn broke(&self);
     /// Has the page do this tap without this queue, which has no session and no server to get one from.
     fn give_up(&self, tap: Tap);
     /// Whoever is signed in hears this song, or it is over.
@@ -216,6 +219,8 @@ pub struct Shell<O> {
     /// away.
     plays: bool,
     was_away: bool,
+    /// The last thing done ended in a fault.
+    faulted: bool,
 }
 
 /// Whose queue is open.
@@ -291,6 +296,7 @@ pub fn new<O: Outside>(
         hopes: None,
         plays: false,
         was_away: false,
+        faulted: false,
     };
     let talk = Talk {
         words,
@@ -312,19 +318,50 @@ pub fn new<O: Outside>(
 
 impl<O: Outside> Shell<O> {
     pub fn run(mut self) {
-        self.look();
-        self.sign();
+        self.guarded(|shell| {
+            shell.look();
+            shell.sign();
+        });
         loop {
             let message = match self.due() {
                 Some(at) => self.inbox.recv_deadline(at),
                 None => self.inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match message {
-                Ok(message) => self.hear(message),
-                Err(RecvTimeoutError::Timeout) => self.pass(Instant::now()),
+                Ok(message) => self.guarded(|shell| shell.hear(message)),
+                Err(RecvTimeoutError::Timeout) => self.guarded(|shell| shell.pass(Instant::now())),
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
+    }
+
+    /// Does one thing. A fault in it is only that one's, but after two in a row what plays goes to Audion's queue.
+    fn guarded(&mut self, does: impl FnOnce(&mut Self)) {
+        // The panic itself is in the log already, by the app's hook.
+        let faulted = catch_unwind(AssertUnwindSafe(|| does(self))).is_err();
+        if faulted {
+            tracing::error!("[AURALIS] the player broke at something it was told");
+        }
+        if std::mem::replace(&mut self.faulted, faulted) && faulted {
+            self.faulted = false;
+            self.breaks();
+        }
+    }
+
+    /// Lets go of the engine and begins again from what was kept, aside until the next tap.
+    fn breaks(&mut self) {
+        tracing::error!("[AURALIS] the player broke again, so Audion's queue plays on");
+        (self.player, self.open, self.has_session) = (Player::default(), None, false);
+        (self.wake, self.keep, self.passing, self.hopes) = (None, None, None, None);
+        self.early.clear();
+        self.lies_aside();
+        self.outside.engine(Effect::Stop);
+        self.outside.engine(Effect::Loop(false));
+        self.outside.plays_here(false);
+        if catch_unwind(AssertUnwindSafe(|| self.look())).is_err() {
+            tracing::error!("[AURALIS] nor does it begin again from what was kept");
+        }
+        self.outside.broke();
     }
 
     /// When there is something to do next without a word of anyone.
@@ -493,7 +530,7 @@ impl<O: Outside> Shell<O> {
     /// Nothing more is told of what was played, but that the queue is empty now.
     fn unlearn(&mut self) {
         if let (Some(open), Some(kept)) = (&self.open, self.player.kept(&self.outside)) {
-            open.log.lock().unwrap().forget_music(|id| kept.has_spoken(id));
+            log::locked(&open.log).forget_music(|id| kept.has_spoken(id));
         }
         self.happens(Event::Unlearned);
     }
@@ -749,7 +786,7 @@ impl<O: Outside> Shell<O> {
             match effect {
                 Effect::Log(commands) => {
                     if let Some(open) = self.open.as_ref().filter(|open| tells_all || !self.is_private(open)) {
-                        open.log.lock().unwrap().add(commands);
+                        log::locked(&open.log).add(commands);
                         words.push(Word::Logged);
                     }
                 }
@@ -882,7 +919,7 @@ impl Talk {
     fn tries_anew(&mut self) {
         self.answered();
         if let Some((_, log)) = &self.to {
-            log.lock().unwrap().try_anew();
+            log::locked(log).try_anew();
         }
     }
 
@@ -892,7 +929,7 @@ impl Talk {
     }
 
     fn logged(&self) -> bool {
-        self.to.as_ref().is_some_and(|(_, log)| !log.lock().unwrap().is_empty())
+        self.to.as_ref().is_some_and(|(_, log)| !log::locked(log).is_empty())
     }
 
     /// When the server is to be asked something next. None when there is nothing to ask, or when it is away and nobody
@@ -1010,14 +1047,14 @@ impl Talk {
         self.read = None;
         self.answered();
         let person = body["person"].as_str().unwrap_or_default();
-        if person != log.lock().unwrap().person() {
+        if person != log::locked(&log).person() {
             return self.is_other(visit, person.into());
         }
         self.answer(visit, &log, Session::deserialize(&body).ok(), asked);
     }
 
     fn answer(&mut self, visit: u64, log: &Mutex<Log>, session: Option<Session>, asked: u64) {
-        let all_told = log.lock().unwrap().is_empty();
+        let all_told = log::locked(log).is_empty();
         if session.is_none() {
             tracing::warn!("[AURALIS] the session could not be read");
         }
@@ -1089,6 +1126,8 @@ mod tests {
         on_phone: Vec<String>,
         /// How often it was said that the server is there again.
         reached: usize,
+        /// How many of the next questions for a song's file end in a panic.
+        faults: usize,
         /// The taps the page was given for Audion's queue.
         given: Vec<Tap>,
         /// What the engine says before it answers that nothing follows, and whether it is changing to the next song.
@@ -1142,6 +1181,11 @@ mod tests {
             1
         }
         fn sound(&mut self, entry: &Entry) -> Option<Sound> {
+            let faults = self.0.lock().unwrap().faults;
+            if faults > 0 {
+                self.0.lock().unwrap().faults -= 1;
+                panic!("a fault of the test's");
+            }
             let streamed = !self.0.lock().unwrap().on_phone.contains(&entry.item.title);
             Some(Sound { path: path(&entry.item.title), gain: None, streamed, part: None })
         }
@@ -1209,6 +1253,9 @@ mod tests {
         }
         fn took_back(&self) {
             self.does("tell the page".into());
+        }
+        fn broke(&self) {
+            self.does("broke".into());
         }
         fn give_up(&self, tap: Tap) {
             self.0.lock().unwrap().given.push(tap);
@@ -1838,6 +1885,38 @@ mod tests {
         assert_eq!(bench.app.heard(), ["x for 1, playing", "x for 1, over"]);
         assert_eq!((bench.app.done(), bench.signs()), (vec![], vec![]));
         assert_eq!(bench.taps(Tap::Next), ["ours", "stop", "loop(false)", "play b from 0"]);
+    }
+
+    #[test]
+    fn a_fault_in_one_thing_done_leaves_the_rest_working() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.app.0.lock().unwrap().faults = 1;
+        bench.shell.guarded(|shell| shell.hear(Message::Tap(Tap::Next)));
+        bench.shell.guarded(|shell| shell.hear(Message::Tap(Tap::PlayNow { song: listed("z") })));
+        assert_eq!(bench.app.done().last().unwrap(), "play z from 0");
+        assert!(bench.app.0.lock().unwrap().here);
+        // One later is again the first.
+        bench.app.0.lock().unwrap().faults = 1;
+        bench.shell.guarded(|shell| shell.hear(Message::Tap(Tap::PlayNow { song: listed("y") })));
+        assert!(bench.app.0.lock().unwrap().here);
+    }
+
+    #[test]
+    fn a_second_fault_in_a_row_gives_what_plays_to_audion_s_queue_and_a_tap_has_this_one_start_anew() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.app.0.lock().unwrap().faults = 2;
+        for title in ["y", "z"] {
+            bench.shell.guarded(|shell| shell.hear(Message::Tap(Tap::PlayNow { song: listed(title) })));
+        }
+        let done = bench.app.done();
+        assert_eq!(&done[done.len() - 5..], ["stop", "loop(false)", "not ours", "not ours", "broke"]);
+        // The page finds nothing to take over but what it shows.
+        assert!(bench.hands_over().try_recv().unwrap().is_none());
+        bench.answers(session());
+        assert_eq!(bench.app.done(), [""; 0]);
+        assert_eq!(bench.taps(Tap::Play), ["ours", "stop", "loop(false)", "play a from 0"]);
     }
 
     // ── Audion's own queue ──────────────────────────────────────────────────

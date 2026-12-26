@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use reqwest::Method;
@@ -90,6 +90,11 @@ pub enum Then {
     AskWhose,
     /// Send nothing until this person is signed in again.
     Stop,
+}
+
+/// What a fault left half done in the log is there still, and the rest of it is good.
+pub fn locked(log: &Mutex<Log>) -> MutexGuard<'_, Log> {
+    log.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Reads what the server said to a batch.
@@ -352,7 +357,7 @@ pub enum Next {
 /// Sends what waits longest in `log`, a batch at most. `now` is the time in milliseconds since 1970.
 pub(crate) async fn send(server: &impl Server, log: &Mutex<Log>, now: impl Fn() -> i64) -> Sent {
     let (person, batch, by_here) = {
-        let mut log = log.lock().unwrap();
+        let mut log = locked(log);
         (log.person.clone(), log.next_batch(), log.played_by_here())
     };
     if batch.is_empty() {
@@ -373,9 +378,9 @@ pub(crate) async fn send(server: &impl Server, log: &Mutex<Log>, now: impl Fn() 
     let (batch, unsaid): (Vec<Command>, Vec<Command>) = batch.into_iter().partition(|c| sent.contains(&c.id));
     let body = json!({ "person": person, "sentAt": sent_at, "commands": commands });
     let verdict = verdict(server.ask(Method::POST, COMMANDS, Some(body)).await);
-    let mut then = log.lock().unwrap().settle(&batch, &verdict, now());
+    let mut then = locked(log).settle(&batch, &verdict, now());
     if matches!(verdict, Verdict::Taken(_)) && then == Then::GoOn {
-        let mut log = log.lock().unwrap();
+        let mut log = locked(log);
         log.let_go(&unsaid.iter().map(|command| command.id.as_str()).collect());
         if let Some(withheld) = withheld {
             log.says_order(withheld);
@@ -383,7 +388,7 @@ pub(crate) async fn send(server: &impl Server, log: &Mutex<Log>, now: impl Fn() 
     }
     if then == Then::AskOthers {
         let answered = matches!(server.ask(Method::GET, SESSIONS, None).await, Ok((200, _)));
-        then = log.lock().unwrap().others_answered(&batch, answered);
+        then = locked(log).others_answered(&batch, answered);
     }
     let taken = match verdict {
         Verdict::Taken(answer) if then == Then::GoOn => Some(*answer),
@@ -395,12 +400,12 @@ pub(crate) async fn send(server: &impl Server, log: &Mutex<Log>, now: impl Fn() 
                 return Sent { then: Next::OtherPerson(other.into()), taken };
             }
         }
-        then = log.lock().unwrap().wait();
+        then = locked(log).wait();
     }
     let then = match then {
         Then::Wait(wait) => Next::Wait(wait),
         Then::Stop => Next::SignedOut,
-        _ if log.lock().unwrap().is_empty() => Next::Nothing,
+        _ if locked(log).is_empty() => Next::Nothing,
         _ => Next::More,
     };
     Sent { then, taken }

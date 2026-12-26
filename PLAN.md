@@ -133,6 +133,8 @@ Steps 8 and 10 wait for a yes.
     what is to come, without a stop in the sound, until a list without such a song is played. When it runs out, Autoplay
     goes on with Auralis's picks. While a book or an episode plays, such a song can't be queued, and the page says so.
   - **Everything, while Learn from What I Play is off.**
+  - **What plays, when Auralis's player broke twice in a row.** One fault costs only what was asked for then. The next tap
+    on Auralis's queue has its player again, begun anew.
   - **Everything, when the server is too old to have a queue.** It answers 404 for the session. Home and Settings then say
     that it needs an update, and songs are not told. It is asked again at each start and on a return after ten minutes.
 - **What Audion's queue was playing when this version was installed goes to Auralis's by itself,** paused where it was, if

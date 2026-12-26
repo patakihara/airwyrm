@@ -22,6 +22,7 @@ const { rust, spies, network } = vi.hoisted(() => {
             did: [] as string[],
             tell: (_: { payload: unknown }) => {},
             takeBack: () => {},
+            broke: () => {},
             givesUp: (_: { payload: unknown }) => {},
             direct: (_: { payload: unknown }) => {},
             /** Audion's own queue at its end asks the server what follows an episode. */
@@ -76,6 +77,7 @@ vi.mock('@tauri-apps/api/event', () => ({
         if (name === 'auralis-queue') rust.tell = heard;
         if (name === 'player://event') rust.direct = heard;
         if (name === 'auralis-queue-taken') rust.takeBack = heard as () => void;
+        if (name === 'auralis-queue-broke') rust.broke = heard as () => void;
         if (name === 'auralis-queue-gives-up') rust.givesUp = heard;
         return () => {};
     }),
@@ -826,6 +828,22 @@ describe('what Auralis’s player gives up, as it has no session and no server',
             expect(spies.addToast).toHaveBeenCalledExactlyOnceWith('Can’t reach Auralis to play that', 'error');
             expect([get(queueOwned), rust.asides, get(opening)]).toEqual([true, [], null]);
         });
+});
+
+it('what plays goes on from the phone’s own queue, where it was, when Auralis’s player broke', async () => {
+    Object.assign(rust, { handed: null, adopted: null });
+    await told(snapshot({ position: 40 }));
+    rust.broke();
+    await settled();
+    expect([get(queueOwned), titles(), get(player.queueIndex)]).toEqual([false, ['s1', 's2', 's3', 's4', 's5', 's6'], 2]);
+    expect(get(player.currentTrack)?.title).toBe('s3');
+    expect(vi.mocked(html5Play)).toHaveBeenCalledOnce();
+    expect(get(player.currentTime)).toBeGreaterThanOrEqual(40);
+    // It breaks with nobody there to hear of it twice.
+    rust.did = [];
+    rust.broke();
+    await settled();
+    expect(did()).toEqual([]);
 });
 
 describe('what waits in the queue not in use', () => {

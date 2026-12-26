@@ -496,6 +496,10 @@ impl Outside for Here {
         let _ = self.me.app.emit("auralis-queue-taken", ());
     }
 
+    fn broke(&self) {
+        let _ = self.me.app.emit("auralis-queue-broke", ());
+    }
+
     fn give_up(&self, tap: Tap) {
         let _ = self.me.app.emit("auralis-queue-gives-up", tap);
     }

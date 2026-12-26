@@ -39,7 +39,7 @@ import { aside, bringOwnBack, dropFromAside, dropFromOwn, dropOwnAside, hold, ow
 import { chapterEnd, opening, queueOwned, registerQueueOwner, snapshot as onPage, whole, type QueueOwner } from './owner';
 import { coverPath, isCover, trackPath } from './paths';
 import {
-    handedOver, handOver, libraryTracks, onGivesUp, onSnapshot, onTaken, ownPlays, readSnapshot, sayOnline, setAside, setElsewhere, setLoudness, setOutOfSight,
+    handedOver, handOver, libraryTracks, onBroke, onGivesUp, onSnapshot, onTaken, ownPlays, readSnapshot, sayOnline, setAside, setElsewhere, setLoudness, setOutOfSight,
     setSpeeds, tap, type Handed, type Page, type Repeat, type Row, type Snapshot, type Song, type Tap,
 } from './player';
 import { songTrack } from './provider';
@@ -871,6 +871,9 @@ export async function initAuralisQueue(): Promise<void> {
         if (!lent) return;
         dropOwnAside();
         takeBack();
+    });
+    void onBroke(() => {
+        if (get(queueOwned) && !waiting) void goOver(() => handItOver());
     });
     void onGivesUp((tap) => void playWithout(tap).catch((e) => console.error('[Auralis] What was given up did not play:', e)));
     let wasOnline = true;

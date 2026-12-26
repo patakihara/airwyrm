@@ -199,6 +199,9 @@ export const onSnapshot = (show: (snapshot: Snapshot | null) => void) =>
 /** The player took the engine back by itself, as for a song tapped in a car. */
 export const onTaken = (then: () => void) => listen('auralis-queue-taken', then);
 
+/** The player broke, and let go of the engine. */
+export const onBroke = (then: () => void) => listen('auralis-queue-broke', then);
+
 /** The player cannot do this tap, as it has no session and no server to get one from. */
 export const onGivesUp = (then: (tap: Tap) => void) => listen<Tap>('auralis-queue-gives-up', ({ payload }) => then(payload));
 
