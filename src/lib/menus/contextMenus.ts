@@ -958,7 +958,7 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
                             ? await opts.getTracks(album)
                             : await getTracksByAlbum(album.id);
                         if (tracks.length === 0) return;
-                        addToQueue(tracks);
+                        addToQueue(tracks, { type: 'album', albumId: album.id });
                         addToast(t('contextMenu.addedToQueue'), 'success');
                     } catch (err) {
                         console.error('[contextMenus] getTracksByAlbum failed:', err);

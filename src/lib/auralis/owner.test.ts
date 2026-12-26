@@ -68,10 +68,10 @@ const owner = new Proxy({} as Record<keyof QueueOwner, ReturnType<typeof vi.fn>>
 /** Each of Audion's functions that asks, how it is called, and what the owner then gets. */
 const LISTS: [keyof QueueOwner, () => unknown, unknown[]][] = [
     ['playTrack', () => player.playTrack(list[2], false, 7), [list[2], 7]],
-    ['playTracks', () => player.playTracks(list, 1, context, 5), [list, 1, context, 5]],
+    ['playTracks', () => player.playTracks(list, 1, context, 5, true), [list, 1, context, 5, true]],
     ['playFromQueue', () => player.playFromQueue(2, 9), [2, 9]],
     ['dismissPlayer', () => player.dismissPlayer(), []],
-    ['addToQueue', () => player.addToQueue([track(5)]), [[track(5)]]],
+    ['addToQueue', () => player.addToQueue([track(5)], context), [[track(5)], context]],
     ['removeFromQueue', () => player.removeFromQueue(2), [2]],
     ['reorderQueue', () => player.reorderQueue(1, 2), [1, 2]],
     ['clearUpcoming', () => player.clearUpcoming(), []],
@@ -143,7 +143,7 @@ describe('while Auralis has the queue', () => {
         queueOwned.set(true);
         const before = all();
         await player.playTrackById(2);
-        expect(owner.playTracks).toHaveBeenCalledExactlyOnceWith([list[1]], 0, undefined, 0);
+        expect(owner.playTracks).toHaveBeenCalledExactlyOnceWith([list[1]], 0, undefined, 0, undefined);
         expect(all()).toEqual(before);
         expect(invoke).not.toHaveBeenCalled();
     });
@@ -152,7 +152,7 @@ describe('while Auralis has the queue', () => {
         queueOwned.set(true);
         const before = all();
         queueEpisode({ ref: { source: 'abs', id: 'e' }, title: 'E', sub: 'Show', art: null, duration: 9 } as Item);
-        expect(owner.addToQueue).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ title: 'E', spoken: true })]);
+        expect(owner.addToQueue).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ title: 'E', spoken: true })], undefined);
         expect(all()).toEqual(before);
     });
 
@@ -227,6 +227,15 @@ describe('while Auralis has the queue', () => {
         call();
         await settled();
         expect(owner[name]).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])('and a button that shuffles its list or not does so in Audion’s: %s', (on) => {
+        player.shuffle.set(!on);
+        player.playTracks(list, 1);
+        expect(get(player.shuffle)).toBe(!on);
+        player.playTracks(list, 1, undefined, 0, on);
+        expect([get(player.shuffle), get(player.queueIndex)]).toEqual([on, 1]);
+        expect(owner.playTracks).not.toHaveBeenCalled();
     });
 
     it('songs gone from the library stay in its queue', async () => {

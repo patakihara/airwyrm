@@ -112,8 +112,10 @@ vi.mock('$lib/stores/player/media-session', async (original) => ({
 
 import { html5Play } from '$lib/services/html5-audio';
 import * as player from '$lib/stores/player';
+import { searchQuery } from '$lib/stores/search';
 import { appSettings } from '$lib/stores/settings';
 import { sleepTimerMode, startSleepTimerEndOfTrack, stopSleepTimer } from '$lib/stores/sleepTimer';
+import { currentView } from '$lib/stores/view';
 import { session } from './api';
 import { queueOwned, queueOwner } from './owner';
 import { bringOwnBack, ownAside } from './own';
@@ -161,6 +163,8 @@ beforeEach(async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
     Object.assign(rust, { now: snapshot(), library: [], taps: [], asked: [], asides: [], did: [], lets: null, follows: null });
+    currentView.set({ type: 'tracks' });
+    searchQuery.set('');
     player.shuffle.set(false);
     player.activeBackend.set('none');
     player.currentTrack.set(null);
@@ -301,13 +305,13 @@ describe('what the player shows, in Audion’s stores', () => {
 });
 
 describe('what is asked of Audion’s functions, as taps', () => {
-    it('a song in a list replaces the queue from that song on', async () => {
+    it('a song in an album plays it from that song on', async () => {
         const context = { type: 'album', albumId: 5 } as const;
         const outside = song('x', { external_id: 'ytmusic:x', cover_url: 'auralis-cover:///api/art/x' });
         const mine = song('s31', { cover_url: 'auralis-cover://jellyfin:s31' });
         player.playTracks([outside, mine], 1, context);
         expect(await taps()).toEqual([{
-            type: 'playList', from: 1, songs: [
+            type: 'playList', from: 1, page: { kind: 'album', id: 5 }, songs: [
                 { ref: { source: 'ytmusic', id: 'x' }, title: 'x', sub: 'Her', duration: 200, art: '/api/art/x' },
                 { ...wanted('s31'), art: '/api/media/jellyfin:s31/art' },
             ],
@@ -319,16 +323,47 @@ describe('what is asked of Audion’s functions, as taps', () => {
         expect(get(player.currentTrack)).toBe(mine);
     });
 
-    it('a Shuffle button has it shuffled before the list plays', async () => {
-        player.shuffle.set(true);
-        player.playTracks([song('s1')], 0);
-        expect((await taps()).map((tap) => tap.type)).toEqual(['shuffle', 'playList']);
-        await told(snapshot({ shuffle: true }));
-        player.playTracks([song('s1')], 0);
-        expect((await taps()).map((tap) => tap.type)).toEqual(['playList']);
-        player.shuffle.set(false);
-        player.playTracks([song('s1')], 0);
-        expect((await taps())[0]).toEqual({ type: 'shuffle', on: false });
+    it.each([
+        ['an album', { type: 'album', albumId: 5 }, { kind: 'album', id: 5 }],
+        ['a playlist', { type: 'playlist', playlistId: 7 }, { kind: 'playlist', id: 7 }],
+        ['an artist', { type: 'artist', artistName: 'Her' }, undefined],
+        ['an album that is not in the library', { type: 'album', displayName: 'Out' }, undefined],
+        ['a plugin’s list', { type: 'playlist', displayName: 'Radio' }, undefined],
+        ['no page', undefined, undefined],
+    ] as const)('%s played or queued says so when the library can tell which it is', async (_, context, page) => {
+        player.playTracks([song('s1'), song('s2')], 0, context);
+        player.addToQueue([song('s1'), song('s2')], context);
+        const [plays, waits] = await taps();
+        expect([plays, waits]).toEqual([
+            { type: 'playList', from: 0, songs: [wanted('s1'), wanted('s2')], ...(page && { page }) },
+            { type: 'addToQueue', songs: [wanted('s1'), wanted('s2')], ...(page && { page }) },
+        ]);
+    });
+
+    it.each([true, false])('a button that shuffles its list or not says so, whatever the queue is: %s', async (on) => {
+        const context = { type: 'album', albumId: 5 } as const;
+        for (const shuffle of [true, false]) {
+            await told(snapshot({ shuffle }));
+            player.playTracks([song('s1')], 0, context, 0, on);
+            player.playTracks([song('s1')], 0, undefined, 0, on);
+            expect(await taps()).toMatchObject([{ type: 'playList', shuffle: on }, { type: 'playList', shuffle: on }]);
+        }
+    });
+
+    it.each([
+        ['Home', 'home', ''], ['Discover', 'discover', ''], ['the search', 'tracks', 'her'],
+    ] as const)('one song of those that %s shows plays alone, and a list from there whole', async (_, type, query) => {
+        currentView.set({ type });
+        searchQuery.set(query);
+        const found = [song('s1', { external_id: null }), song('s2'), song('s3')];
+        player.playTracks(found, 1, undefined, 30);
+        expect(await taps()).toEqual([{ type: 'playNow', song: wanted('s2') }, { type: 'seek', to: 30 }]);
+        expect(get(queueOwned)).toBe(true);
+        player.playTracks(found.slice(1), 0, { type: 'album', albumId: 5 });
+        player.playTracks(found.slice(1), 0, undefined, 0, true);
+        expect((await taps()).map((tap) => tap.type)).toEqual(['playList', 'playList']);
+        player.playTracks(found, 0);
+        expect([await taps(), titles(), get(queueOwned)]).toEqual([[], ['s1', 's2', 's3'], false]);
     });
 
     it('a place in the queue is its entry, and a song heard before plays again', async () => {
@@ -347,14 +382,14 @@ describe('what is asked of Audion’s functions, as taps', () => {
         expect(await taps()).toEqual([{ type: 'playNow', song: wanted('s1') }, { type: 'seek', to: 40 }]);
     });
 
-    it('songs added play next, and what follows can be taken out, moved and cleared', async () => {
+    it('songs added play last, and what follows can be taken out, moved and cleared', async () => {
         player.addToQueue([song('s1'), song('s2')]);
         player.removeFromQueue(4);
         player.removeFromQueue(0);
         player.removeFromQueue(2);
         player.clearUpcoming();
         expect(await taps()).toEqual([
-            { type: 'playNext', songs: [wanted('s1'), wanted('s2')] }, { type: 'remove', ids: ['e-s5'] }, { type: 'clear' },
+            { type: 'addToQueue', songs: [wanted('s1'), wanted('s2')] }, { type: 'remove', ids: ['e-s5'] }, { type: 'clear' },
         ]);
     });
 
@@ -427,6 +462,12 @@ describe('what is asked of Audion’s functions, as taps', () => {
         expect((await taps()).map((tap) => tap.type)).toEqual(['playList']);
         await told(playing('s1', 4));
         expect(get(player.currentTrack)?.title).toBe('s1');
+    });
+
+    it('a Shuffle button shuffles a list that plays from the phone’s own queue too', async () => {
+        player.playTracks([song('s1'), song('s2', { external_id: null })], 1, undefined, 0, true);
+        await settled();
+        expect([get(queueOwned), get(player.shuffle), get(player.shuffledIndices)]).toEqual([false, true, [1, 0]]);
     });
 
     it.each([
@@ -710,9 +751,18 @@ describe('a song only the phone has joins', () => {
         player.toggleShuffle();
         player.playTracks([song('s8')], 0);
         expect(await taps()).toEqual([
-            { type: 'repeat', mode: 'one' }, { type: 'shuffle', on: true }, { type: 'playList', songs: [wanted('s8')], from: 0 },
+            { type: 'repeat', mode: 'one' }, { type: 'playList', songs: [wanted('s8')], from: 0, shuffle: true },
         ]);
         expect([get(queueOwned), localStorage.getItem('auralis_queue_owner')]).toEqual([true, 'auralis']);
+    });
+
+    it('an album is shuffled as it was left, however the phone’s queue was', async () => {
+        hands();
+        player.addToQueue([file]);
+        await settled();
+        player.toggleShuffle();
+        player.playTracks([song('s8')], 0, { type: 'album', albumId: 5 });
+        expect(await taps()).toEqual([{ type: 'playList', songs: [wanted('s8')], from: 0, page: { kind: 'album', id: 5 } }]);
     });
 
     describe('and its queue runs out', () => {

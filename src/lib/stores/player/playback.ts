@@ -1416,8 +1416,10 @@ export function playTracks(
     startIndex: number = 0,
     context?: PlaybackContext,
     startTime: number = 0,
+    shuffled?: boolean,
 ): void {
-    if (ownsFor(tracks)) return queueOwner.playTracks(tracks, startIndex, context, startTime);
+    if (ownsFor(tracks)) return queueOwner.playTracks(tracks, startIndex, context, startTime, shuffled);
+    if (shuffled !== undefined) shuffle.set(shuffled);
     const currentQueue = get(queue);
 
     let isSameQueue = false;

@@ -548,7 +548,7 @@
         try {
             const tracks = await getPlaylistTracks(id);
             if (tracks.length > 0) {
-                addToQueue(tracks);
+                addToQueue(tracks, { type: "playlist", playlistId: id });
             }
         } catch (error) {
             console.error("Failed to add playlist to queue:", error);

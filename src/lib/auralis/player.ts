@@ -37,11 +37,17 @@ export type Notice =
     | { kind: 'ranOut'; title: string }
     | { kind: 'noOutput'; message: string };
 
+/** The page of the album or playlist that songs were taken from, by the library's id of it. */
+export interface Page {
+    kind: 'album' | 'playlist';
+    id: number;
+}
+
 /** All there is to show, whole each time. The position is that of the moment. */
 export interface Snapshot {
     active: QueueType;
     currents: Record<QueueType, Row | null>;
-    /** Goes up with each item begun. An entry's id may change while it plays. */
+    /** Goes up with each item begun. */
     begun: number;
     heard: Row[];
     following: Row[];
@@ -55,9 +61,10 @@ export interface Snapshot {
 }
 
 export type Tap =
-    | { type: 'playList'; songs: Song[]; from: number }
+    /** With `shuffle`, all of it plays in an order by chance, and with false in its own. Without, as it was left. */
+    | { type: 'playList'; songs: Song[]; from: number; page?: Page; shuffle?: boolean }
     | { type: 'playNow'; song: Song }
-    | { type: 'playNext' | 'addToQueue'; songs: Song[] }
+    | { type: 'playNext' | 'addToQueue'; songs: Song[]; page?: Page }
     | { type: 'next' | 'back' | 'clear' | 'play' | 'pause' | 'stop' }
     | { type: 'jump'; id: string; again?: number }
     | { type: 'remove'; ids: string[] }

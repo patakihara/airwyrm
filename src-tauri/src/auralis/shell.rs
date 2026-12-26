@@ -28,7 +28,7 @@ use super::files::{file_of, read_kept, write_private};
 use super::line::Session;
 use super::log::{self, Log, Next, SESSION};
 use super::plays::{Listens, Play};
-use super::queue::{Adopted, Effect, Event, Handed, Kept, Player, Snapshot, Song, Tap, World};
+use super::queue::{Adopted, Effect, Event, Handed, Kept, Page, Player, Snapshot, Song, Tap, World};
 use super::remote::{Board, Press, Sign};
 
 /// How soon a change is on the disk, and how often where the song is.
@@ -78,9 +78,9 @@ pub trait Outside: World + Send + 'static {
     fn sign(&mut self, sign: Option<Sign>);
     /// Whether what is pressed outside the page is for this queue, as long as it plays here.
     fn takes_presses(&self, takes: bool);
-    /// The songs of the album that the library's song `track` is on, and its place there. None when Auralis cannot name
-    /// them all.
-    fn album_with(&mut self, track: i64) -> Option<(Vec<Song>, usize)>;
+    /// The songs of the album that the library's song `track` is on, its place there, and the album. None when Auralis
+    /// cannot name them all.
+    fn album_with(&mut self, track: i64) -> Option<(Vec<Song>, usize, Option<Page>)>;
     /// Has Audion's queue play the library's song `track`, which this one cannot.
     fn play_as_own(&self, track: i64);
     /// Tells the page that this queue has the engine again, which it did not ask for.
@@ -602,12 +602,12 @@ impl<O: Outside> Shell<O> {
         if self.owns != Some(true) {
             return self.outside.play_as_own(track);
         }
-        let Some((songs, from)) = self.outside.album_with(track) else {
+        let Some((songs, from, page)) = self.outside.album_with(track) else {
             self.set_aside(true);
             return self.outside.play_as_own(track);
         };
         let takes_back = self.aside;
-        self.tapped(Tap::PlayList { songs, from });
+        self.tapped(Tap::PlayList { songs, from, page, shuffle: None });
         if takes_back {
             self.outside.took_back();
         }
@@ -821,8 +821,8 @@ impl Talk {
             Next::SignedOut => self.to = None,
             Next::OtherPerson(person) => return self.is_other(visit, person),
         }
-        if let Some((_, answer, ids)) = sent.taken {
-            self.answer(visit, &log, answer.session, ids, asked);
+        if let Some(answer) = sent.taken {
+            self.answer(visit, &log, answer.session, asked);
         }
     }
 
@@ -847,10 +847,10 @@ impl Talk {
         if person != log.lock().unwrap().person() {
             return self.is_other(visit, person.into());
         }
-        self.answer(visit, &log, Session::deserialize(&body).ok(), HashMap::new(), asked);
+        self.answer(visit, &log, Session::deserialize(&body).ok(), asked);
     }
 
-    fn answer(&mut self, visit: u64, log: &Mutex<Log>, session: Option<Session>, ids: HashMap<String, String>, asked: u64) {
+    fn answer(&mut self, visit: u64, log: &Mutex<Log>, session: Option<Session>, asked: u64) {
         let all_told = log.lock().unwrap().is_empty();
         if session.is_none() {
             tracing::warn!("[AURALIS] the session could not be read");
@@ -860,7 +860,7 @@ impl Talk {
             self.read.get_or_insert_with(Instant::now);
         }
         let session = session.map(Box::new);
-        let _ = self.say.send(Message::Answered { visit, event: Event::Answer { session, ids, asked, all_told } });
+        let _ = self.say.send(Message::Answered { visit, event: Event::Answer { session, asked, all_told } });
     }
 
     fn is_other(&mut self, visit: u64, person: String) {
@@ -894,10 +894,11 @@ mod tests {
 
     use super::super::files::tests::Folder;
     use super::super::line::tests::{pick, session_of, song, spoken, with_spoken};
-    use super::super::line::{Command, Entry, Told};
+    use super::super::line::{Command, Entry, Media, Origin, OriginKind, Told};
     use super::super::lists::Server;
     use super::super::plays::Listener;
     use super::super::queue::{Song, Sound};
+    use super::super::rules::Luck;
     use super::*;
 
     /// The app, with what is done to it in the order it is done. The player's thread and the test share it.
@@ -953,10 +954,7 @@ mod tests {
         }
     }
 
-    impl World for App {
-        fn now(&self) -> i64 {
-            1
-        }
+    impl Luck for App {
         fn new_id(&mut self) -> String {
             let mut state = self.0.lock().unwrap();
             state.ids += 1;
@@ -965,8 +963,18 @@ mod tests {
         fn below(&mut self, _: usize) -> usize {
             0
         }
+    }
+
+    impl World for App {
+        fn now(&self) -> i64 {
+            1
+        }
         fn sound(&mut self, entry: &Entry) -> Option<Sound> {
             Some(Sound { path: path(&entry.item.title), gain: None, streamed: true })
+        }
+        fn whole(&mut self, page: &Page, _: &[Song]) -> Option<Origin> {
+            let media = Media { source: "jellyfin".into(), id: format!("{page:?}") };
+            Some(Origin { kind: OriginKind::Album, media: Some(media), list: None, title: None })
         }
     }
 
@@ -1013,9 +1021,9 @@ mod tests {
         fn takes_presses(&self, takes: bool) {
             self.0.lock().unwrap().takes = takes;
         }
-        fn album_with(&mut self, track: i64) -> Option<(Vec<Song>, usize)> {
+        fn album_with(&mut self, track: i64) -> Option<(Vec<Song>, usize, Option<Page>)> {
             let album = self.0.lock().unwrap().album.clone();
-            (track < album.len() as i64).then_some((album, track as usize))
+            (track < album.len() as i64).then_some((album, track as usize, Some(Page::Album(1))))
         }
         fn play_as_own(&self, track: i64) {
             self.does(format!("audion plays {track}"));
@@ -1133,7 +1141,7 @@ mod tests {
         /// The server's answer to a read of the session, asked for just now.
         fn answers(&mut self, session: Session) {
             let asked = self.shell.player.changes();
-            let event = Event::Answer { session: Some(Box::new(session)), ids: HashMap::new(), asked, all_told: true };
+            let event = Event::Answer { session: Some(Box::new(session)), asked, all_told: true };
             self.shell.hear(Message::Answered { visit: self.shell.visits, event });
         }
 
@@ -1417,7 +1425,7 @@ mod tests {
         // Nothing that comes late is heard.
         let asked = bench.shell.player.changes();
         let event =
-            Event::Answer { session: Some(Box::new(session())), ids: HashMap::new(), asked, all_told: true };
+            Event::Answer { session: Some(Box::new(session())), asked, all_told: true };
         bench.shell.hear(Message::Answered { visit: 1, event });
         assert_eq!(bench.taps(Tap::Play), [""; 0]);
         assert_eq!(bench.app.shown(), None);
@@ -1636,7 +1644,7 @@ mod tests {
         bench.hands_over();
         bench.handed_over();
         bench.app.done();
-        let done = bench.taps(Tap::PlayList { songs: vec![listed("x")], from: 0 });
+        let done = bench.taps(Tap::PlayList { songs: vec![listed("x")], from: 0, page: None, shuffle: None });
         assert_eq!(done, ["ours", "stop", "loop(false)", "play x from 0"]);
     }
 
@@ -1740,7 +1748,8 @@ mod tests {
         bench.app.done();
         assert_eq!(bench.presses("repeat one"), ["loop(true)", "unload"]);
         assert_eq!(bench.presses("repeat none"), ["loop(false)", "load b"]);
-        assert_eq!(bench.presses("shuffle on"), ["load c"]);
+        // What it went back from still follows.
+        assert_eq!(bench.presses("shuffle on"), [""; 0]);
         assert_eq!(bench.presses("stop"), ["pause", "stop"]);
         let told = log_of(&folder, "kara");
         for one in ["position", "started", "back", "shuffle", "repeat"] {
@@ -1761,7 +1770,7 @@ mod tests {
         assert_eq!(bench.signs(), ["b plays at 40"]);
         bench.taps(Tap::Pause);
         assert_eq!(bench.signs(), ["b paused at 40"]);
-        bench.taps(Tap::AddToQueue { songs: vec![listed("z")] });
+        bench.taps(Tap::AddToQueue { songs: vec![listed("z")], page: None });
         assert_eq!(bench.signs(), [""; 0]);
         bench.taps(Tap::Shuffle { on: true });
         bench.taps(Tap::Repeat { mode: super::super::line::Repeat::Queue });
@@ -1942,6 +1951,9 @@ mod tests {
         let mut bench = Bench::playing(&folder);
         bench.app.0.lock().unwrap().album = ["x", "y", "z"].map(listed).to_vec();
         assert_eq!(bench.presses("play track:1"), ["play y from 0"]);
+        // The server hears that the album plays, and not only its songs.
+        let told = Log::open(&folder.0, "kara").next_batch();
+        assert!(told.iter().any(|command| matches!(&command.told, Told::Add { of: Some(_), .. })), "{told:?}");
         // Audion's had the engine, and the page did not ask for this.
         bench.sets_aside();
         let done = bench.presses("play track:2");

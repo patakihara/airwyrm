@@ -9,7 +9,8 @@ import { activeBackend, type PlaybackContext } from '$lib/stores/player/stores';
 /** Audion's functions that Auralis's queue answers in their place. */
 export interface QueueOwner {
     playTrack(track: Track, startTime: number): Promise<void>;
-    playTracks(tracks: Track[], startIndex: number, context?: PlaybackContext, startTime?: number): void;
+    /** `shuffled` is what a page's Shuffle button asks for, or one that plays its list in order. */
+    playTracks(tracks: Track[], startIndex: number, context?: PlaybackContext, startTime?: number, shuffled?: boolean): void;
     playFromQueue(index: number, startTime: number): Promise<void>;
     togglePlay(): Promise<void>;
     pause(): Promise<void>;
@@ -21,7 +22,7 @@ export interface QueueOwner {
     dismissPlayer(): void;
     toggleShuffle(): void;
     cycleRepeat(): void;
-    addToQueue(tracks: Track[]): void;
+    addToQueue(tracks: Track[], context?: PlaybackContext): void;
     removeFromQueue(index: number): void;
     reorderQueue(fromIndex: number, toIndex: number): void;
     clearUpcoming(): void;

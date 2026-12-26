@@ -16,7 +16,6 @@
     currentTrack,
     isPlaying,
     addToQueue,
-    shuffle,
     type PlaybackContext,
   } from "$lib/stores/player";
   import { contextMenu, isFullScreen } from "$lib/stores/ui";
@@ -654,10 +653,9 @@
     const list = queueTracks && queueTracks.length > 0 ? queueTracks : sortedTracks;
     const playable = list.filter((t) => !getCachedUnavailable(t));
     if (playable.length === 0) return;
-    shuffle.set(true);
     const randomTrack = playable[Math.floor(Math.random() * playable.length)];
     const startIdx = list.findIndex((t) => t.id === randomTrack.id);
-    playTracks(list, startIdx >= 0 ? startIdx : 0, playbackContext);
+    playTracks(list, startIdx >= 0 ? startIdx : 0, playbackContext, 0, true);
   }
 
   function sortFieldLabel(field: SortField): string {

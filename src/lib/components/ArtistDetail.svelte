@@ -17,7 +17,7 @@
         type MbArtistInfo,
         type MbSimilarArtist,
     } from "$lib/api/tauri";
-    import { playTracks, currentTrack, isPlaying, togglePlay, shuffle } from "$lib/stores/player";
+    import { playTracks, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
     import {
         goToArtists,
         goToAlbumDetail,
@@ -231,18 +231,17 @@
         }
     }
 
-    function playArtist(from: number) {
+    function playArtist(from: number, shuffled?: boolean) {
         if (playable.length === 0) return;
         playTracks(playable, from, {
             type: "artist",
             artistName,
             displayName: artistName,
-        });
+        }, 0, shuffled);
     }
 
     function handleShufflePlay() {
-        shuffle.set(true);
-        playArtist(Math.floor(Math.random() * playable.length));
+        playArtist(Math.floor(Math.random() * playable.length), true);
     }
 
     const handlePlayAll = () => playArtist(0);

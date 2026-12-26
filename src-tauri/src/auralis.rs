@@ -37,6 +37,7 @@ pub mod outside;
 pub mod plays;
 mod queue;
 mod remote;
+mod rules;
 mod shell;
 
 use files::write_private;

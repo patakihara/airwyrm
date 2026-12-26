@@ -2,25 +2,26 @@
 //! takes what happens, a tap, a word from the engine, an answer from the server, and gives back what to do. It
 //! knows no thread, disk, network or clock: what it needs of them is asked of a `World`.
 //!
-//! It never waits for the server. It plays on by the rules in `line`, and logs a command for each change. An answer
+//! It never waits for the server. It plays on by the rules in `rules`, and logs a command for each change. An answer
 //! takes the session's place once it knows of everything done here, and never touches what plays.
 //!
 //! It follows Auralis's `web/src/player/store.ts`. Books and podcasts play here only as far as an entry of theirs is
 //! one whole file.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::line::{self, Added, Both, Command, Entry, How, Item, Media, Named, Played, Position, QueueType};
-use super::line::{Repeat, Session, Told};
+use super::line::{Added, Both, Command, Entry, How, Item, Late, Media, Named, Of, OfKind, Origin, OriginKind};
+use super::line::{Played, Position, QueueType, Repeat, Session, Style, Told};
 use super::plays::Play;
 use super::remote::Sign;
+use super::rules::{self, Block, Kind, Luck, Start};
 
 /// As many items as one `add` takes.
 const MOST_AT_ONCE: usize = 200;
-/// As many songs of a list as are queued.
+/// As many songs of a list as are held here. Of an album or a playlist on Auralis the server queues all.
 const MOST_QUEUED: usize = 500;
 /// How many of what was heard are remembered, for Back.
 const MOST_HEARD: usize = 20;
@@ -45,13 +46,12 @@ const MOST_LOOKS: u32 = 4;
 const ANSWER_WITHIN: i64 = 30_000;
 
 /// What the player asks of the world around it.
-pub trait World {
+pub trait World: Luck {
     /// Milliseconds since 1970.
     fn now(&self) -> i64;
-    /// A new UUID.
-    fn new_id(&mut self) -> String;
-    /// A number by chance, from 0 up to but not including `n`.
-    fn below(&mut self, n: usize) -> usize;
+    /// What Auralis calls the album or playlist of `page`, when `songs` are all of it, in its order. None when it is not
+    /// on Auralis, or the page has it sorted another way or only a part of it.
+    fn whole(&mut self, page: &Page, songs: &[Song]) -> Option<Origin>;
     /// What plays `entry`. A song needs no more than its `media`: only the first entries come with their tracks.
     /// None when it cannot play now.
     fn sound(&mut self, entry: &Entry) -> Option<Sound>;
@@ -81,17 +81,42 @@ pub struct Song {
     pub art: Option<String>,
 }
 
+/// The page that songs were tapped on, by its id in this app's own library.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "camelCase")]
+pub enum Page {
+    Album(i64),
+    Playlist(i64),
+}
+
 /// What a person does, on the page or a button elsewhere. As JSON: `{ "type": "jump", "id": "..." }`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Tap {
-    /// Plays the list `songs` from its song `from`, in the place of the music queued. Shuffled, all of it plays.
-    PlayList { songs: Vec<Song>, from: usize },
+    /// Plays the list `songs` from its song `from`. What a person added stays queued. With `shuffle`, all of it plays in
+    /// an order by chance, and with false in its own. Without, that is as it was left for this list.
+    PlayList {
+        songs: Vec<Song>,
+        from: usize,
+        #[serde(default)]
+        page: Option<Page>,
+        #[serde(default)]
+        shuffle: Option<bool>,
+    },
     /// Plays one song, and then what is queued already. For a song heard before, say.
     PlayNow { song: Song },
-    PlayNext { songs: Vec<Song> },
-    /// Puts them after all that is queued.
-    AddToQueue { songs: Vec<Song> },
+    /// Play next.
+    PlayNext {
+        songs: Vec<Song>,
+        #[serde(default)]
+        page: Option<Page>,
+    },
+    /// Play last.
+    AddToQueue {
+        songs: Vec<Song>,
+        #[serde(default)]
+        page: Option<Page>,
+    },
     Next,
     /// To what was heard before, or to the song's start when it is a while in.
     Back,
@@ -143,8 +168,6 @@ pub enum Event {
     Answer {
         /// None when it could not be read.
         session: Option<Box<Session>>,
-        /// The ids the server gave entries, by those they had here.
-        ids: HashMap<String, String>,
         /// The player's `changes` when the server was asked.
         asked: u64,
         /// Whether the log is empty, so that the server knows all that was done here.
@@ -274,7 +297,8 @@ pub enum Notice {
 pub struct Kept {
     session: Session,
     heard: Vec<Entry>,
-    unshuffled: Vec<String>,
+    #[serde(default)]
+    shuffles: HashMap<String, bool>,
     /// Of the current item, so that it goes on as the same play.
     #[serde(default)]
     hearing: Option<Hearing>,
@@ -386,8 +410,8 @@ pub struct Player {
     loaded: Option<Loaded>,
     /// Newest last.
     heard: Vec<Entry>,
-    /// Music's order before it was shuffled here, but for what was put somewhere by hand since.
-    unshuffled: Vec<String>,
+    /// Which albums and playlists are kept shuffled, of those that music has had, for when nobody can be asked.
+    shuffles: HashMap<String, bool>,
     stops_after: bool,
     /// Whether the engine was told to play its song over and over.
     looping: bool,
@@ -411,7 +435,7 @@ impl From<Song> for Entry {
     fn from(song: Song) -> Entry {
         let Song { media, title, sub, duration, art } = song;
         let named = Named { item_id: String::new(), media, chapter: None, again: None };
-        Entry { art, ..Entry::bare(Item { named, title, sub, duration, youtube: None }, QueueType::Music) }
+        Entry { art, ..Entry::bare(Item::new(named, title, sub, duration, None), QueueType::Music) }
     }
 }
 
@@ -426,7 +450,7 @@ impl From<&Played> for Entry {
     fn from(played: &Played) -> Entry {
         let Played { seq, queue, media, chapter, title, sub, duration, youtube, .. } = played.clone();
         let named = Named { item_id: format!("played-{seq}"), media, chapter, again: None };
-        Entry::bare(Item { named, title, sub, duration, youtube }, queue)
+        Entry::bare(Item::new(named, title, sub, duration, youtube), queue)
     }
 }
 
@@ -507,87 +531,167 @@ fn is_for_good(message: &str) -> bool {
     SONGS_OWN.iter().any(|own| message.contains(own))
 }
 
-/// `all` in an order by chance.
-fn mixed<T: Clone>(all: &[T], world: &mut dyn World) -> Vec<T> {
-    let mut all = all.to_vec();
-    for at in (1..all.len()).rev() {
-        all.swap(at, world.below(at + 1));
-    }
-    all
-}
-
-/// What is queued of `songs` when its song `from` is tapped: that one, then those after it. Shuffled, those before it
-/// follow, and a list that is too long gives as many of the others as fit, by chance.
-fn chosen(mut songs: Vec<Song>, from: usize, shuffle: bool, world: &mut dyn World) -> Vec<Song> {
-    songs.rotate_left(from);
+/// Which of `count` songs are held here when the one at `from` is tapped, `most` of them. In order it is that one and
+/// those after it. Shuffled it is that one, and of all the others some by chance.
+fn held(count: usize, from: usize, most: usize, shuffle: bool, luck: &mut dyn Luck) -> Vec<usize> {
     if !shuffle {
-        songs.truncate((songs.len() - from).min(MOST_QUEUED));
-    } else if songs.len() > MOST_QUEUED {
-        let all: Vec<usize> = (1..songs.len()).collect();
-        let others = mixed(&all, world).into_iter().take(MOST_QUEUED - 1);
-        let kept: HashSet<usize> = others.chain([0]).collect();
-        let mut at = 0..;
-        songs.retain(|_| kept.contains(&at.next().unwrap()));
+        return (from..count).take(most).collect();
     }
-    songs
+    let mut others: Vec<usize> = (0..count).filter(|at| *at != from).collect();
+    while others.len() >= most {
+        others.swap_remove(luck.below(others.len()));
+    }
+    others.sort_unstable();
+    others.insert(0, from);
+    others
 }
 
-/// `songs` as entries, with ids of the player's own.
-fn entries_of(songs: Vec<Song>, world: &mut dyn World) -> Vec<Entry> {
-    let entries = songs.into_iter().take(MOST_QUEUED).map(|song| {
-        let mut entry = Entry::from(song);
-        entry.item.named.item_id = world.new_id();
-        entry
-    });
-    entries.collect()
+/// `songs` as entries of the command `id`.
+fn entries_of(songs: Vec<Song>, id: &str) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = songs.into_iter().map(Entry::from).collect();
+    let ids = rules::entry_ids(id, entries.iter().map(|entry| &entry.item.named));
+    entries.iter_mut().zip(ids).for_each(|(entry, id)| entry.item.named.item_id = id);
+    entries
 }
 
-fn ids_of(entries: &[Entry]) -> Vec<String> {
-    entries.iter().map(|entry| entry.id().to_string()).collect()
+/// `song` as an entry of no command, which gives it an id of its own.
+fn entry_of(song: Song, luck: &mut dyn Luck) -> Entry {
+    let mut entry = Entry::from(song);
+    entry.item.named.item_id = luck.new_id();
+    entry
 }
 
-/// Which round each entry waiting in music is there for.
-fn rounds(session: &Session) -> impl Iterator<Item = (&str, Option<u32>)> {
-    session.queues.music.rest().map(|item| (item.id(), item.named.again))
-}
-
-/// What music has after its current item.
+/// What music has after its current item, as far as it is known.
 fn queued(session: &Session) -> Vec<String> {
     session.queues.music.rest().map(|item| item.id().to_string()).collect()
 }
 
-fn added(entries: &[Entry], how: How) -> Told {
-    let refs = entries.iter().map(|entry| Added {
-        media: entry.item.named.media.clone(),
-        item_id: Some(entry.id().to_string()),
-    });
-    // While music is shuffled, the server would start on any of them.
-    let start = (how == How::Now).then_some(0);
-    Told::Add { refs: refs.collect(), how, start, from: None }
+/// How an `add` names the whole thing `from`, of which the song at `at` was tapped.
+fn of(from: &Origin, at: Option<usize>) -> Of {
+    let kind = match from.kind {
+        OriginKind::Playlist => OfKind::List,
+        _ => OfKind::Album,
+    };
+    Of { kind, media: from.media.clone(), list: from.list.clone(), at }
 }
 
-/// The session with no music to come, now or by Repeat.
-fn emptied(session: &Session) -> (Session, Vec<Told>) {
-    let mut to = line::cleared(session, QueueType::Music);
-    let mut told = vec![Told::Clear { queue: QueueType::Music }];
-    if to.repeat != Repeat::Off {
-        to = line::repeated(&to, Repeat::Off);
-        told.push(Told::Repeat { mode: Repeat::Off });
+/// What `Player::shuffles` knows an album or a playlist by.
+fn key_of(from: &Origin) -> Option<String> {
+    from.list.clone().or_else(|| from.media.as_ref().map(Media::key))
+}
+
+/// One command of a change, by its id.
+type New = (String, Told, Option<Late>);
+
+/// The commands of one change, and the session they make.
+struct Change {
+    to: Session,
+    told: Vec<New>,
+}
+
+impl Change {
+    fn of(session: &Session) -> Change {
+        Change { to: session.clone(), told: Vec::new() }
     }
-    (to, told)
-}
 
-/// `entries` put before what `to` has queued, the first of them current.
-fn put_first(mut to: Session, entries: &[Entry], told: &mut Vec<Told>, world: &dyn World) -> Session {
-    for (at, some) in entries.chunks(MOST_AT_ONCE).enumerate() {
-        let how = if at == 0 { How::Now } else { How::End };
-        to = match how {
-            How::Now => line::added_now(&to, some.to_vec(), world.now()),
-            _ => line::added_last(&to, some.to_vec()),
+    fn tell(&mut self, told: Told, to: Session, world: &mut dyn World) {
+        self.told.push((world.new_id(), told, None));
+        self.to = to;
+    }
+
+    /// No music is to come, now or by Repeat.
+    fn empty(&mut self, world: &mut dyn World) {
+        let to = rules::cleared(&self.to, QueueType::Music);
+        self.tell(Told::Clear { queue: QueueType::Music }, to, world);
+        if self.to.repeat != Repeat::Off {
+            let to = rules::repeated(&self.to, Repeat::Off);
+            self.tell(Told::Repeat { mode: Repeat::Off }, to, world);
+        }
+    }
+
+    /// Puts in songs by themselves, as one block. Played now, the first of them plays.
+    fn add(&mut self, songs: Vec<Song>, how: How, world: &mut dyn World) {
+        let id = world.new_id();
+        let refs = songs.iter().map(|song| Added { media: song.media.clone(), item_id: None }).collect();
+        // While music is shuffled, the server would start on any of them.
+        let start = (how == How::Now).then_some(0);
+        let block = Block {
+            start: start.map_or(Start::Any, Start::At),
+            ..Block::loose(Kind::Song, entries_of(songs, &id))
         };
-        told.push(added(some, how));
+        self.to = rules::added(&self.to, how, &id, block, world.now(), world);
+        self.told.push((id, Told::Add { refs, how, start, from: None, of: None, shuffle: None }, None));
     }
-    to
+
+    /// Plays songs by themselves from the first, which leaves what a person added.
+    fn play(&mut self, mut songs: Vec<Song>, world: &mut dyn World) {
+        let rest = songs.split_off(songs.len().min(MOST_AT_ONCE));
+        if self.to.active == QueueType::Music && self.to.current().is_some() {
+            // What is put next stays right behind the first ones, which play then.
+            self.put_next(rest, world);
+            return self.add(songs, How::Now, world);
+        }
+        self.add(songs, How::Now, world);
+        self.put_last(rest, world);
+    }
+
+    fn put_next(&mut self, songs: Vec<Song>, world: &mut dyn World) {
+        let mut parts: Vec<&[Song]> = songs.chunks(MOST_AT_ONCE).collect();
+        if self.to.style != Style::Auralis {
+            // Each goes ahead of what was put next before it.
+            parts.reverse();
+        }
+        parts.into_iter().for_each(|part| self.add(part.to_vec(), How::Next, world));
+    }
+
+    fn put_last(&mut self, songs: Vec<Song>, world: &mut dyn World) {
+        songs.chunks(MOST_AT_ONCE).for_each(|part| self.add(part.to_vec(), How::End, world));
+    }
+
+    /// Plays the album or playlist `from`, whose songs are all `songs`, from the one at `at` on. `kept` is whether it is
+    /// kept shuffled, as far as this device knows, and `shuffle` what a person says to that now.
+    fn play_whole(
+        &mut self,
+        from: Origin,
+        songs: Vec<Song>,
+        at: usize,
+        shuffle: Option<bool>,
+        kept: bool,
+        world: &mut dyn World,
+    ) {
+        let id = world.new_id();
+        let mixed = shuffle.unwrap_or(kept);
+        let all = entries_of(songs, &id);
+        let held = held(all.len(), at, MOST_QUEUED, mixed, world);
+        let Named { item_id, media, .. } = all[at].item.named.clone();
+        let of = Some(of(&from, Some(at)));
+        let refs = vec![Added { media, item_id: Some(item_id) }];
+        let told = Told::Add { refs, how: How::Now, start: None, from: None, of, shuffle };
+        let entries = held.into_iter().map(|at| all[at].clone()).collect();
+        let block = Block { start: Start::Tapped(0), ..Block::whole(Kind::Album, from, entries, mixed) };
+        self.to = rules::added(&self.to, How::Now, &id, block, world.now(), world);
+        self.told.push((id, told, Some(Late::Shuffled(mixed))));
+        if mixed {
+            self.tell_order(world);
+        }
+    }
+
+    /// Queues the album or playlist `from`, whose songs are all `songs`. They wait in their order here, as no command
+    /// could say another. The server may keep it shuffled, and then answers so.
+    fn add_whole(&mut self, from: Origin, songs: Vec<Song>, how: How, world: &mut dyn World) {
+        let id = world.new_id();
+        let told = Told::Add { refs: vec![], how, start: None, from: None, of: Some(of(&from, None)), shuffle: None };
+        let entries = entries_of(songs, &id).into_iter().take(MOST_QUEUED).collect();
+        let block = Block::whole(Kind::Album, from, entries, false);
+        self.to = rules::added(&self.to, how, &id, block, world.now(), world);
+        self.told.push((id, told, Some(Late::Shuffled(false))));
+    }
+
+    /// Says in which order music plays, now that it is shuffled, unless the server gives it another at once.
+    fn tell_order(&mut self, world: &mut dyn World) {
+        let told = Told::Shuffle { on: true, order: Some(queued(&self.to)) };
+        self.told.push((world.new_id(), told, Some(Late::All)));
+    }
 }
 
 impl Player {
@@ -608,8 +712,7 @@ impl Player {
                     return std::mem::take(&mut self.effects);
                 }
             }
-            Event::Answer { session, ids, asked, all_told } => {
-                self.rename(&ids);
+            Event::Answer { session, asked, all_told } => {
                 if let Some(session) = session.filter(|_| all_told && asked == self.changes) {
                     self.take(*session, world);
                     answered = true;
@@ -649,7 +752,7 @@ impl Player {
     /// What to keep on the disk. None when there is no session.
     pub fn kept(&self, world: &dyn World) -> Option<Kept> {
         let mut session = self.session.clone()?;
-        let now = self.now.as_ref().filter(|now| session.current() == Some(&now.entry.item));
+        let now = self.now.as_ref().filter(|now| session.current().is_some_and(|c| c.id() == now.entry.id()));
         if let Some(now) = now {
             let ms = (now.position * 1000.0).round() as u64;
             session.queues.of_mut(session.active).position = Some(Position { ms, taken_at: world.now() });
@@ -657,7 +760,7 @@ impl Player {
         Some(Kept {
             session,
             heard: self.heard.clone(),
-            unshuffled: self.unshuffled.clone(),
+            shuffles: self.shuffles.clone(),
             hearing: now.and_then(|now| now.hearing),
             counted: now.is_some_and(|now| now.counted),
         })
@@ -744,15 +847,10 @@ impl Player {
         self.failed = 0;
         self.backwards = tap == Tap::Back;
         match tap {
-            Tap::PlayList { songs, from } => {
-                if from < songs.len() {
-                    let songs = chosen(songs, from, session.shuffle, world);
-                    self.start(entries_of(songs, world), true, world);
-                }
-            }
-            Tap::PlayNow { song } => self.start(entries_of(vec![song], world), false, world),
-            Tap::PlayNext { songs } => self.add(entries_of(songs, world), How::Next, world),
-            Tap::AddToQueue { songs } => self.add(entries_of(songs, world), How::End, world),
+            Tap::PlayList { songs, from, page, shuffle } => self.play_list(songs, from, page, shuffle, world),
+            Tap::PlayNow { song } => self.start(world, |change, world| change.play(vec![song], world)),
+            Tap::PlayNext { songs, page } => self.add(songs, page, How::Next, world),
+            Tap::AddToQueue { songs, page } => self.add(songs, page, How::End, world),
             Tap::Next => {
                 if self.go_on(world) {
                     self.playing = true;
@@ -774,24 +872,22 @@ impl Player {
             }
             Tap::Remove { mut ids } => {
                 ids.retain(|id| session.queues.music.holds(id) || session.queues.spoken.holds(id));
-                if !ids.is_empty() {
-                    let to = line::removed(&session, &ids);
+                if let Some(to) = rules::removed(&session, &ids) {
                     self.edit(Told::Remove { item_ids: ids }, to, world);
                 }
             }
             Tap::Move { id, before } => {
-                if let Some(to) = line::moved(&session, &id, before.as_deref()) {
-                    self.unshuffled.retain(|other| *other != id);
+                if let Some(to) = rules::moved(&session, &id, before.as_deref()) {
                     self.edit(Told::Move { item_id: id, before }, to, world);
                 }
             }
             Tap::Clear => {
                 let queue = session.active;
-                self.edit(Told::Clear { queue }, line::cleared(&session, queue), world);
+                self.edit(Told::Clear { queue }, rules::cleared(&session, queue), world);
             }
             Tap::Shuffle { on } if on != session.shuffle => self.shuffle(on, world),
             Tap::Repeat { mode } if mode != session.repeat => {
-                self.edit(Told::Repeat { mode }, line::repeated(&session, mode), world);
+                self.edit(Told::Repeat { mode }, rules::repeated(&session, mode), world);
                 self.tell_loop();
             }
             Tap::Shuffle { .. } | Tap::Repeat { .. } => {}
@@ -812,85 +908,110 @@ impl Player {
                 self.tell_loop();
             }
             Tap::TakeList { songs, at, shuffle, repeat } => {
-                self.take_list(entries_of(songs, world), at, shuffle, repeat, world)
+                self.take_list(songs, at, shuffle, repeat, world)
             }
             Tap::GoOn => self.go_on_after_audion(world),
         }
     }
 
-    /// Plays `entries` from the first, and then what is queued. As a list, they take the place of that.
-    fn start(&mut self, entries: Vec<Entry>, as_list: bool, world: &mut dyn World) {
+    fn keeps_shuffled(&self, whole: &Origin) -> bool {
+        key_of(whole).and_then(|key| self.shuffles.get(&key)).copied().unwrap_or(false)
+    }
+
+    /// Takes in which of the albums and playlists that music has are kept shuffled.
+    fn note_shuffles(&mut self) {
+        let groups = self.session.iter().flat_map(|session| &session.queues.music.groups);
+        self.shuffles.extend(groups.filter_map(|group| Some((key_of(&group.from)?, group.shuffled))));
+    }
+
+    /// Plays what `change` puts in now.
+    fn start(&mut self, world: &mut dyn World, change: impl FnOnce(&mut Change, &mut dyn World)) {
         self.say_position(true, world);
-        let Some(mut to) = self.session.clone() else { return };
-        let mut told = Vec::new();
-        let left = to.queues.music.current.clone();
-        if as_list {
-            to = line::cleared(&to, QueueType::Music);
-            told.push(Told::Clear { queue: QueueType::Music });
-        }
-        to = put_first(to, &entries, &mut told, world);
-        // While the queue repeats, the song that this ended would come round in the new list.
-        if let Some(left) = left.filter(|left| as_list && to.queues.music.holds(left.id())) {
-            let ids = vec![left.id().to_string()];
-            to = line::removed(&to, &ids);
-            told.push(Told::Remove { item_ids: ids });
-        }
-        if to.shuffle && entries.len() > 1 {
-            // It plays at once, so the order is chosen here.
-            self.unshuffled = ids_of(&entries[1..]);
-            let order = mixed(&self.unshuffled, world);
-            to = line::shuffled(&to, true, &order);
-            told.push(Told::Shuffle { on: true, order: Some(order) });
-        }
-        self.log(told, world);
-        self.go(to);
+        let Some(session) = &self.session else { return };
+        let mut made = Change::of(session);
+        change(&mut made, world);
+        self.log_as(made.told, world);
+        self.go(made.to);
         self.playing = true;
         self.begin(world);
     }
 
-    /// Queues `entries` right after what plays, or last. With nothing to play after, they play.
-    fn add(&mut self, entries: Vec<Entry>, how: How, world: &mut dyn World) {
-        let Some(mut to) = self.session.clone().filter(|_| !entries.is_empty()) else { return };
+    fn play_list(
+        &mut self,
+        songs: Vec<Song>,
+        from: usize,
+        page: Option<Page>,
+        shuffle: Option<bool>,
+        world: &mut dyn World,
+    ) {
+        if from >= songs.len() {
+            return;
+        }
+        if let Some(whole) = page.and_then(|page| world.whole(&page, &songs)) {
+            let kept = self.keeps_shuffled(&whole);
+            return self.start(world, |change, world| change.play_whole(whole, songs, from, shuffle, kept, world));
+        }
+        self.start(world, |change, world| {
+            let mixed = shuffle.unwrap_or(change.to.shuffle);
+            let held = held(songs.len(), from, if mixed { MOST_AT_ONCE } else { MOST_QUEUED }, mixed, world);
+            let is_lone = held.len() == 1;
+            change.play(held.into_iter().map(|at| songs[at].clone()).collect(), world);
+            match shuffle.filter(|on| *on != change.to.shuffle) {
+                Some(true) => {
+                    let to = rules::shuffled(&change.to, None, world);
+                    change.tell(Told::Shuffle { on: true, order: Some(queued(&to)) }, to, world);
+                }
+                Some(false) => {
+                    let to = rules::in_order(&change.to);
+                    change.tell(Told::Shuffle { on: false, order: None }, to, world);
+                }
+                // The server mixes them too while music is shuffled.
+                None if change.to.shuffle && !is_lone => change.tell_order(world),
+                None => {}
+            }
+        });
+    }
+
+    /// Queues `songs` right after what plays, or last. With nothing playing, they play.
+    fn add(&mut self, mut songs: Vec<Song>, page: Option<Page>, how: How, world: &mut dyn World) {
+        if songs.is_empty() {
+            return;
+        }
+        let whole = page.and_then(|page| world.whole(&page, &songs));
         if self.now.is_none() {
-            return self.start(entries, false, world);
+            let kept = whole.as_ref().is_some_and(|whole| self.keeps_shuffled(whole));
+            return self.start(world, |change, world| match whole {
+                Some(whole) => change.play_whole(whole, songs, 0, None, kept, world),
+                None => change.play(songs.into_iter().take(MOST_QUEUED).collect(), world),
+            });
         }
-        let mut told = Vec::new();
-        if how == How::Next {
-            for some in entries.chunks(MOST_AT_ONCE).rev() {
-                to = line::added_next(&to, some.to_vec());
-                told.push(added(some, How::Next));
-            }
+        let Some(session) = &self.session else { return };
+        let mut change = Change::of(session);
+        if let Some(whole) = whole {
+            change.add_whole(whole, songs, how, world);
         } else {
-            let before = queued(&to);
-            for some in entries.chunks(MOST_AT_ONCE) {
-                to = line::added_last(&to, some.to_vec());
-                told.push(added(some, How::End));
-            }
-            let ids = ids_of(&entries);
-            if to.shuffle && ids.len() > 1 {
-                // The server would mix them in an order of its own.
-                let order: Vec<String> = before.into_iter().chain(mixed(&ids, world)).collect();
-                self.unshuffled = queued(&line::shuffled(&to, false, &self.unshuffled));
-                to = line::shuffled(&to, true, &order);
-                told.push(Told::Shuffle { on: true, order: Some(order) });
+            songs.truncate(MOST_QUEUED);
+            let several = songs.len() > 1;
+            if how == How::Next {
+                change.put_next(songs, world);
+            } else {
+                change.put_last(songs, world);
+                if several && change.to.shuffle && change.to.style != Style::Auralis {
+                    // The server mixes them among themselves.
+                    change.tell_order(world);
+                }
             }
         }
-        self.log(told, world);
-        self.hold(to);
+        self.log_as(change.told, world);
+        self.hold(change.to);
     }
 
     fn shuffle(&mut self, on: bool, world: &mut dyn World) {
         let Some(session) = &self.session else { return };
-        if !on {
-            // The server knows the order it was in.
-            let to = line::shuffled(session, false, &self.unshuffled);
-            return self.edit(Told::Shuffle { on, order: None }, to, world);
-        }
-        let ids = queued(session);
-        let order = mixed(&ids, world);
-        let to = line::shuffled(session, true, &order);
-        self.unshuffled = ids;
-        self.edit(Told::Shuffle { on, order: Some(order) }, to, world);
+        // The order it was in, the server knows.
+        let to = if on { rules::shuffled(session, None, world) } else { rules::in_order(session) };
+        let order = on.then(|| queued(&to));
+        self.edit(Told::Shuffle { on, order }, to, world);
     }
 
     fn switch(&mut self, queue: QueueType, world: &mut dyn World) {
@@ -898,7 +1019,7 @@ impl Player {
             return;
         }
         self.say_position(true, world);
-        let Some(to) = self.session.as_ref().map(|session| line::switched(session, queue)) else { return };
+        let Some(to) = self.session.as_ref().map(|session| rules::switched(session, queue)) else { return };
         self.log(vec![Told::Switch { queue }], world);
         self.go(to);
         self.playing = true;
@@ -1014,7 +1135,7 @@ impl Player {
     /// What Audion's queue is to go on from. None when there is no session.
     pub fn handed(&self) -> Option<Handed> {
         let session = self.session.as_ref()?;
-        let in_order = session.shuffle.then(|| line::shuffled(session, false, &self.unshuffled));
+        let in_order = session.shuffle.then(|| rules::in_order(session));
         let shown = Snapshot { playing: self.playing, ..self.snapshot()? };
         Some(Handed { shown, unshuffled: queued(in_order.as_ref().unwrap_or(session)) })
     }
@@ -1042,9 +1163,10 @@ impl Player {
     fn let_go(&mut self, sounds: bool, clear: bool, world: &mut dyn World) {
         self.say_position(!(sounds && self.playing), world);
         if let Some(session) = self.session.as_ref().filter(|_| clear) {
-            let (to, told) = emptied(session);
-            self.log(told, world);
-            self.hold(to);
+            let mut change = Change::of(session);
+            change.empty(world);
+            self.log_as(change.told, world);
+            self.hold(change.to);
         }
         (self.loaded, self.notice) = (None, None);
         self.stops_after = false;
@@ -1083,7 +1205,7 @@ impl Player {
             // Nothing is known of a song loaded but not yet played.
             let Some(song) = song.filter(|_| playing) else { return };
             if !goes_on {
-                let entry = entries_of(vec![song], world).swap_remove(0);
+                let entry = entry_of(song, world);
                 self.tell_of(entry, world);
             }
         }
@@ -1109,27 +1231,26 @@ impl Player {
             }
             return;
         };
-        let to = line::added_now(session, vec![entry.clone()], world.now());
+        let block = Block::loose(Kind::Song, vec![entry.clone()]);
+        let to = rules::added(session, How::Now, "", block, world.now(), world);
         self.log(vec![Told::Started(entry.item.named)], world);
         self.go(to);
     }
 
     fn go_on_after_audion(&mut self, world: &mut dyn World) {
-        let Some(mut to) = self.session.clone() else { return };
-        let mut told = Vec::new();
-        if to.active != QueueType::Music {
-            to = line::switched(&to, QueueType::Music);
-            told.push(Told::Switch { queue: QueueType::Music });
+        let Some(session) = &self.session else { return };
+        let mut change = Change::of(session);
+        if change.to.active != QueueType::Music {
+            let to = rules::switched(&change.to, QueueType::Music);
+            change.tell(Told::Switch { queue: QueueType::Music }, to, world);
         }
-        if to.queues.music.rest().next().is_some() || to.repeat != Repeat::Off {
-            let (empty, emptying) = emptied(&to);
-            to = empty;
-            told.extend(emptying);
+        if !change.to.queues.music.is_over() || change.to.repeat != Repeat::Off {
+            change.empty(world);
         }
-        let has_song = to.queues.music.current.is_some();
-        if !told.is_empty() {
-            self.log(told, world);
-            self.hold(to);
+        let has_song = change.to.queues.music.current.is_some();
+        if !change.told.is_empty() {
+            self.log_as(change.told, world);
+            self.hold(change.to);
         }
         if !has_song {
             self.notice = Some(Notice::RanOut { title: String::new() });
@@ -1141,26 +1262,26 @@ impl Player {
         }
     }
 
-    fn take_list(&mut self, entries: Vec<Entry>, at: f64, shuffle: bool, repeat: Repeat, world: &mut dyn World) {
-        let Some(session) = self.session.as_ref().filter(|_| !entries.is_empty()) else { return };
-        let (mut to, mut told) = emptied(session);
-        // As long as it is shuffled, the server mixes what is added.
-        if to.shuffle {
-            to = line::shuffled(&to, false, &[]);
-            told.push(Told::Shuffle { on: false, order: None });
-        }
-        to = put_first(to, &entries, &mut told, world);
-        self.unshuffled = ids_of(&entries[1..]);
+    fn take_list(&mut self, songs: Vec<Song>, at: f64, shuffle: bool, repeat: Repeat, world: &mut dyn World) {
+        let Some(session) = self.session.as_ref().filter(|_| !songs.is_empty()) else { return };
+        let mut change = Change::of(session);
+        change.empty(world);
+        change.play(songs.into_iter().take(MOST_QUEUED).collect(), world);
+        // The server may have mixed them, whether that is known here or not.
+        let to = rules::in_order(&change.to);
+        change.tell(Told::Shuffle { on: false, order: None }, to, world);
         if shuffle {
-            to = line::shuffled(&to, true, &self.unshuffled);
-            told.push(Told::Shuffle { on: true, order: Some(self.unshuffled.clone()) });
+            // They come in the order they are to play.
+            let order = queued(&change.to);
+            let to = rules::shuffled(&change.to, Some(&order), world);
+            change.tell(Told::Shuffle { on: true, order: Some(order) }, to, world);
         }
         if repeat != Repeat::Off {
-            to = line::repeated(&to, repeat);
-            told.push(Told::Repeat { mode: repeat });
+            let to = rules::repeated(&change.to, repeat);
+            change.tell(Told::Repeat { mode: repeat }, to, world);
         }
-        self.log(told, world);
-        self.go(to);
+        self.log_as(change.told, world);
+        self.go(change.to);
         self.playing = false;
         if let Some(now) = &mut self.now {
             now.position = at;
@@ -1173,7 +1294,7 @@ impl Player {
         }
         self.heard.clear();
         let Some(session) = &self.session else { return };
-        let to = line::cleared(session, QueueType::Music);
+        let to = rules::cleared(session, QueueType::Music);
         self.edit(Told::Clear { queue: QueueType::Music }, to, world);
     }
 
@@ -1380,28 +1501,16 @@ impl Player {
 
     // ── What the server says ────────────────────────────────────────────────
 
-    fn rename(&mut self, ids: &HashMap<String, String>) {
-        if ids.is_empty() {
-            return;
-        }
-        self.session = self.session.as_ref().map(|session| line::renamed(session, ids));
-        let current = self.now.iter_mut().map(|now| &mut now.entry.item.named.item_id);
-        let loaded = self.loaded.iter_mut().map(|loaded| &mut loaded.named.item_id);
-        for id in current.chain(loaded).chain(&mut self.unshuffled) {
-            if let Some(given) = ids.get(id) {
-                *id = given.clone();
-            }
-        }
-    }
-
     /// Holds the session as the server has it. What plays goes on, whatever that says.
     fn take(&mut self, session: Session, world: &mut dyn World) {
         if self.session.is_none() {
             let played = session.queues.music.played.iter().filter(|played| !played.skipped);
             self.heard = played.map(Entry::from).collect();
         }
+        let session = rules::received(session, self.session.as_ref());
         let current = session.current_entry(session.active);
         self.session = Some(session);
+        self.note_shuffles();
         let awaited = self.is_awaited(world);
         match (&mut self.now, current) {
             (Some(now), Some(current)) if now.entry.id() == current.id() => now.entry = current,
@@ -1464,7 +1573,7 @@ impl Player {
 
     /// Reads the session again when its picks are still to come.
     fn look_for_picks(&mut self) {
-        let lacks = self.session.as_ref().is_some_and(Session::lacks_picks);
+        let lacks = self.session.as_ref().is_some_and(Session::lacks_more);
         if lacks && self.asked.is_none() && self.looks < MOST_LOOKS {
             self.looks += 1;
             self.effects.push(Effect::ReadSession { after: LOOK_AGAIN });
@@ -1473,12 +1582,12 @@ impl Player {
 
     fn sign_in(&mut self, kept: Option<Box<Kept>>, world: &mut dyn World) {
         self.sign_out(world);
-        let Some(Kept { session, heard, unshuffled, hearing, counted }) = kept.map(|kept| *kept) else { return };
+        let Some(Kept { session, heard, shuffles, hearing, counted }) = kept.map(|kept| *kept) else { return };
         self.put(session.current_entry(session.active));
         if let Some(now) = &mut self.now {
             (now.heard, now.hearing, now.counted) = (hearing.is_some(), hearing, counted);
         }
-        (self.session, self.heard, self.unshuffled) = (Some(session), heard, unshuffled);
+        (self.session, self.heard, self.shuffles) = (Some(session), heard, shuffles);
     }
 
     /// Lets go of everything. What was heard is logged first, for whom it was.
@@ -1504,7 +1613,7 @@ impl Player {
     /// What follows the current item.
     fn line(&self) -> Vec<Entry> {
         let Some(session) = &self.session else { return vec![] };
-        let mut line = session.following();
+        let mut line = session.upcoming.clone();
         // The server may not know yet that the current item plays, and have it next.
         let now = self.now.as_ref().map(Now::named).filter(|now| session.current().is_none_or(|c| c.named != **now));
         if let Some(at) = now.and_then(|now| line.iter().position(|entry| entry.item.named == *now)) {
@@ -1531,8 +1640,7 @@ impl Player {
 
     /// Goes to the entry `id`, wherever it is queued. False when it is nowhere.
     fn go_to(&mut self, id: &str, again: Option<u32>, world: &mut dyn World) -> bool {
-        let now = world.now();
-        let jumped = |player: &Player| player.session.as_ref().and_then(|s| line::jumped(s, id, again, now));
+        let jumped = |player: &Player| player.session.as_ref().and_then(|s| rules::jumped(s, id, again));
         if jumped(self).is_none() {
             return false;
         }
@@ -1555,10 +1663,10 @@ impl Player {
         };
         self.say_position(true, world);
         let Some(session) = &self.session else { return false };
-        let mut entry = Entry { item: before.item.once(), ..before };
-        entry.item.named.item_id = world.new_id();
+        let mut entry = before;
+        entry.item.named = Named { item_id: world.new_id(), again: None, ..entry.item.named };
         let named = entry.item.named.clone();
-        let to = line::moved_back(session, entry);
+        let to = rules::gone_back(session, entry);
         self.heard.pop();
         // The server's Back gives the entry an id of its own. `started` names it.
         self.log(vec![Told::Back, Told::Started(named)], world);
@@ -1653,22 +1761,14 @@ impl Player {
     }
 
     fn hold(&mut self, to: Session) {
-        if let Some(from) = &self.session {
-            // What played has no place to go back to, nor has what came round to the end.
-            let before: HashMap<&str, Option<u32>> = rounds(from).collect();
-            let gone: HashSet<&str> = (rounds(&to).filter(|(id, again)| before.get(id).is_some_and(|had| had != again)))
-                .map(|(id, _)| id)
-                .chain(to.queues.music.current.iter().map(Item::id))
-                .collect();
-            self.unshuffled.retain(|id| !gone.contains(id.as_str()));
-        }
-        // Repeat counts its rounds, or no longer does.
+        // Repeat counts its rounds, or no longer does, and what an entry came with may be gone.
         if let (Some(now), Some(current)) = (&mut self.now, to.current()) {
             if now.entry.id() == current.id() {
                 now.entry.item = current.clone();
             }
         }
         self.session = Some(to);
+        self.note_shuffles();
         self.changes += 1;
     }
 
@@ -1698,10 +1798,15 @@ impl Player {
         self.log(vec![Told::Position { item_id, ms, listened, paused, back_to: None }], world);
     }
 
-    /// All that one event has to log goes as one.
     fn log(&mut self, told: Vec<Told>, world: &mut dyn World) {
+        let told = told.into_iter().map(|told| (world.new_id(), told, None)).collect();
+        self.log_as(told, world);
+    }
+
+    /// All that one event has to log goes as one.
+    fn log_as(&mut self, told: Vec<New>, world: &dyn World) {
         let at = world.now();
-        let commands = told.into_iter().map(|told| Command { id: world.new_id(), at, told });
+        let commands = told.into_iter().map(|(id, told, late)| Command { id, at, told, late });
         match self.effects.iter_mut().find_map(|e| if let Effect::Log(all) = e { Some(all) } else { None }) {
             Some(all) => all.extend(commands),
             None => self.effects.push(Effect::Log(commands.collect())),
@@ -1726,10 +1831,7 @@ mod tests {
         cannot_play: Vec<&'static str>,
     }
 
-    impl World for Fake {
-        fn now(&self) -> i64 {
-            self.now
-        }
+    impl Luck for Fake {
         fn new_id(&mut self) -> String {
             self.ids += 1;
             format!("new{}", self.ids)
@@ -1737,6 +1839,22 @@ mod tests {
         /// The first of them all, so that a list by chance is a list that moved on by one.
         fn below(&mut self, _n: usize) -> usize {
             0
+        }
+    }
+
+    impl World for Fake {
+        fn now(&self) -> i64 {
+            self.now
+        }
+        /// Of the phone's albums and playlists only the first are on Auralis.
+        fn whole(&mut self, page: &Page, _: &[Song]) -> Option<Origin> {
+            let media = Media { source: "jellyfin".into(), id: "album1".into() };
+            let (kind, media, list) = match page {
+                Page::Album(1) => (OriginKind::Album, Some(media), None),
+                Page::Playlist(1) => (OriginKind::Playlist, None, Some("list1".to_string())),
+                _ => return None,
+            };
+            Some(Origin { kind, media, list, title: Some("One".into()) })
         }
         fn sound(&mut self, entry: &Entry) -> Option<Sound> {
             let title = entry.item.title.as_str();
@@ -1756,6 +1874,7 @@ mod tests {
         world: Fake,
         /// What the last event had logged, and what the page last got.
         told: Vec<Told>,
+        late: Vec<Option<Late>>,
         shown: Option<Snapshot>,
         /// The plays that are over.
         plays: Vec<Play>,
@@ -1787,6 +1906,7 @@ mod tests {
         /// What the engine is told of it, and what else is asked for.
         fn does(&mut self, event: Event) -> Vec<String> {
             self.told.clear();
+            self.late.clear();
             let mut done = Vec::new();
             for effect in self.player.handle(event, &mut self.world) {
                 let name = |sound: &Sound| sound.path.rsplit('/').next().unwrap().to_string();
@@ -1802,6 +1922,7 @@ mod tests {
                     Effect::ReadSession { after } => format!("read in {}", after.as_secs()),
                     Effect::Wake { after, .. } => format!("wake in {}", after.as_secs()),
                     Effect::Log(commands) => {
+                        self.late.extend(commands.iter().map(|command| command.late));
                         self.told.extend(commands.into_iter().map(|command| command.told));
                         continue;
                     }
@@ -1872,7 +1993,7 @@ mod tests {
         }
 
         fn answers_as_of(&mut self, asked: u64, session: Session) -> Vec<String> {
-            self.does(Event::Answer { session: Some(Box::new(session)), ids: HashMap::new(), asked, all_told: true })
+            self.does(Event::Answer { session: Some(Box::new(session)), asked, all_told: true })
         }
 
         fn now(&self) -> &str {
@@ -1905,7 +2026,12 @@ mod tests {
                 Told::Position { item_id, ms, listened, paused, .. } => {
                     format!("{item_id} at {ms}, {listened} heard{}", if *paused { ", paused" } else { "" })
                 }
-                Told::Add { refs, how, .. } => format!("add {} {how:?}", refs.len()),
+                Told::Add { of: Some(of), how, shuffle, .. } => {
+                    let from = of.at.map(|at| format!(" from {at}")).unwrap_or_default();
+                    let shuffled = shuffle.map(|on| if on { ", shuffled" } else { ", in order" });
+                    format!("add the {:?}{from} {how:?}{}", of.kind, shuffled.unwrap_or_default()).to_lowercase()
+                }
+                Told::Add { refs, how, .. } => format!("add {} {how:?}", refs.len()).to_lowercase(),
                 other => format!("{other:?}").split([' ', '{']).next().unwrap().to_lowercase(),
             });
             told.collect()
@@ -1933,6 +2059,23 @@ mod tests {
 
     fn numbered(n: usize) -> Vec<Song> {
         (0..n).map(|at| listed(&at.to_string())).collect()
+    }
+
+    fn play_list(songs: Vec<Song>, from: usize) -> Tap {
+        Tap::PlayList { songs, from, page: None, shuffle: None }
+    }
+
+    /// A tap on a song of the album, or of the playlist, that Auralis has too.
+    fn play_whole(titles: &[&str], from: usize, page: Page) -> Tap {
+        Tap::PlayList { songs: list(titles), from, page: Some(page), shuffle: None }
+    }
+
+    fn put_next(songs: Vec<Song>) -> Tap {
+        Tap::PlayNext { songs, page: None }
+    }
+
+    fn put_last(songs: Vec<Song>) -> Tap {
+        Tap::AddToQueue { songs, page: None }
     }
 
     fn jump(id: &str) -> Tap {
@@ -2013,7 +2156,7 @@ mod tests {
         assert_eq!(bench.taps(Tap::Remove { ids: vec!["c".into(), "gone".into()] }), [""; 0]);
         assert_eq!(bench.told, [Told::Remove { item_ids: vec!["c".into()] }]);
         assert_eq!(bench.taps(Tap::Move { id: "d".into(), before: Some("b".into()) }), ["load d"]);
-        assert_eq!(bench.taps(Tap::PlayNext { songs: list(&["x", "y"]) }), ["load x"]);
+        assert_eq!(bench.taps(put_next(list(&["x", "y"]))), ["load x"]);
         assert_eq!(bench.next(), ["x", "y", "d", "b", "p"]);
         assert_eq!(bench.taps(Tap::Clear), ["load p"]);
         assert_eq!(bench.taps(jump("nowhere")), [""; 0]);
@@ -2161,8 +2304,10 @@ mod tests {
     #[test]
     fn what_the_server_heard_before_is_there_to_go_back_to() {
         let mut session = queue_with(&["b"], &["p"]);
-        let before = line::moved_to(&session_of(Some(song("z")), vec![song("a")], vec![song("a")]), 0, 5).unwrap();
-        session.queues.music.played = before.queues.music.played;
+        let Entry { item: Item { named, title, sub, duration, youtube, .. }, queue, .. } = song("z");
+        let (media, chapter) = (named.media, named.chapter);
+        let played = Played { seq: 1, queue, media, chapter, played_at: 5, skipped: false, title, sub, duration, youtube };
+        session.queues.music.played = vec![played];
         let mut bench = Bench::plays(session);
         assert_eq!(bench.heard(), ["z"]);
         assert_eq!(bench.taps(Tap::Back), ["play z from 0"]);
@@ -2245,7 +2390,7 @@ mod tests {
     fn a_change_to_the_queue_leaves_the_wait_as_it_is() {
         let mut bench = Bench::playing();
         bench.does(broken_off());
-        assert_eq!(bench.taps(Tap::AddToQueue { songs: list(&["x"]) }), [""; 0]);
+        assert_eq!(bench.taps(put_last(list(&["x"]))), [""; 0]);
         bench.taps(Tap::Seek { to: 10.0 });
         assert_eq!(bench.wakes(), ["play a from 10"]);
     }
@@ -2409,18 +2554,15 @@ mod tests {
     }
 
     #[test]
-    fn each_play_is_counted_once_whatever_its_entry_is_called() {
+    fn each_play_is_counted_once() {
         let mut bench = Bench::playing();
         let begun = |bench: &Bench| bench.shown.as_ref().unwrap().begun;
         let first = begun(&bench);
         bench.taps(Tap::Pause);
         bench.taps(Tap::Play);
         bench.taps(Tap::Remove { ids: vec!["c".into()] });
-        let ids = HashMap::from([("a".to_string(), "given".to_string())]);
-        let asked = bench.player.changes();
-        bench.does(Event::Answer { session: None, ids, asked, all_told: true });
-        let row = bench.shown.as_ref().unwrap().currents.music.clone().unwrap();
-        assert_eq!((row.item.id(), begun(&bench)), ("given", first));
+        bench.answers(queue_with(&["b", "d"], &["p"]));
+        assert_eq!(begun(&bench), first);
         bench.advances("b");
         assert_eq!(begun(&bench), first + 1);
         // Played once more after its end, it is another play.
@@ -2434,63 +2576,144 @@ mod tests {
 
     // ── Playing a list ──────────────────────────────────────────────────────
 
-    #[test]
-    fn a_list_plays_from_the_song_tapped_in_the_place_of_the_queue() {
-        let mut bench = Bench::playing();
-        let tap = Tap::PlayList { songs: list(&["w", "x", "y", "z"]), from: 1 };
-        assert_eq!(bench.taps(tap), ["play x from 0", "read in 4"]);
-        assert_eq!((bench.now(), bench.next(), bench.heard()), ("x", vec!["y", "z"], vec!["a"]));
-        assert_eq!(bench.told(), ["a at 1000, 1 heard, paused", "clear", "add 3 Now"]);
-        let row = bench.shown.as_ref().unwrap().following[0].item.named.clone();
-        let Told::Add { refs, .. } = &bench.told[2] else { panic!() };
-        assert_eq!(refs[1].item_id, Some(row.item_id));
-        assert_eq!(bench.taps(Tap::PlayList { songs: vec![], from: 0 }), [""; 0]);
+    fn styled(style: Style, session: Session) -> Session {
+        Session { style, ..session }
+    }
+
+    /// Of music, what waits where: what plays right after, what it plays from, and what is lined up.
+    fn lists(bench: &Bench) -> [Vec<&str>; 3] {
+        let music = &bench.player.session.as_ref().unwrap().queues.music;
+        let context = music.context.as_ref().map_or(&[][..], |context| &context.items);
+        [&music.user, context, &music.line].map(|items| items.iter().map(|item| item.title.as_str()).collect())
     }
 
     #[test]
-    fn a_long_list_goes_in_parts_and_as_far_as_five_hundred() {
+    fn a_song_tapped_on_an_album_is_one_command_and_what_was_added_stays() {
+        let titles = ["v", "w", "x", "y"];
+        for (style, next) in [
+            (Style::Youtube, vec!["y", "b", "c", "d"]),
+            (Style::Spotify, vec!["b", "c", "d", "y"]),
+            (Style::Auralis, vec!["b", "c", "d", "y"]),
+        ] {
+            let mut bench = Bench::plays(styled(style, queue_with(&["b", "c", "d"], &["p"])));
+            assert_eq!(bench.taps(play_whole(&titles, 2, Page::Album(1)))[0], "play x from 0");
+            assert_eq!((bench.now(), bench.next(), bench.heard()), ("x", next, vec!["a"]), "{style:?}");
+            assert_eq!(bench.told(), ["a at 1000, 1 heard, paused", "add the album from 2 now"]);
+            // The song tapped has the id here that the server will know it by.
+            let playing = bench.shown.as_ref().unwrap().currents.music.clone().unwrap().item.named;
+            let of = Of {
+                kind: OfKind::Album,
+                media: Some(Media { source: "jellyfin".into(), id: "album1".into() }),
+                list: None,
+                at: Some(2),
+            };
+            let refs = vec![Added { media: playing.media, item_id: Some(playing.item_id) }];
+            let shuffle = None;
+            assert_eq!(bench.told[1], Told::Add { refs, how: How::Now, start: None, from: None, of: Some(of), shuffle });
+        }
+    }
+
+    #[test]
+    fn another_album_takes_the_place_of_the_one_before_it() {
+        let mut bench = Bench::plays(styled(Style::Auralis, queue_with(&["b"], &["p"])));
+        bench.taps(play_whole(&["w", "x"], 0, Page::Album(1)));
+        bench.taps(play_whole(&["1", "2", "3"], 1, Page::Playlist(1)));
+        assert_eq!((bench.now(), bench.next()), ("2", vec!["b", "3"]));
+        assert_eq!(bench.told(), ["add the list from 1 now"]);
+        assert!(matches!(&bench.told[0], Told::Add { of: Some(Of { list: Some(id), media: None, .. }), .. } if id == "list1"));
+        assert_eq!(bench.taps(play_list(vec![], 0)), [""; 0]);
+    }
+
+    #[test]
+    fn a_shuffled_album_plays_whole_after_the_song_tapped_and_says_its_order_for_when_it_is_offline() {
         let mut bench = Bench::playing();
-        bench.taps(Tap::PlayList { songs: numbered(260), from: 10 });
-        assert_eq!(bench.told()[1..], ["clear", "add 200 Now", "add 50 End"]);
+        let tap = |shuffle| Tap::PlayList { songs: list(&["w", "x", "y", "z"]), from: 1, page: Some(Page::Album(1)), shuffle };
+        bench.taps(Tap::Clear);
+        bench.taps(tap(Some(true)));
+        assert_eq!((bench.now(), bench.next()), ("x", vec!["y", "z", "w"]));
+        assert_eq!(bench.told()[1..], ["add the album from 1 now, shuffled", "shuffle"]);
+        let following = bench.shown.as_ref().unwrap().following.iter();
+        let order: Vec<String> = following.map(|row| row.item.named.item_id.clone()).collect();
+        assert_eq!(bench.told[2], Told::Shuffle { on: true, order: Some(order) });
+        assert_eq!(bench.late[1..], [Some(Late::Shuffled(true)), Some(Late::All)]);
+        // It is kept so, as far as it is known here, also once nothing of it is left.
+        bench.taps(play_list(list(&["1"]), 0));
+        bench.taps(Tap::Clear);
+        bench.taps(tap(None));
+        assert_eq!((bench.told(), bench.next()), (vec!["add the album from 1 now".into(), "shuffle".into()], vec!["y", "z", "w"]));
+        assert_eq!(bench.late, [Some(Late::Shuffled(true)), Some(Late::All)]);
+        bench.taps(Tap::Clear);
+        bench.taps(tap(Some(false)));
+        assert_eq!((bench.told(), bench.next()), (vec!["add the album from 1 now, in order".into()], vec!["y", "z"]));
+        // Put last it waits in its order, and the server hears so when it hears of it late.
+        bench.taps(Tap::AddToQueue { songs: list(&["w", "x"]), page: Some(Page::Album(1)) });
+        assert_eq!((bench.told(), &bench.late[..]), (vec!["add the album end".into()], &[Some(Late::Shuffled(false))][..]));
+    }
+
+    #[test]
+    fn a_list_that_is_not_on_auralis_goes_in_by_its_songs() {
+        let mut bench = Bench::playing();
+        let songs = || list(&["w", "x", "y", "z"]);
+        let tap = Tap::PlayList { songs: songs(), from: 1, page: Some(Page::Playlist(2)), shuffle: None };
+        assert_eq!(bench.taps(tap)[0], "play x from 0");
+        assert_eq!((bench.now(), bench.next(), bench.heard()), ("x", vec!["y", "z", "b", "c", "d"], vec!["a"]));
+        assert_eq!(bench.told(), ["a at 1000, 1 heard, paused", "add 3 now"]);
+        let Told::Add { refs, start, .. } = &bench.told[1] else { panic!() };
+        assert!(refs.iter().all(|added| added.item_id.is_none()));
+        assert_eq!(*start, Some(0));
+        bench.taps(Tap::PlayList { songs: songs(), from: 1, page: None, shuffle: Some(true) });
+        assert_eq!((bench.now(), bench.told()), ("x", vec!["add 4 now".into(), "shuffle".into()]));
+        assert!(bench.shown.as_ref().unwrap().shuffle);
+        bench.taps(Tap::PlayList { songs: songs(), from: 0, page: None, shuffle: Some(false) });
+        assert_eq!((bench.told(), &bench.next()[..3]), (vec!["add 4 now".into(), "shuffle".into()], &["x", "y", "z"][..]));
+        assert_eq!(bench.told[1], Told::Shuffle { on: false, order: None });
+    }
+
+    #[test]
+    fn a_long_list_goes_in_parts_that_stay_together_and_as_far_as_five_hundred() {
+        for style in [Style::Youtube, Style::Spotify, Style::Auralis] {
+            let mut bench = Bench::plays(styled(style, queue_with(&["b"], &["p"])));
+            bench.taps(play_list(numbered(700), 100));
+            assert_eq!(bench.told()[1..].iter().map(|told| told.len()).sum::<usize>(), "add 100 next".len() * 2 + "add 200 now".len());
+            assert_eq!(bench.told().last().unwrap(), "add 200 now");
+            let next = bench.next();
+            assert_eq!((bench.now(), next.len()), ("100", 500));
+            assert_eq!((next[0], next[198], next[199], next[498], next[499]), ("101", "299", "300", "599", "b"));
+        }
+        // With nothing playing, what is put next would play first.
+        let mut bench = Bench::with(session_of(None, vec![], vec![]));
+        bench.taps(play_list(numbered(260), 10));
+        assert_eq!(bench.told(), ["add 200 now", "add 50 end"]);
         assert_eq!((bench.now(), bench.next().len(), bench.next()[248]), ("10", 249, "259"));
-        bench.taps(Tap::PlayList { songs: numbered(700), from: 100 });
-        assert_eq!(bench.told(), ["clear", "add 200 Now", "add 200 End", "add 100 End"]);
-        assert_eq!((bench.now(), bench.next().len(), bench.next()[498]), ("100", 499, "599"));
     }
 
     #[test]
     fn a_shuffled_list_starts_with_the_song_tapped_in_an_order_chosen_here() {
-        let mut bench = Bench::playing();
+        let mut bench = Bench::plays(queue_with(&[], &[]));
         bench.taps(Tap::Shuffle { on: true });
-        bench.taps(Tap::PlayList { songs: list(&["w", "x", "y", "z"]), from: 1 });
-        assert_eq!((bench.now(), bench.next()), ("x", vec!["z", "w", "y"]));
-        assert_eq!(bench.told()[1..], ["clear", "add 4 Now", "shuffle"]);
+        bench.taps(play_list(list(&["w", "x", "y", "z"]), 1));
+        assert_eq!((bench.now(), bench.next()), ("x", vec!["y", "z", "w"]));
+        assert_eq!(bench.told()[1..], ["add 4 now", "shuffle"]);
         let following = bench.shown.as_ref().unwrap().following.iter();
         let order: Vec<String> = following.map(|row| row.item.named.item_id.clone()).collect();
-        assert_eq!(bench.told[3], Told::Shuffle { on: true, order: Some(order) });
-        // In order again, it goes on from that song, and round to those before it.
+        assert_eq!(bench.told[2], Told::Shuffle { on: true, order: Some(order) });
+        // In order again, those before it play first.
         bench.taps(Tap::Shuffle { on: false });
-        assert_eq!(bench.next(), ["y", "z", "w"]);
+        assert_eq!(bench.next(), ["w", "y", "z"]);
     }
 
     #[test]
-    fn a_shuffled_list_that_is_too_long_gives_five_hundred_of_all_of_it() {
-        let mut bench = Bench::playing();
+    fn a_shuffled_list_that_is_too_long_gives_two_hundred_of_all_of_it() {
+        let mut bench = Bench::plays(queue_with(&[], &[]));
         bench.taps(Tap::Shuffle { on: true });
-        bench.taps(Tap::PlayList { songs: numbered(700), from: 600 });
-        assert_eq!(bench.told()[1..], ["clear", "add 200 Now", "add 200 End", "add 100 End", "shuffle"]);
-        let next: HashSet<&str> = bench.next().into_iter().collect();
-        assert_eq!((bench.now(), next.len(), next.contains("600")), ("600", 499, false));
-        assert!(next.contains("20"));
-    }
-
-    #[test]
-    fn a_new_list_does_not_bring_round_the_song_it_ended() {
-        let mut bench = Bench::playing();
-        bench.taps(one(Repeat::Queue));
-        bench.taps(Tap::PlayList { songs: list(&["x", "y"]), from: 0 });
-        assert_eq!(bench.next(), ["y", "x"]);
-        assert_eq!(bench.told[3], Told::Remove { item_ids: vec!["a".into()] });
+        bench.taps(play_list(numbered(700), 600));
+        assert_eq!(bench.told()[1..], ["add 200 now", "shuffle"]);
+        let mut next = bench.next();
+        next.sort_unstable();
+        next.dedup();
+        assert_eq!((bench.now(), next.len(), next.contains(&"600")), ("600", 199, false));
+        // Those before it in the list are among them.
+        assert!(next.contains(&"20"));
     }
 
     #[test]
@@ -2503,26 +2726,61 @@ mod tests {
     #[test]
     fn songs_are_queued_next_or_last_and_play_when_nothing_does() {
         let mut bench = Bench::playing();
-        bench.taps(Tap::AddToQueue { songs: list(&["x", "y"]) });
-        assert_eq!((bench.next(), bench.told()), (vec!["b", "c", "d", "x", "y", "p"], vec!["add 2 End".into()]));
-        bench.taps(Tap::PlayNext { songs: numbered(201) });
-        assert_eq!(bench.told(), ["add 1 Next", "add 200 Next"]);
+        bench.taps(put_last(list(&["x", "y"])));
+        assert_eq!((bench.next(), bench.told()), (vec!["b", "c", "d", "x", "y", "p"], vec!["add 2 end".into()]));
+        bench.taps(put_next(numbered(201)));
+        assert_eq!(bench.told(), ["add 1 next", "add 200 next"]);
         assert_eq!((bench.next()[0], bench.next()[200], bench.next()[201]), ("0", "200", "b"));
         let mut bench = Bench::with(session_of(None, vec![], vec![]));
-        assert_eq!(bench.taps(Tap::AddToQueue { songs: list(&["x", "y"]) })[0], "play x from 0");
+        assert_eq!(bench.taps(put_last(list(&["x", "y"])))[0], "play x from 0");
         assert_eq!((bench.now(), bench.next()), ("x", vec!["y"]));
+        assert_eq!(bench.taps(put_last(vec![])), [""; 0]);
     }
 
     #[test]
-    fn songs_added_last_to_a_shuffled_queue_are_mixed_here() {
+    fn what_is_put_next_twice_plays_as_the_style_has_it() {
+        for (style, next) in [(Style::Youtube, ["y", "x", "b"]), (Style::Spotify, ["y", "x", "b"]), (Style::Auralis, ["x", "y", "b"])] {
+            let mut bench = Bench::plays(styled(style, queue_with(&["b"], &[])));
+            bench.taps(put_next(list(&["x"])));
+            bench.taps(put_next(list(&["y"])));
+            assert_eq!(bench.next(), next, "{style:?}");
+        }
+    }
+
+    #[test]
+    fn an_album_put_next_or_last_goes_in_whole() {
+        let mut bench = Bench::plays(styled(Style::Auralis, queue_with(&["b"], &["p"])));
+        let songs = || list(&["w", "x"]);
+        bench.taps(Tap::AddToQueue { songs: songs(), page: Some(Page::Album(1)) });
+        assert_eq!(bench.told(), ["add the album end"]);
+        assert!(matches!(&bench.told[0], Told::Add { refs, .. } if refs.is_empty()));
+        bench.taps(Tap::PlayNext { songs: list(&["1", "2"]), page: Some(Page::Playlist(1)) });
+        assert_eq!(bench.told(), ["add the list next"]);
+        assert_eq!(lists(&bench), [vec!["b"], vec![], vec!["1", "2", "w", "x"]]);
+        // Reached, it is what music plays from.
+        bench.taps(Tap::Next);
+        bench.taps(Tap::Next);
+        assert_eq!((bench.now(), lists(&bench)), ("1", [vec![], vec!["2"], vec!["w", "x"]]));
+        // With nothing playing it plays from its first song.
+        let mut bench = Bench::with(session_of(None, vec![], vec![]));
+        assert_eq!(bench.taps(Tap::AddToQueue { songs: songs(), page: Some(Page::Album(1)) })[0], "play w from 0");
+        assert_eq!((bench.told(), bench.next()), (vec!["add the album from 0 now".into()], vec!["x"]));
+    }
+
+    #[test]
+    fn songs_added_last_to_a_shuffled_queue_are_mixed_here_but_in_auralis_style() {
         let mut bench = Bench::playing();
         bench.taps(Tap::Shuffle { on: true });
         assert_eq!(bench.next(), ["c", "d", "b", "p"]);
-        bench.taps(Tap::AddToQueue { songs: list(&["x", "y", "z"]) });
+        bench.taps(put_last(list(&["x", "y", "z"])));
         assert_eq!(bench.next(), ["c", "d", "b", "y", "z", "x", "p"]);
-        assert_eq!(bench.told(), ["add 3 End", "shuffle"]);
+        assert_eq!(bench.told(), ["add 3 end", "shuffle"]);
         bench.taps(Tap::Shuffle { on: false });
         assert_eq!(bench.next(), ["b", "c", "d", "x", "y", "z", "p"]);
+        let mut bench = Bench::plays(styled(Style::Auralis, queue_with(&["b"], &[])));
+        bench.taps(Tap::Shuffle { on: true });
+        bench.taps(put_last(list(&["x", "y", "z"])));
+        assert_eq!((bench.next(), bench.told()), (vec!["b", "x", "y", "z"], vec!["add 3 end".into()]));
     }
 
     #[test]
@@ -2530,7 +2788,7 @@ mod tests {
         let mut bench = Bench::playing();
         bench.taps(Tap::Shuffle { on: true });
         assert_eq!(bench.next(), ["c", "d", "b", "p"]);
-        bench.taps(Tap::PlayNext { songs: list(&["x"]) });
+        bench.taps(put_next(list(&["x"])));
         bench.taps(Tap::Move { id: "b".into(), before: Some("c".into()) });
         assert_eq!(bench.next(), ["x", "b", "c", "d", "p"]);
         bench.taps(Tap::Move { id: "d".into(), before: Some("b".into()) });
@@ -2616,23 +2874,11 @@ mod tests {
         // Nor does one while the server has yet to be told of something.
         let event = Event::Answer {
             session: Some(Box::new(queue_with(&["b"], &[]))),
-            ids: HashMap::new(),
             asked: bench.player.changes(),
             all_told: false,
         };
         assert_eq!(bench.does(event), [""; 0]);
         assert_eq!(bench.next(), ["c", "d", "p"]);
-    }
-
-    #[test]
-    fn entries_take_the_ids_the_server_gave_them() {
-        let mut bench = Bench::playing();
-        let ids = HashMap::from([("a".to_string(), "a9".to_string()), ("b".into(), "b9".into())]);
-        let event = Event::Answer { session: None, ids, asked: 0, all_told: false };
-        assert_eq!(bench.does(event), [""; 0]);
-        bench.advances("b");
-        assert_eq!(bench.told()[0], "a9 at 1000, 1 heard, paused");
-        assert!(matches!(&bench.told[1], Told::Started(named) if named.item_id == "b9"));
     }
 
     // ── Two queues, and who is signed in ────────────────────────────────────
@@ -2858,15 +3104,22 @@ mod tests {
         assert_eq!(read(json!({ "type": "jump", "id": "b" })), jump("b"));
         assert_eq!(read(json!({ "type": "stopAfterThis", "on": true })), Tap::StopAfterThis { on: true });
         assert_eq!(read(json!({ "type": "repeat", "mode": "one" })), one(Repeat::One));
+        let song = json!({
+            "ref": { "source": "jellyfin", "id": "songx" }, "title": "x", "sub": null, "duration": 60, "art": null,
+        });
         assert_eq!(
             read(json!({
-                "type": "playList", "from": 0,
-                "songs": [{
-                    "ref": { "source": "jellyfin", "id": "songx" },
-                    "title": "x", "sub": null, "duration": 60, "art": null,
-                }],
+                "type": "playList", "from": 0, "songs": [song], "page": { "kind": "playlist", "id": 7 }, "shuffle": false,
             })),
-            Tap::PlayList { songs: list(&["x"]), from: 0 }
+            Tap::PlayList { songs: list(&["x"]), from: 0, page: Some(Page::Playlist(7)), shuffle: Some(false) }
+        );
+        assert_eq!(
+            read(json!({ "type": "addToQueue", "songs": [song], "page": { "kind": "album", "id": 5 } })),
+            Tap::AddToQueue { songs: list(&["x"]), page: Some(Page::Album(5)) }
+        );
+        assert_eq!(
+            read(json!({ "type": "playList", "from": 0, "songs": [song] })),
+            play_list(list(&["x"]), 0)
         );
     }
 
@@ -3076,7 +3329,7 @@ mod tests {
         bench.taps(Tap::Pause);
         let songs = ["x", "y", "z"].map(listed).to_vec();
         bench.taps(Tap::TakeList { songs, at: 42.0, shuffle: true, repeat: Repeat::Queue });
-        assert_eq!(kinds(&bench.told), ["clear", "add", "shuffle", "repeat"]);
+        assert_eq!(kinds(&bench.told), ["clear", "add", "shuffle", "shuffle", "repeat"]);
         assert_eq!((bench.now(), bench.next()), ("x", vec!["y", "z", "x"]));
         let shown = bench.shown.clone().unwrap();
         assert_eq!((shown.position, shown.playing, shown.shuffle, shown.repeat), (42.0, false, true, Repeat::Queue));

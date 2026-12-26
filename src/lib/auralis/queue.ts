@@ -16,7 +16,7 @@ import {
     activeBackend, addToQueue, bufferedProgress, clearUpcoming, currentTime, currentTrack, cycleRepeat, dismissPlayer,
     duration, isPlaying, isStreaming, isTrackLoading, nextTrack, pause, playbackContext, playFromQueue, playTrack, playTracks,
     pluginEvents, previousTrack, queue, queueIndex, removeFromQueue, reorderQueue, repeat, resume, seek, shuffle,
-    shuffledIndex, shuffledIndices, togglePlay, toggleShuffle, userQueueCount,
+    shuffledIndex, shuffledIndices, togglePlay, toggleShuffle, userQueueCount, type PlaybackContext,
 } from '$lib/stores/player';
 import {
     updateMediaSessionMetadata, updateMediaSessionPlaybackState, updateMediaSessionPosition, updateSmtcMetadata,
@@ -25,16 +25,18 @@ import {
 import { _scrobblePrev, adoptPlayback, broadcastState, syncPlayerQueue } from '$lib/stores/player/playback';
 import { _startReckoning, _stopReckoning } from '$lib/stores/player/reckoning';
 import { isOnline } from '$lib/stores/network';
+import { searchQuery } from '$lib/stores/search';
 import { appSettings } from '$lib/stores/settings';
 import { expireTimer, sleepTimerMode, stopAfterCurrentTrack } from '$lib/stores/sleepTimer';
 import { addToast } from '$lib/stores/toast';
+import { currentView } from '$lib/stores/view';
 import { byline, refKey, session, setLearning, type Session } from './api';
 import { dropFromAside, dropFromOwn, dropOwnAside, hold, setOwnAside, toPlay, type OwnQueue } from './own';
 import { queueOwned, registerQueueOwner, type QueueOwner } from './owner';
 import { coverPath, isCover } from './paths';
 import {
     handedOver, handOver, libraryTracks, onSnapshot, onTaken, readSnapshot, sayOnline, setAside, setElsewhere, setLoudness,
-    tap, type Handed, type Repeat, type Row, type Snapshot, type Song, type Tap,
+    tap, type Handed, type Page, type Repeat, type Row, type Snapshot, type Song, type Tap,
 } from './player';
 import { songTrack } from './provider';
 
@@ -507,6 +509,18 @@ async function startAt(seconds: number, what: Tap): Promise<void> {
     await (seconds > 0 ? tap({ type: 'seek', to: seconds }) : started);
 }
 
+/** The album or playlist of the library's that `context` is about. */
+function pageOf(context?: PlaybackContext): Page | null {
+    if (context?.type === 'album' && context.albumId !== undefined) return { kind: 'album', id: context.albumId };
+    if (context?.type === 'playlist' && context.playlistId !== undefined) return { kind: 'playlist', id: context.playlistId };
+    return null;
+}
+
+/** Whether songs stand beside each other on the page because they were found, and not as a list that plays on. */
+function isAmongFinds(): boolean {
+    return get(searchQuery) !== '' || ['home', 'discover'].includes(get(currentView).type);
+}
+
 /** The first place in the queue of what is still to play. */
 const ahead = () => (shown ? shown.heard.length + (currentOf(shown) ? 1 : 0) : 0);
 
@@ -517,18 +531,23 @@ const auralis: QueueOwner = {
         playHere();
         await startAt(startTime, { type: 'playNow', song: songs[0] });
     },
-    playTracks(tracks, startIndex, context, startTime = 0) {
-        const songs = songsOf(tracks);
-        if (!songs) return void lend(tracks, () => playTracks(tracks, startIndex, context, startTime));
-        if (startIndex >= songs.length) return;
+    playTracks(tracks, startIndex, context, startTime = 0, asked) {
+        if (startIndex >= tracks.length) return;
+        const alone = !context && asked === undefined && isAmongFinds() ? songsOf([tracks[startIndex]]) : null;
+        const songs = alone ?? songsOf(tracks);
+        if (!songs) return void lend(tracks, () => playTracks(tracks, startIndex, context, startTime, asked));
         dropOwnAside();
-        // A page's Shuffle button only sets the store before it plays its list.
-        const on = get(shuffle);
         playHere();
         playbackContext.set(context ?? null);
         if (context) recordRecentPlayContext(context);
-        if (on !== shuffled) void tap({ type: 'shuffle', on });
-        void startAt(startTime, { type: 'playList', songs, from: startIndex });
+        if (alone) return void startAt(startTime, { type: 'playNow', song: alone[0] });
+        const page = pageOf(context);
+        // Audion's own queue may have been shuffled, or not any more, since. An album or a playlist has its own order.
+        const on = get(shuffle);
+        const mixed = asked ?? (page || on === shuffled ? undefined : on);
+        void startAt(startTime, {
+            type: 'playList', songs, from: startIndex, ...(page && { page }), ...(mixed !== undefined && { shuffle: mixed }),
+        });
     },
     async playFromQueue(index, startTime) {
         const row = rows?.[index];
@@ -569,10 +588,11 @@ const auralis: QueueOwner = {
     },
     toggleShuffle: () => void tap({ type: 'shuffle', on: !get(shuffle) }),
     cycleRepeat: () => void tap({ type: 'repeat', mode: REPEAT_AFTER[get(repeat)] }),
-    addToQueue(tracks) {
+    addToQueue(tracks, context) {
         const songs = songsOf(tracks);
+        const page = pageOf(context);
         if (!songs) void goOver(() => handItOver(), { plays: false, does: () => addToQueue(tracks) });
-        else if (songs.length > 0) void tap({ type: 'playNext', songs });
+        else if (songs.length > 0) void tap({ type: 'addToQueue', songs, ...(page && { page }) });
     },
     removeFromQueue(index) {
         // What was heard stays, and what plays is not taken from under the listener.

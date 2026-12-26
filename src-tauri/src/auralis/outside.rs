@@ -1,6 +1,6 @@
 //! The app around the player of Auralis's queue: where a song plays from, the engine, the page and the sign-in.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
@@ -12,10 +12,12 @@ use tauri::{Emitter, Manager, State};
 use tokio::sync::oneshot;
 
 use super::library::{COVER, TRACK, stream_url};
-use super::line::{Entry, Media, QueueType};
+use super::line::{Entry, Media, Origin, OriginKind, QueueType};
+use super::lists;
 use super::plays::{Play, Told};
-use super::queue::{Adopted, CRASHED, Effect, Event, Handed, Snapshot, Song, Sound, Tap, World};
+use super::queue::{Adopted, CRASHED, Effect, Event, Handed, Page, Snapshot, Song, Sound, Tap, World};
 use super::remote::Sign;
+use super::rules::Luck;
 use super::shell::{self, Message, Outside, Who};
 use super::{Auralis, auralis, media_base};
 use crate::android_auto::{resolve_leaf, resolve_playback_context};
@@ -176,11 +178,38 @@ fn cover_path(cover: &str) -> Option<String> {
     Some(if of.starts_with('/') { of.into() } else { format!("/api/media/{of}/art") })
 }
 
-/// The album of the library's song `track` as songs of Auralis, and which of them that is. None when there is one that
-/// Auralis cannot name.
-fn album_with(db: &Connection, track: i64) -> rusqlite::Result<Option<(Vec<Song>, usize)>> {
+/// What Auralis calls the album or playlist of `page`. None when it is not on Auralis, or `songs` are not all of it in
+/// its order.
+fn whole(db: &Connection, page: &Page, songs: &[Song]) -> rusqlite::Result<Option<Origin>> {
+    let (from, order) = match page {
+        Page::Album(id) => {
+            let tracks = queries::get_tracks_by_album(db, *id)?;
+            // The library names an album's cover by the album. An album without a cover has no other name here.
+            let covers = tracks.iter().filter_map(|track| track.cover_url.as_deref()?.strip_prefix(COVER));
+            let covers: HashSet<&str> = covers.collect();
+            let mut covers = covers.into_iter();
+            let (Some(media), None) = (covers.next().and_then(named), covers.next()) else { return Ok(None) };
+            let title = tracks.first().and_then(|track| track.album.clone());
+            let order: Vec<String> =
+                tracks.into_iter().map(|track| track.external_id.unwrap_or_default()).collect();
+            (Origin { kind: OriginKind::Album, media: Some(media), list: None, title }, order)
+        }
+        Page::Playlist(id) => {
+            let Some((list, title)) = lists::named(db, *id)? else { return Ok(None) };
+            let from = Origin { kind: OriginKind::Playlist, media: None, list: Some(list), title: Some(title) };
+            (from, lists::order(db, *id)?)
+        }
+    };
+    let shown: Vec<String> = songs.iter().map(|song| song.media.key()).collect();
+    Ok((shown == order).then_some(from))
+}
+
+/// The album of the library's song `track` as songs of Auralis, which of them that is, and the album. None when there is
+/// one that Auralis cannot name.
+fn album_with(db: &Connection, track: i64) -> rusqlite::Result<Option<(Vec<Song>, usize, Option<Page>)>> {
     let Some(track) = resolve_leaf(db, &format!("track:{track}"))? else { return Ok(None) };
     let (tracks, from) = resolve_playback_context(db, &track)?;
+    let page = track.album_id.map(Page::Album);
     let songs = tracks.into_iter().map(|track| {
         Some(Song {
             media: named(track.external_id.as_deref()?)?,
@@ -190,7 +219,7 @@ fn album_with(db: &Connection, track: i64) -> rusqlite::Result<Option<(Vec<Song>
             art: track.cover_url.as_deref().and_then(cover_path),
         })
     });
-    Ok(songs.collect::<Option<Vec<_>>>().map(|songs| (songs, from)))
+    Ok(songs.collect::<Option<Vec<_>>>().map(|songs| (songs, from, page)))
 }
 
 /// The song `key` as Auralis names it. A book, an episode, or another server's song is none.
@@ -278,17 +307,23 @@ impl Here {
     }
 }
 
-impl World for Here {
-    fn now(&self) -> i64 {
-        shell::now()
-    }
-
+impl Luck for Here {
     fn new_id(&mut self) -> String {
         uuid::Uuid::new_v4().to_string()
     }
 
     fn below(&mut self, n: usize) -> usize {
         (uuid::Uuid::new_v4().as_u128() % n as u128) as usize
+    }
+}
+
+impl World for Here {
+    fn now(&self) -> i64 {
+        shell::now()
+    }
+
+    fn whole(&mut self, page: &Page, songs: &[Song]) -> Option<Origin> {
+        whole(self.db.as_ref()?, page, songs).inspect_err(|e| tracing::warn!("[AURALIS] {e}")).ok()?
     }
 
     /// Books and podcasts play from Audion's queue still.
@@ -376,7 +411,7 @@ impl Outside for Here {
         self.me.desk.is_page_s.store(!takes, Relaxed);
     }
 
-    fn album_with(&mut self, track: i64) -> Option<(Vec<Song>, usize)> {
+    fn album_with(&mut self, track: i64) -> Option<(Vec<Song>, usize, Option<Page>)> {
         album_with(self.db.as_ref()?, track).inspect_err(|e| tracing::warn!("[AURALIS] {e}")).ok()?
     }
 
@@ -575,13 +610,68 @@ mod tests {
         )
         .unwrap();
         let of = |track: i64| {
-            let (songs, from) = album_with(&conn, track).unwrap()?;
-            Some((songs.iter().map(|song| song.title.clone()).collect::<Vec<_>>().join(" "), from))
+            let (songs, from, page) = album_with(&conn, track).unwrap()?;
+            Some((songs.iter().map(|song| song.title.clone()).collect::<Vec<_>>().join(" "), from, page))
         };
-        assert_eq!(of(3), Some(("a c".into(), 1)));
+        assert_eq!(of(3), Some(("a c".into(), 1, Some(Page::Album(1)))));
         // A song of no album comes alone.
-        assert_eq!(of(2), Some(("b".into(), 0)));
+        assert_eq!(of(2), Some(("b".into(), 0, None)));
         assert_eq!((of(5), of(6), of(99)), (None, None, None));
+    }
+
+    /// Songs as the page has them, by their keys.
+    fn shown(keys: &str) -> Vec<Song> {
+        let song = |key| Song { media: named(key).unwrap(), title: key.into(), sub: None, duration: None, art: None };
+        keys.split(' ').map(song).collect()
+    }
+
+    #[test]
+    fn an_album_is_named_by_its_cover_when_all_of_it_is_shown_in_its_order() {
+        let conn = database();
+        conn.execute_batch(
+            "INSERT INTO albums (id, name) VALUES (1, 'One');
+             UPDATE tracks SET album = 'One', album_id = 1, track_number = id, cover_url = 'auralis-cover://jellyfin:one'
+               WHERE id IN (1, 3);",
+        )
+        .unwrap();
+        let of = |keys: &str| whole(&conn, &Page::Album(1), &shown(keys)).unwrap();
+        let one = Origin { kind: OriginKind::Album, media: named("jellyfin:one"), list: None, title: Some("One".into()) };
+        assert_eq!(of("jellyfin:a jellyfin:c"), Some(one));
+        // Sorted another way, filtered, or with a song of another.
+        for other in ["jellyfin:c jellyfin:a", "jellyfin:a", "jellyfin:a jellyfin:c jellyfin:b"] {
+            assert_eq!(of(other), None, "{other}");
+        }
+        assert_eq!(whole(&conn, &Page::Album(2), &shown("jellyfin:a")).unwrap(), None);
+        for cover in ["NULL", "'https://elsewhere/art'", "'auralis-cover:///api/x/art'", "'auralis-cover://jellyfin:two'"] {
+            conn.execute_batch(&format!("UPDATE tracks SET cover_url = {cover} WHERE id = 3")).unwrap();
+            // A song without one of Auralis's says nothing of the album. Two albums' covers do not say which it is.
+            let is_named = !cover.contains("auralis-cover");
+            assert_eq!(of("jellyfin:a jellyfin:c").is_some(), is_named, "{cover}");
+        }
+        conn.execute_batch("UPDATE tracks SET cover_url = NULL").unwrap();
+        assert_eq!(of("jellyfin:a jellyfin:c"), None);
+    }
+
+    #[test]
+    fn a_playlist_is_named_by_its_list_on_auralis_when_all_of_it_is_shown_in_its_order() {
+        let conn = database();
+        conn.execute_batch(
+            "INSERT INTO playlists (id, name, auralis_id) VALUES (1, 'Mine', 'list-1'), (2, 'The phone’s', NULL);
+             INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES
+               (1, 3, 0), (1, 1, 1), (2, 3, 0), (2, 1, 1);",
+        )
+        .unwrap();
+        let of = |id: i64, keys: &str| whole(&conn, &Page::Playlist(id), &shown(keys)).unwrap();
+        let mine = Origin {
+            kind: OriginKind::Playlist,
+            media: None,
+            list: Some("list-1".into()),
+            title: Some("Mine".into()),
+        };
+        assert_eq!(of(1, "jellyfin:c jellyfin:a"), Some(mine));
+        assert_eq!(of(1, "jellyfin:a jellyfin:c"), None);
+        assert_eq!(of(2, "jellyfin:c jellyfin:a"), None);
+        assert_eq!(of(3, "jellyfin:c jellyfin:a"), None);
     }
 
     #[test]

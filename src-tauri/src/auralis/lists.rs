@@ -318,8 +318,18 @@ fn write_list(tx: &Transaction, list: &List) -> rusqlite::Result<(i64, bool)> {
     Ok((id, changed))
 }
 
+/// The Auralis list a playlist is, and its name. None for the phone's own.
+pub(super) fn named(conn: &Connection, playlist: i64) -> rusqlite::Result<Option<(String, String)>> {
+    conn.query_row(
+        "SELECT auralis_id, name FROM playlists WHERE id = ?1 AND auralis_id IS NOT NULL",
+        [playlist],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+}
+
 /// The refs of a playlist's songs, in its order.
-fn order(conn: &Connection, playlist: i64) -> rusqlite::Result<Vec<String>> {
+pub(super) fn order(conn: &Connection, playlist: i64) -> rusqlite::Result<Vec<String>> {
     conn.prepare(
         "SELECT COALESCE(t.external_id, '') FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id
          WHERE pt.playlist_id = ?1 ORDER BY pt.position",

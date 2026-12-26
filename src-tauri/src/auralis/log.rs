@@ -7,7 +7,7 @@
 //!
 //! It follows Auralis's `web/src/player/log.ts`, and the sending in its `store.ts`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -17,7 +17,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::files::{file_of, read_kept, write_private};
-use super::line::{Answer, Command, QueueType, Told};
+use super::is_song;
+use super::line::{Answer, Command, Late, OfKind, QueueType, Told};
 use super::lists::Server;
 
 /// As many as the server takes at once.
@@ -30,6 +31,9 @@ const LONGEST_WAIT: Duration = Duration::from_secs(60);
 /// before that is given up for what waits behind it.
 const FAILING_TRIES: u32 = 5;
 const FAILING_FOR: i64 = 10 * 60 * 1000;
+
+/// A command sent within so many milliseconds was made while the server answers.
+const FRESH: i64 = 2_000;
 
 const COMMANDS: &str = "/api/sessions/this/commands";
 /// Whose the sign-in is.
@@ -155,12 +159,15 @@ impl Log {
             Told::Started(named) => is_spoken(&named.item_id),
             Told::Jump { item_id, .. } | Told::Position { item_id, .. } | Told::Move { item_id, .. } => is_spoken(item_id),
             Told::Remove { item_ids } => item_ids.iter().all(|id| is_spoken(id)),
-            Told::Add { refs, .. } => refs.iter().all(|r| r.item_id.as_ref().is_some_and(|id| is_spoken(id))),
+            Told::Add { refs, of, .. } => match of {
+                Some(of) => matches!(of.kind, OfKind::Book | OfKind::Show),
+                None => !refs.iter().any(|added| is_song(&added.media.key())),
+            },
             Told::Clear { queue } | Told::Switch { queue } => *queue == QueueType::Spoken,
             Told::Next | Told::Back | Told::Shuffle { .. } | Told::Repeat { .. } => false,
         };
         let gone: Vec<String> = self.commands.iter().filter(|c| !stays(c)).map(|c| c.id.clone()).collect();
-        self.drop(&gone.iter().map(String::as_str).collect());
+        self.let_go(&gone.iter().map(String::as_str).collect());
     }
 
     /// The commands to send now, which stay here until they are `settle`d. None when nothing waits.
@@ -179,8 +186,7 @@ impl Log {
                 if !batch.iter().any(|command| settled.contains(command.id.as_str())) {
                     return self.wait();
                 }
-                self.drop(&settled);
-                self.rename(&given_ids(batch, answer));
+                self.let_go(&settled);
                 self.singly = self.singly.saturating_sub(1);
                 self.fault = None;
                 self.tries = 0;
@@ -248,38 +254,15 @@ impl Log {
     fn set_aside(&mut self, command: &Command) {
         let what = serde_json::to_value(&command.told).unwrap_or_default();
         tracing::warn!("[AURALIS] the server would not take a command: {}", what["type"]);
-        self.drop(&HashSet::from([command.id.as_str()]));
+        self.let_go(&HashSet::from([command.id.as_str()]));
         self.singly = 0;
         self.fault = None;
     }
 
-    fn drop(&mut self, ids: &HashSet<&str>) {
+    fn let_go(&mut self, ids: &HashSet<&str>) {
         let gone = |command: &Command| ids.contains(command.id.as_str());
         self.sent -= self.commands[..self.sent].iter().filter(|c| gone(c)).count();
         self.commands.retain(|command| !gone(command));
-        self.save();
-    }
-
-    /// Names the entries by the ids the server gave them, in every command still here.
-    fn rename(&mut self, ids: &HashMap<String, String>) {
-        if ids.is_empty() {
-            return;
-        }
-        let own = |id: &mut String| {
-            if let Some(given) = ids.get(id) {
-                *id = given.clone();
-            }
-        };
-        for command in &mut self.commands {
-            match &mut command.told {
-                Told::Started(named) => own(&mut named.item_id),
-                Told::Jump { item_id, .. } | Told::Position { item_id, .. } => own(item_id),
-                Told::Remove { item_ids } => item_ids.iter_mut().for_each(own),
-                Told::Move { item_id, before } => [item_id].into_iter().chain(before).for_each(own),
-                Told::Shuffle { order, .. } => order.iter_mut().flatten().for_each(own),
-                _ => {}
-            }
-        }
         self.save();
     }
 
@@ -311,29 +294,24 @@ fn joined(last: &Command, mut next: Command) -> Command {
     next
 }
 
-/// The ids the server gave entries, by those the player asked for, where they differ.
-pub fn given_ids(batch: &[Command], answer: &Answer) -> HashMap<String, String> {
-    let mut ids = HashMap::new();
-    for command in batch {
-        let Told::Add { refs, .. } = &command.told else { continue };
-        let Some(became) = answer.results.iter().find(|r| r.id == command.id) else { continue };
-        if became.entries.len() != refs.len() {
-            continue;
-        }
-        for (added, entry) in refs.iter().zip(&became.entries) {
-            if let Some(mine) = added.item_id.as_ref().filter(|mine| **mine != entry.item_id) {
-                ids.insert(mine.clone(), entry.item_id.clone());
-            }
-        }
+/// `command` as it is sent now. How an album is kept, and the order of a shuffle, are the server's to say, which knows
+/// all that is queued. It takes this device's only once music has played by that without it. None when nothing is left.
+fn as_sent(command: &Command, is_late: bool) -> Option<Command> {
+    let mut sent = command.clone();
+    match (&mut sent.told, sent.late.take()) {
+        (_, Some(Late::All)) if !is_late => return None,
+        (Told::Add { shuffle, .. }, Some(Late::Shuffled(on))) if is_late => *shuffle = Some(on),
+        (Told::Shuffle { order, .. }, _) if !is_late => *order = None,
+        _ => {}
     }
-    ids
+    Some(sent)
 }
 
 /// What came of `send`.
 pub struct Sent {
     pub then: Next,
-    /// What was sent, with the answer to it and the ids it gave entries. None when it was not taken.
-    pub taken: Option<(Vec<Command>, Answer, HashMap<String, String>)>,
+    /// The answer to what was sent. None when it was not taken.
+    pub taken: Option<Answer>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -360,18 +338,26 @@ pub(crate) async fn send(server: &impl Server, log: &Mutex<Log>, now: impl Fn() 
     if server.token().is_none() {
         return Sent { then: Next::SignedOut, taken: None };
     }
-    let body = json!({ "person": person, "sentAt": now(), "commands": batch });
+    let sent_at = now();
+    let is_late = |command: &Command| !(0..FRESH).contains(&(sent_at - command.at));
+    let mut commands: Vec<Command> = batch.iter().filter_map(|command| as_sent(command, is_late(command))).collect();
+    if commands.is_empty() {
+        commands = batch.iter().filter_map(|command| as_sent(command, true)).collect();
+    }
+    let sent: HashSet<String> = commands.iter().map(|command| command.id.clone()).collect();
+    let (batch, unsaid): (Vec<Command>, Vec<Command>) = batch.into_iter().partition(|c| sent.contains(&c.id));
+    let body = json!({ "person": person, "sentAt": sent_at, "commands": commands });
     let verdict = verdict(server.ask(Method::POST, COMMANDS, Some(body)).await);
     let mut then = log.lock().unwrap().settle(&batch, &verdict, now());
+    if matches!(verdict, Verdict::Taken(_)) && then == Then::GoOn {
+        log.lock().unwrap().let_go(&unsaid.iter().map(|command| command.id.as_str()).collect());
+    }
     if then == Then::AskOthers {
         let answered = matches!(server.ask(Method::GET, SESSIONS, None).await, Ok((200, _)));
         then = log.lock().unwrap().others_answered(&batch, answered);
     }
     let taken = match verdict {
-        Verdict::Taken(answer) if then == Then::GoOn => {
-            let ids = given_ids(&batch, &answer);
-            Some((batch, *answer, ids))
-        }
+        Verdict::Taken(answer) if then == Then::GoOn => Some(*answer),
         _ => None,
     };
     if then == Then::AskWhose {
@@ -398,13 +384,13 @@ mod tests {
 
     use super::super::files::tests::Folder;
     use super::super::line::tests::{recorded_answer, recorded_session};
-    use super::super::line::{Added, How, Media, QueueType, Reason};
+    use super::super::line::{Added, How, Media, Of, QueueType, Reason};
     use super::*;
 
     const MINUTE: i64 = 60_000;
 
     fn command(id: &str, at: i64, told: Told) -> Command {
-        Command { id: id.into(), at, told }
+        Command { id: id.into(), at, told, late: None }
     }
 
     fn skip(at: i64) -> Command {
@@ -420,7 +406,7 @@ mod tests {
     fn add(id: &str, entry: &str) -> Command {
         let media = Media { source: "jellyfin".into(), id: "a".into() };
         let refs = vec![Added { media, item_id: Some(entry.into()) }];
-        command(id, 1, Told::Add { refs, how: How::Next, start: None, from: None })
+        command(id, 1, Told::Add { refs, how: How::Next, start: None, from: None, of: None, shuffle: None })
     }
 
     fn many(from: i64, to: i64) -> Vec<Command> {
@@ -467,10 +453,8 @@ mod tests {
     #[test]
     fn they_are_there_after_the_app_ended() {
         let folder = Folder::new();
-        let recorded: Value = serde_json::from_str(include_str!("fixtures/story.json")).unwrap();
-        let steps = recorded["steps"].as_array().unwrap().iter();
-        let all: Vec<Command> =
-            steps.flat_map(|step| Vec::<Command>::deserialize(&step["commands"]).unwrap()).collect();
+        let cases = super::super::rules::tests::cases().cases;
+        let all: Vec<Command> = cases.iter().map(|case| Command::deserialize(&case["command"]).unwrap()).collect();
         let mut log = Log::open(&folder.0, "kara");
         log.add(all);
         let mut again = Log::open(&folder.0, "kara");
@@ -483,15 +467,20 @@ mod tests {
         let folder = Folder::new();
         let mut log = Log::open(&folder.0, "kara");
         let clear = |id: &str, queue| command(id, 1, Told::Clear { queue });
+        let of = |id: &str, kind, how| {
+            let of = Some(Of { kind, media: None, list: Some("x".into()), at: None });
+            command(id, 1, Told::Add { refs: vec![], how, start: None, from: None, of, shuffle: None })
+        };
+        log.add([of("list", OfKind::List, How::End), of("show", OfKind::Show, How::End)]);
         log.add([add("add", "song"), position("song", 2, 9.0), position("book", 3, 9.0), skip(4)]);
         log.add([clear("spoken", QueueType::Spoken), clear("music", QueueType::Music)]);
         // Also what may have been sent, as the server may not have had it.
         log.next_batch();
         log.add([position("song", 5, 1.0)]);
         log.forget_music(|id| id == "book");
-        assert_eq!(holds(&log), ["position3", "spoken"]);
-        assert_eq!(log.sent, 2);
-        assert_eq!(Log::open(&folder.0, "kara").commands.len(), 2);
+        assert_eq!(holds(&log), ["show", "position3", "spoken"]);
+        assert_eq!(log.sent, 3);
+        assert_eq!(Log::open(&folder.0, "kara").commands.len(), 3);
     }
 
     #[test]
@@ -693,31 +682,6 @@ mod tests {
         assert_eq!(holds(&log), ["skip1"]);
     }
 
-    #[test]
-    fn an_entry_goes_by_the_id_the_server_gave_it_in_whatever_names_it() {
-        let folder = Folder::new();
-        let mut log = Log::open(&folder.0, "kara");
-        log.add([add("add", "mine")]);
-        let batch = log.next_batch();
-        let own = |id: &str| id.to_string();
-        log.add([
-            command("1", 1, Told::Move { item_id: own("rest"), before: Some(own("mine")) }),
-            command("2", 1, Told::Remove { item_ids: vec![own("mine"), own("rest")] }),
-            command("3", 1, Told::Shuffle { on: true, order: Some(vec![own("rest"), own("mine")]) }),
-            position("mine", 4, 1.0),
-        ]);
-        let mut answer = taken(&batch);
-        answer["results"][0]["entries"] =
-            json!([{ "itemId": "its", "ref": { "source": "jellyfin", "id": "a" } }]);
-        log.settle(&batch, &verdict(Ok((200, answer))), 0);
-        let kept = Log::open(&folder.0, "kara").commands;
-        let told: Vec<Told> = kept.into_iter().map(|c| c.told).collect();
-        assert_eq!(told[0], Told::Move { item_id: own("rest"), before: Some(own("its")) });
-        assert_eq!(told[1], Told::Remove { item_ids: vec![own("its"), own("rest")] });
-        assert_eq!(told[2], Told::Shuffle { on: true, order: Some(vec![own("rest"), own("its")]) });
-        assert_eq!(told[3], position("its", 4, 1.0).told);
-    }
-
     // ── Sending ─────────────────────────────────────────────────────────────
 
     /// A server that takes commands, unless it was given something else to say.
@@ -789,14 +753,47 @@ mod tests {
         let sent: Vec<Command> = (recorded["results"].as_array().unwrap().iter())
             .map(|r| command(r["id"].as_str().unwrap(), 1, Told::Next))
             .collect();
-        log.lock().unwrap().add(sent.clone());
+        log.lock().unwrap().add(sent);
         let done = send(&Fake::saying([Ok((200, recorded))]), &log, || 7).await;
         assert_eq!(done.then, Next::Nothing);
-        let (batch, answer, ids) = done.taken.unwrap();
-        assert_eq!(batch, sent);
+        let answer = done.taken.unwrap();
         assert_eq!(answer.session.unwrap().active, QueueType::Spoken);
         assert_eq!(answer.results[4].reason, Some(Reason::Superseded));
-        assert!(ids.is_empty());
+    }
+
+    #[tokio::test]
+    async fn how_a_list_was_shuffled_is_the_server_s_to_say_unless_it_played_without_it() {
+        let folder = Folder::new();
+        let log = Mutex::new(Log::open(&folder.0, "kara"));
+        let shuffle = |id: &str, order| command(id, 1_000, Told::Shuffle { on: true, order });
+        let order = || Some(vec!["b".to_string(), "a".to_string()]);
+        let of = Some(Of { kind: OfKind::Album, media: None, list: None, at: None });
+        let add = |shuffle| Told::Add { refs: vec![], how: How::Now, start: None, from: None, of: of.clone(), shuffle };
+        let made = [
+            Command { late: Some(Late::Shuffled(true)), ..command("add", 1_000, add(None)) },
+            Command { late: Some(Late::All), ..shuffle("order", order()) },
+            shuffle("tap", order()),
+        ];
+        log.lock().unwrap().add(made.clone());
+        let away = || Err("Could not reach Auralis".into());
+        let server = Fake::saying([away(), away()]);
+        for now in [2_999, 3_000] {
+            assert!(matches!(send(&server, &log, || now).await.then, Next::Wait(_)));
+        }
+        let sent = |server: &Fake| -> Vec<Vec<Command>> {
+            let asked = std::mem::take(&mut *server.asked.lock().unwrap());
+            asked.into_iter().map(|(_, body)| Vec::deserialize(&body.unwrap()["commands"]).unwrap()).collect()
+        };
+        let online = [command("add", 1_000, add(None)), shuffle("tap", None)].to_vec();
+        let late = [command("add", 1_000, add(Some(true))), shuffle("order", order()), shuffle("tap", order())].to_vec();
+        assert_eq!(sent(&server), [online.clone(), late]);
+        // Taken at once, none of it waits any longer.
+        assert_eq!(send(&server, &log, || 1_500).await.then, Next::Nothing);
+        assert_eq!((sent(&server), log.lock().unwrap().is_empty()), (vec![online], true));
+        // One that is alone is told as it is.
+        log.lock().unwrap().add([made[1].clone()]);
+        assert_eq!(send(&server, &log, || 1_500).await.then, Next::Nothing);
+        assert_eq!(sent(&server), [[shuffle("order", order())]]);
     }
 
     #[tokio::test]

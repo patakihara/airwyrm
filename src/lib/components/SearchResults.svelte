@@ -234,7 +234,7 @@
     async function handleAddPlaylistToQueue(playlist: Playlist) {
         try {
             const tracks = await getPlaylistTracks(playlist.id);
-            if (tracks.length > 0) addToQueue(tracks);
+            if (tracks.length > 0) addToQueue(tracks, { type: "playlist", playlistId: playlist.id });
         } catch (err) {
             console.error("Failed to add playlist to queue:", err);
         }

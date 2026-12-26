@@ -1,669 +1,493 @@
 {
   "session": {
     "person": "10000000-0000-4000-8000-000000000001",
-    "rev": 68,
+    "rev": 8,
+    "style": "auralis",
     "active": "spoken",
-    "switchAfterCurrent": "music",
+    "switchAfterCurrent": null,
+    "switchAtEnd": null,
     "shuffle": false,
     "repeat": "off",
     "queues": {
       "music": {
         "type": "music",
-        "current": null,
-        "position": null,
-        "user": [
+        "position": {
+          "ms": 5000,
+          "takenAt": 1798256235228
+        },
+        "going": null,
+        "groups": [
           {
-            "itemId": "10000000-0000-4000-8000-000000000002",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000084"
+            "id": "10000000-0000-4000-8000-000000000023",
+            "from": {
+              "kind": "album",
+              "ref": {
+                "source": "jellyfin",
+                "id": "00000000000000000000000000000010"
+              },
+              "title": "Title 18"
             },
-            "title": "Title 1",
-            "sub": "An Artist",
-            "duration": 219.710726
+            "shuffled": false
           },
           {
-            "itemId": "10000000-0000-4000-8000-000000000003",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000085"
+            "id": "10000000-0000-4000-8000-000000000002",
+            "from": {
+              "kind": "album",
+              "ref": {
+                "source": "jellyfin",
+                "id": "00000000000000000000000000000001"
+              },
+              "title": "Title 1"
             },
-            "title": "Title 2",
-            "sub": "An Artist",
-            "duration": 192.720998
-          },
-          {
-            "itemId": "10000000-0000-4000-8000-000000000004",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000086"
-            },
-            "title": "Title 3",
-            "sub": "An Artist",
-            "duration": 204.857029
-          },
-          {
-            "itemId": "10000000-0000-4000-8000-000000000005",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000087"
-            },
-            "title": "Title 4",
-            "sub": "An Artist",
-            "duration": 205.520068
+            "shuffled": false
           }
         ],
+        "more": {
+          "user": 0,
+          "context": 0,
+          "line": 0
+        },
+        "digest": null,
+        "rev": 8,
+        "current": {
+          "itemId": "10000000-0000-4000-8000-000000000004",
+          "ref": {
+            "source": "jellyfin",
+            "id": "00000000000000000000000000000003"
+          },
+          "title": "Title 4",
+          "sub": "An Artist",
+          "duration": 219.173333
+        },
+        "user": [],
         "context": {
+          "group": "10000000-0000-4000-8000-000000000002",
           "from": {
             "kind": "album",
             "ref": {
               "source": "jellyfin",
-              "id": "00000000000000000000000000000088"
+              "id": "00000000000000000000000000000001"
+            },
+            "title": "Title 1"
+          },
+          "items": [
+            {
+              "itemId": "10000000-0000-4000-8000-000000000005",
+              "ref": {
+                "source": "jellyfin",
+                "id": "00000000000000000000000000000004"
+              },
+              "group": "10000000-0000-4000-8000-000000000002",
+              "title": "Title 6",
+              "sub": "An Artist",
+              "duration": 198.089478
+            },
+            {
+              "itemId": "10000000-0000-4000-8000-000000000006",
+              "ref": {
+                "source": "jellyfin",
+                "id": "00000000000000000000000000000005"
+              },
+              "group": "10000000-0000-4000-8000-000000000002",
+              "title": "Title 7",
+              "sub": "An Artist",
+              "duration": 224.5839
             }
-          },
-          "items": []
+          ]
         },
-        "digest": null,
-        "rev": 68,
-        "autoplay": {
-          "ref": {
-            "source": "jellyfin",
-            "id": "00000000000000000000000000000089"
+        "line": [
+          {
+            "itemId": "10000000-0000-4000-8000-000000000024",
+            "ref": {
+              "source": "jellyfin",
+              "id": "00000000000000000000000000000020"
+            },
+            "asked": "last",
+            "title": "Title 19",
+            "sub": "An Artist",
+            "duration": 201.293333
           },
-          "title": "Title 5",
-          "sub": "An Artist",
-          "duration": 232.796213
-        },
+          {
+            "itemId": "10000000-0000-4000-8000-000000000025",
+            "ref": {
+              "source": "jellyfin",
+              "id": "00000000000000000000000000000007"
+            },
+            "group": "10000000-0000-4000-8000-000000000023",
+            "asked": "last",
+            "title": "Title 9",
+            "sub": "An Artist",
+            "duration": 165.533333
+          },
+          {
+            "itemId": "10000000-0000-4000-8000-000000000026",
+            "ref": {
+              "source": "jellyfin",
+              "id": "00000000000000000000000000000008"
+            },
+            "group": "10000000-0000-4000-8000-000000000023",
+            "asked": "last",
+            "title": "Title 10",
+            "sub": "An Artist",
+            "duration": 257.333333
+          },
+          {
+            "itemId": "10000000-0000-4000-8000-000000000027",
+            "ref": {
+              "source": "jellyfin",
+              "id": "00000000000000000000000000000009"
+            },
+            "group": "10000000-0000-4000-8000-000000000023",
+            "asked": "last",
+            "title": "Title 11",
+            "sub": "An Artist",
+            "duration": 134.2
+          },
+          {
+            "itemId": "10000000-0000-4000-8000-000000000028",
+            "ref": {
+              "source": "jellyfin",
+              "id": "00000000000000000000000000000021"
+            },
+            "group": "10000000-0000-4000-8000-000000000023",
+            "asked": "last",
+            "title": "Title 20",
+            "sub": "An Artist",
+            "duration": 192.8266669
+          },
+          {
+            "itemId": "10000000-0000-4000-8000-000000000029",
+            "ref": {
+              "source": "jellyfin",
+              "id": "00000000000000000000000000000003"
+            },
+            "group": "10000000-0000-4000-8000-000000000023",
+            "asked": "last",
+            "title": "Title 4",
+            "sub": "An Artist",
+            "duration": 219.173333
+          },
+          {
+            "itemId": "10000000-0000-4000-8000-000000000030",
+            "ref": {
+              "source": "jellyfin",
+              "id": "00000000000000000000000000000020"
+            },
+            "group": "10000000-0000-4000-8000-000000000023",
+            "asked": "last",
+            "title": "Title 19",
+            "sub": "An Artist",
+            "duration": 201.293333
+          },
+          {
+            "itemId": "10000000-0000-4000-8000-000000000031",
+            "ref": {
+              "source": "jellyfin",
+              "id": "00000000000000000000000000000022"
+            },
+            "group": "10000000-0000-4000-8000-000000000023",
+            "asked": "last",
+            "title": "Title 21",
+            "sub": "An Artist",
+            "duration": 270.04
+          },
+          {
+            "itemId": "10000000-0000-4000-8000-000000000032",
+            "ref": {
+              "source": "jellyfin",
+              "id": "00000000000000000000000000000023"
+            },
+            "group": "10000000-0000-4000-8000-000000000023",
+            "asked": "last",
+            "title": "Title 22",
+            "sub": "An Artist",
+            "duration": 216.826667
+          },
+          {
+            "itemId": "10000000-0000-4000-8000-000000000033",
+            "ref": {
+              "source": "jellyfin",
+              "id": "00000000000000000000000000000024"
+            },
+            "group": "10000000-0000-4000-8000-000000000023",
+            "asked": "last",
+            "title": "Title 23",
+            "sub": "An Artist",
+            "duration": 196.533333
+          },
+          {
+            "itemId": "10000000-0000-4000-8000-000000000034",
+            "ref": {
+              "source": "jellyfin",
+              "id": "00000000000000000000000000000025"
+            },
+            "group": "10000000-0000-4000-8000-000000000023",
+            "asked": "last",
+            "title": "Title 24",
+            "sub": "An Artist",
+            "duration": 233.04
+          },
+          {
+            "itemId": "10000000-0000-4000-8000-000000000035",
+            "ref": {
+              "source": "jellyfin",
+              "id": "00000000000000000000000000000026"
+            },
+            "group": "10000000-0000-4000-8000-000000000023",
+            "asked": "last",
+            "title": "Title 25",
+            "sub": "An Artist",
+            "duration": 292.733333
+          }
+        ],
+        "autoplay": null,
         "played": [
           {
-            "seq": 5,
+            "seq": 0,
             "queue": "music",
             "ref": {
               "source": "jellyfin",
-              "id": "00000000000000000000000000000090"
+              "id": "00000000000000000000000000000007"
             },
-            "playedAt": 1798125353563,
+            "playedAt": 1798256235020,
+            "title": "Title 9",
+            "sub": "An Artist",
+            "duration": 165.533333
+          },
+          {
+            "seq": 1,
+            "queue": "music",
+            "ref": {
+              "source": "jellyfin",
+              "id": "00000000000000000000000000000008"
+            },
+            "playedAt": 1798256235020,
             "skipped": true,
-            "title": "Title 6",
+            "title": "Title 10",
             "sub": "An Artist",
-            "duration": 183.8882769
+            "duration": 257.333333
           },
           {
-            "seq": 6,
+            "seq": 2,
             "queue": "music",
             "ref": {
               "source": "jellyfin",
-              "id": "00000000000000000000000000000084"
+              "id": "00000000000000000000000000000009"
             },
-            "playedAt": 1798125353580,
-            "title": "Title 1",
+            "playedAt": 1798256235046,
+            "title": "Title 11",
             "sub": "An Artist",
-            "duration": 219.710726
+            "duration": 134.2
           },
           {
-            "seq": 7,
+            "seq": 3,
             "queue": "music",
             "ref": {
               "source": "jellyfin",
-              "id": "00000000000000000000000000000084"
+              "id": "00000000000000000000000000000002"
             },
-            "playedAt": 1798125353620,
-            "title": "Title 1",
-            "sub": "An Artist",
-            "duration": 219.710726
-          },
-          {
-            "seq": 8,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000085"
-            },
-            "playedAt": 1798125353633,
+            "playedAt": 1798256235149,
             "title": "Title 2",
             "sub": "An Artist",
-            "duration": 192.720998
-          },
-          {
-            "seq": 9,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000086"
-            },
-            "playedAt": 1798125353633,
-            "skipped": true,
-            "title": "Title 3",
-            "sub": "An Artist",
-            "duration": 204.857029
-          },
-          {
-            "seq": 10,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000087"
-            },
-            "playedAt": 1798125353692,
-            "title": "Title 4",
-            "sub": "An Artist",
-            "duration": 205.520068
-          },
-          {
-            "seq": 11,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000084"
-            },
-            "playedAt": 1798125353729,
-            "title": "Title 1",
-            "sub": "An Artist",
-            "duration": 219.710726
-          },
-          {
-            "seq": 12,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000085"
-            },
-            "playedAt": 1798125353739,
-            "title": "Title 2",
-            "sub": "An Artist",
-            "duration": 192.720998
-          },
-          {
-            "seq": 13,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000086"
-            },
-            "playedAt": 1798125353739,
-            "skipped": true,
-            "title": "Title 3",
-            "sub": "An Artist",
-            "duration": 204.857029
-          },
-          {
-            "seq": 14,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000087"
-            },
-            "playedAt": 1798125353893,
-            "title": "Title 4",
-            "sub": "An Artist",
-            "duration": 205.520068
-          },
-          {
-            "seq": 15,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000090"
-            },
-            "playedAt": 1798125353939,
-            "title": "Title 6",
-            "sub": "An Artist",
-            "duration": 183.8882769
-          },
-          {
-            "seq": 16,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000085"
-            },
-            "playedAt": 1798125353939,
-            "skipped": true,
-            "title": "Title 2",
-            "sub": "An Artist",
-            "duration": 192.720998
-          },
-          {
-            "seq": 17,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000089"
-            },
-            "playedAt": 1798125353963,
-            "title": "Title 5",
-            "sub": "An Artist",
-            "duration": 232.796213
-          },
-          {
-            "seq": 18,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000084"
-            },
-            "playedAt": 1798125354014,
-            "title": "Title 1",
-            "sub": "An Artist",
-            "duration": 219.710726
-          },
-          {
-            "seq": 19,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000085"
-            },
-            "playedAt": 1798125354030,
-            "title": "Title 2",
-            "sub": "An Artist",
-            "duration": 192.720998
-          },
-          {
-            "seq": 20,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000086"
-            },
-            "playedAt": 1798125354030,
-            "skipped": true,
-            "title": "Title 3",
-            "sub": "An Artist",
-            "duration": 204.857029
-          },
-          {
-            "seq": 21,
-            "queue": "spoken",
-            "ref": {
-              "source": "abs",
-              "id": "10000000-0000-4000-8000-000000000006"
-            },
-            "playedAt": 1798125354090,
-            "title": "Title 7",
-            "sub": "An Artist",
-            "duration": 2790.426122
-          },
-          {
-            "seq": 22,
-            "queue": "spoken",
-            "ref": {
-              "source": "abs",
-              "id": "10000000-0000-4000-8000-000000000007"
-            },
-            "chapter": 0,
-            "playedAt": 1798125354110,
-            "title": "Chapter 8",
-            "sub": "A Book",
-            "duration": 21.0105
-          },
-          {
-            "seq": 23,
-            "queue": "spoken",
-            "ref": {
-              "source": "abs",
-              "id": "10000000-0000-4000-8000-000000000007"
-            },
-            "chapter": 1,
-            "playedAt": 1798125354124,
-            "title": "Chapter 9",
-            "sub": "A Book",
-            "duration": 62.048813
-          },
-          {
-            "seq": 24,
-            "queue": "spoken",
-            "ref": {
-              "source": "abs",
-              "id": "10000000-0000-4000-8000-000000000007"
-            },
-            "chapter": 0,
-            "playedAt": 1798125354317,
-            "title": "Chapter 8",
-            "sub": "A Book",
-            "duration": 21.0105
+            "duration": 211.057823
           }
         ]
       },
       "spoken": {
         "type": "spoken",
+        "position": null,
+        "going": null,
+        "groups": [
+          {
+            "id": "10000000-0000-4000-8000-000000000007",
+            "from": {
+              "kind": "book",
+              "ref": {
+                "source": "abs",
+                "id": "10000000-0000-4000-8000-000000000008"
+              },
+              "title": "Title 12"
+            },
+            "shuffled": false
+          }
+        ],
+        "more": {
+          "user": 0,
+          "context": 0,
+          "line": 0
+        },
+        "digest": null,
+        "rev": 8,
         "current": {
-          "itemId": "00000000-0000-4000-8000-000000000032",
+          "itemId": "10000000-0000-4000-8000-000000000036",
           "ref": {
             "source": "abs",
-            "id": "10000000-0000-4000-8000-000000000007"
+            "id": "10000000-0000-4000-8000-000000000037"
           },
-          "chapter": 0,
-          "title": "Chapter 8",
-          "sub": "A Book",
-          "duration": 21.0105
-        },
-        "position": {
-          "ms": 12000,
-          "takenAt": 1798125357360
+          "title": "Title 26",
+          "sub": "An Artist",
+          "duration": 2790.426122
         },
         "user": [
           {
-            "itemId": "10000000-0000-4000-8000-000000000022",
+            "itemId": "10000000-0000-4000-8000-000000000009",
             "ref": {
               "source": "abs",
-              "id": "10000000-0000-4000-8000-000000000007"
+              "id": "10000000-0000-4000-8000-000000000008"
             },
-            "chapter": 1,
-            "title": "Chapter 9",
-            "sub": "A Book",
-            "duration": 62.048813
-          },
-          {
-            "itemId": "10000000-0000-4000-8000-000000000023",
-            "ref": {
-              "source": "abs",
-              "id": "10000000-0000-4000-8000-000000000007"
-            },
-            "chapter": 2,
-            "title": "Chapter 10",
-            "sub": "A Book",
-            "duration": 40.889689000000004
-          },
-          {
-            "itemId": "10000000-0000-4000-8000-000000000024",
-            "ref": {
-              "source": "abs",
-              "id": "10000000-0000-4000-8000-000000000007"
-            },
-            "chapter": 3,
-            "title": "Chapter 11",
-            "sub": "A Book",
-            "duration": 43.63249999999999
+            "chapter": 0,
+            "group": "10000000-0000-4000-8000-000000000007",
+            "paused": true,
+            "title": "Title 13",
+            "sub": "Title 12",
+            "duration": 21.0105
           }
         ],
         "context": {
+          "group": "10000000-0000-4000-8000-000000000007",
           "from": {
             "kind": "book",
             "ref": {
               "source": "abs",
-              "id": "10000000-0000-4000-8000-000000000007"
-            }
+              "id": "10000000-0000-4000-8000-000000000008"
+            },
+            "title": "Title 12"
           },
-          "items": []
+          "items": [
+            {
+              "itemId": "10000000-0000-4000-8000-000000000010",
+              "ref": {
+                "source": "abs",
+                "id": "10000000-0000-4000-8000-000000000008"
+              },
+              "chapter": 1,
+              "group": "10000000-0000-4000-8000-000000000007",
+              "title": "Title 14",
+              "sub": "Title 12",
+              "duration": 62.048813
+            },
+            {
+              "itemId": "10000000-0000-4000-8000-000000000011",
+              "ref": {
+                "source": "abs",
+                "id": "10000000-0000-4000-8000-000000000008"
+              },
+              "chapter": 2,
+              "group": "10000000-0000-4000-8000-000000000007",
+              "title": "Title 15",
+              "sub": "Title 12",
+              "duration": 40.889689000000004
+            },
+            {
+              "itemId": "10000000-0000-4000-8000-000000000012",
+              "ref": {
+                "source": "abs",
+                "id": "10000000-0000-4000-8000-000000000008"
+              },
+              "chapter": 3,
+              "group": "10000000-0000-4000-8000-000000000007",
+              "title": "Title 16",
+              "sub": "Title 12",
+              "duration": 43.63249999999999
+            }
+          ]
         },
-        "digest": null,
-        "rev": 68,
+        "line": [],
         "autoplay": null,
         "played": [
           {
-            "seq": 5,
+            "seq": 0,
             "queue": "music",
             "ref": {
               "source": "jellyfin",
-              "id": "00000000000000000000000000000090"
+              "id": "00000000000000000000000000000007"
             },
-            "playedAt": 1798125353563,
+            "playedAt": 1798256235020,
+            "title": "Title 9",
+            "sub": "An Artist",
+            "duration": 165.533333
+          },
+          {
+            "seq": 1,
+            "queue": "music",
+            "ref": {
+              "source": "jellyfin",
+              "id": "00000000000000000000000000000008"
+            },
+            "playedAt": 1798256235020,
             "skipped": true,
-            "title": "Title 6",
+            "title": "Title 10",
             "sub": "An Artist",
-            "duration": 183.8882769
+            "duration": 257.333333
           },
           {
-            "seq": 6,
+            "seq": 2,
             "queue": "music",
             "ref": {
               "source": "jellyfin",
-              "id": "00000000000000000000000000000084"
+              "id": "00000000000000000000000000000009"
             },
-            "playedAt": 1798125353580,
-            "title": "Title 1",
+            "playedAt": 1798256235046,
+            "title": "Title 11",
             "sub": "An Artist",
-            "duration": 219.710726
+            "duration": 134.2
           },
           {
-            "seq": 7,
+            "seq": 3,
             "queue": "music",
             "ref": {
               "source": "jellyfin",
-              "id": "00000000000000000000000000000084"
+              "id": "00000000000000000000000000000002"
             },
-            "playedAt": 1798125353620,
-            "title": "Title 1",
-            "sub": "An Artist",
-            "duration": 219.710726
-          },
-          {
-            "seq": 8,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000085"
-            },
-            "playedAt": 1798125353633,
+            "playedAt": 1798256235149,
             "title": "Title 2",
             "sub": "An Artist",
-            "duration": 192.720998
-          },
-          {
-            "seq": 9,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000086"
-            },
-            "playedAt": 1798125353633,
-            "skipped": true,
-            "title": "Title 3",
-            "sub": "An Artist",
-            "duration": 204.857029
-          },
-          {
-            "seq": 10,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000087"
-            },
-            "playedAt": 1798125353692,
-            "title": "Title 4",
-            "sub": "An Artist",
-            "duration": 205.520068
-          },
-          {
-            "seq": 11,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000084"
-            },
-            "playedAt": 1798125353729,
-            "title": "Title 1",
-            "sub": "An Artist",
-            "duration": 219.710726
-          },
-          {
-            "seq": 12,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000085"
-            },
-            "playedAt": 1798125353739,
-            "title": "Title 2",
-            "sub": "An Artist",
-            "duration": 192.720998
-          },
-          {
-            "seq": 13,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000086"
-            },
-            "playedAt": 1798125353739,
-            "skipped": true,
-            "title": "Title 3",
-            "sub": "An Artist",
-            "duration": 204.857029
-          },
-          {
-            "seq": 14,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000087"
-            },
-            "playedAt": 1798125353893,
-            "title": "Title 4",
-            "sub": "An Artist",
-            "duration": 205.520068
-          },
-          {
-            "seq": 15,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000090"
-            },
-            "playedAt": 1798125353939,
-            "title": "Title 6",
-            "sub": "An Artist",
-            "duration": 183.8882769
-          },
-          {
-            "seq": 16,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000085"
-            },
-            "playedAt": 1798125353939,
-            "skipped": true,
-            "title": "Title 2",
-            "sub": "An Artist",
-            "duration": 192.720998
-          },
-          {
-            "seq": 17,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000089"
-            },
-            "playedAt": 1798125353963,
-            "title": "Title 5",
-            "sub": "An Artist",
-            "duration": 232.796213
-          },
-          {
-            "seq": 18,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000084"
-            },
-            "playedAt": 1798125354014,
-            "title": "Title 1",
-            "sub": "An Artist",
-            "duration": 219.710726
-          },
-          {
-            "seq": 19,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000085"
-            },
-            "playedAt": 1798125354030,
-            "title": "Title 2",
-            "sub": "An Artist",
-            "duration": 192.720998
-          },
-          {
-            "seq": 20,
-            "queue": "music",
-            "ref": {
-              "source": "jellyfin",
-              "id": "00000000000000000000000000000086"
-            },
-            "playedAt": 1798125354030,
-            "skipped": true,
-            "title": "Title 3",
-            "sub": "An Artist",
-            "duration": 204.857029
-          },
-          {
-            "seq": 21,
-            "queue": "spoken",
-            "ref": {
-              "source": "abs",
-              "id": "10000000-0000-4000-8000-000000000006"
-            },
-            "playedAt": 1798125354090,
-            "title": "Title 7",
-            "sub": "An Artist",
-            "duration": 2790.426122
-          },
-          {
-            "seq": 22,
-            "queue": "spoken",
-            "ref": {
-              "source": "abs",
-              "id": "10000000-0000-4000-8000-000000000007"
-            },
-            "chapter": 0,
-            "playedAt": 1798125354110,
-            "title": "Chapter 8",
-            "sub": "A Book",
-            "duration": 21.0105
-          },
-          {
-            "seq": 23,
-            "queue": "spoken",
-            "ref": {
-              "source": "abs",
-              "id": "10000000-0000-4000-8000-000000000007"
-            },
-            "chapter": 1,
-            "playedAt": 1798125354124,
-            "title": "Chapter 9",
-            "sub": "A Book",
-            "duration": 62.048813
-          },
-          {
-            "seq": 24,
-            "queue": "spoken",
-            "ref": {
-              "source": "abs",
-              "id": "10000000-0000-4000-8000-000000000007"
-            },
-            "chapter": 0,
-            "playedAt": 1798125354317,
-            "title": "Chapter 8",
-            "sub": "A Book",
-            "duration": 21.0105
+            "duration": 211.057823
           }
         ]
       }
     },
     "currents": {
-      "music": null,
-      "spoken": {
-        "itemId": "00000000-0000-4000-8000-000000000032",
+      "music": {
+        "itemId": "10000000-0000-4000-8000-000000000004",
         "ref": {
-          "source": "abs",
-          "id": "10000000-0000-4000-8000-000000000007"
+          "source": "jellyfin",
+          "id": "00000000000000000000000000000003"
         },
-        "chapter": 0,
-        "title": "Chapter 8",
-        "sub": "A Book",
-        "duration": 21.0105,
-        "queue": "spoken",
-        "art": "/api/media/abs:10000000-0000-4000-8000-000000000007/art",
+        "title": "Title 4",
+        "sub": "An Artist",
+        "duration": 219.173333,
+        "queue": "music",
+        "art": "/api/media/jellyfin:00000000000000000000000000000010/art",
         "autoplay": false,
-        "startAt": 12,
-        "endAt": 21.0105,
+        "startAt": 5,
         "tracks": [
           {
-            "url": "/api/media/abs:10000000-0000-4000-8000-000000000007/tracks/0",
+            "url": "/api/media/jellyfin:00000000000000000000000000000003/tracks/0",
+            "mime": "audio/flac",
+            "duration": 219.173333,
+            "offset": 0
+          }
+        ]
+      },
+      "spoken": {
+        "itemId": "10000000-0000-4000-8000-000000000036",
+        "ref": {
+          "source": "abs",
+          "id": "10000000-0000-4000-8000-000000000037"
+        },
+        "title": "Title 26",
+        "sub": "An Artist",
+        "duration": 2790.426122,
+        "queue": "spoken",
+        "art": "/api/media/abs:10000000-0000-4000-8000-000000000038/art",
+        "autoplay": false,
+        "startAt": 0,
+        "tracks": [
+          {
+            "url": "/api/media/abs:10000000-0000-4000-8000-000000000037/tracks/0",
             "mime": "audio/mpeg",
-            "duration": 21.0105,
+            "duration": 2790.426122,
             "offset": 0
           }
         ]
@@ -671,310 +495,102 @@
     },
     "upcoming": [
       {
-        "itemId": "10000000-0000-4000-8000-000000000002",
+        "itemId": "10000000-0000-4000-8000-000000000009",
         "ref": {
-          "source": "jellyfin",
-          "id": "00000000000000000000000000000084"
+          "source": "abs",
+          "id": "10000000-0000-4000-8000-000000000008"
         },
-        "title": "Title 1",
-        "sub": "An Artist",
-        "duration": 219.710726,
-        "queue": "music",
-        "art": "/api/media/jellyfin:00000000000000000000000000000088/art",
+        "chapter": 0,
+        "group": "10000000-0000-4000-8000-000000000007",
+        "title": "Title 13",
+        "sub": "Title 12",
+        "duration": 21.0105,
+        "queue": "spoken",
+        "art": "/api/media/abs:10000000-0000-4000-8000-000000000008/art",
         "autoplay": false,
-        "startAt": 0,
+        "startAt": 1,
+        "endAt": 21.0105,
         "tracks": [
           {
-            "url": "/api/media/jellyfin:00000000000000000000000000000084/tracks/0",
-            "mime": "audio/flac",
-            "duration": 219.710726,
+            "url": "/api/media/abs:10000000-0000-4000-8000-000000000008/tracks/0",
+            "mime": "audio/mpeg",
+            "duration": 21.0105,
             "offset": 0
           }
         ]
       },
       {
-        "itemId": "10000000-0000-4000-8000-000000000003",
+        "itemId": "10000000-0000-4000-8000-000000000010",
         "ref": {
-          "source": "jellyfin",
-          "id": "00000000000000000000000000000085"
+          "source": "abs",
+          "id": "10000000-0000-4000-8000-000000000008"
         },
-        "title": "Title 2",
-        "sub": "An Artist",
-        "duration": 192.720998,
-        "queue": "music",
-        "art": "/api/media/jellyfin:00000000000000000000000000000088/art",
+        "chapter": 1,
+        "group": "10000000-0000-4000-8000-000000000007",
+        "title": "Title 14",
+        "sub": "Title 12",
+        "duration": 62.048813,
+        "queue": "spoken",
+        "art": "/api/media/abs:10000000-0000-4000-8000-000000000008/art",
         "autoplay": false,
-        "startAt": 0,
+        "startAt": 21.0105,
+        "endAt": 83.059313,
         "tracks": [
           {
-            "url": "/api/media/jellyfin:00000000000000000000000000000085/tracks/0",
-            "mime": "audio/flac",
-            "duration": 192.720998,
-            "offset": 0
+            "url": "/api/media/abs:10000000-0000-4000-8000-000000000008/tracks/1",
+            "mime": "audio/mpeg",
+            "duration": 62.048813,
+            "offset": 21.0105
           }
         ]
       },
       {
-        "itemId": "10000000-0000-4000-8000-000000000004",
+        "itemId": "10000000-0000-4000-8000-000000000011",
         "ref": {
-          "source": "jellyfin",
-          "id": "00000000000000000000000000000086"
+          "source": "abs",
+          "id": "10000000-0000-4000-8000-000000000008"
         },
-        "title": "Title 3",
-        "sub": "An Artist",
-        "duration": 204.857029,
-        "queue": "music",
-        "art": "/api/media/jellyfin:00000000000000000000000000000088/art",
+        "chapter": 2,
+        "group": "10000000-0000-4000-8000-000000000007",
+        "title": "Title 15",
+        "sub": "Title 12",
+        "duration": 40.889689000000004,
+        "queue": "spoken",
+        "art": "/api/media/abs:10000000-0000-4000-8000-000000000008/art",
         "autoplay": false,
-        "startAt": 0,
+        "startAt": 83.059313,
+        "endAt": 123.94900200000001,
         "tracks": [
           {
-            "url": "/api/media/jellyfin:00000000000000000000000000000086/tracks/0",
-            "mime": "audio/flac",
-            "duration": 204.857029,
-            "offset": 0
-          }
-        ]
-      },
-      {
-        "itemId": "10000000-0000-4000-8000-000000000005",
-        "ref": {
-          "source": "jellyfin",
-          "id": "00000000000000000000000000000087"
-        },
-        "title": "Title 4",
-        "sub": "An Artist",
-        "duration": 205.520068,
-        "queue": "music",
-        "art": "/api/media/jellyfin:00000000000000000000000000000088/art",
-        "autoplay": false,
-        "startAt": 0,
-        "tracks": [
-          {
-            "url": "/api/media/jellyfin:00000000000000000000000000000087/tracks/0",
-            "mime": "audio/flac",
-            "duration": 205.520068,
-            "offset": 0
+            "url": "/api/media/abs:10000000-0000-4000-8000-000000000008/tracks/2",
+            "mime": "audio/mpeg",
+            "duration": 40.889689,
+            "offset": 83.059313
           }
         ]
       },
       {
         "itemId": "10000000-0000-4000-8000-000000000012",
         "ref": {
-          "source": "jellyfin",
-          "id": "00000000000000000000000000000089"
+          "source": "abs",
+          "id": "10000000-0000-4000-8000-000000000008"
         },
-        "title": "Title 5",
-        "sub": "An Artist",
-        "duration": 232.796213,
-        "queue": "music",
-        "art": "/api/media/jellyfin:00000000000000000000000000000088/art",
-        "autoplay": true,
-        "startAt": 0,
-        "tracks": [
-          {
-            "url": "/api/media/jellyfin:00000000000000000000000000000089/tracks/0",
-            "mime": "audio/flac",
-            "duration": 232.796213,
-            "offset": 0
-          }
-        ]
-      },
-      {
-        "itemId": "10000000-0000-4000-8000-000000000013",
-        "ref": {
-          "source": "jellyfin",
-          "id": "00000000000000000000000000000090"
-        },
-        "title": "Title 6",
-        "sub": "An Artist",
-        "duration": 183.8882769,
-        "queue": "music",
-        "art": "/api/media/jellyfin:00000000000000000000000000000088/art",
-        "autoplay": true,
-        "startAt": 0,
-        "tracks": [
-          {
-            "url": "/api/media/jellyfin:00000000000000000000000000000090/tracks/0",
-            "mime": "audio/flac",
-            "duration": 183.8882769,
-            "offset": 0
-          }
-        ]
-      },
-      {
-        "itemId": "10000000-0000-4000-8000-000000000014",
-        "ref": {
-          "source": "jellyfin",
-          "id": "00000000000000000000000000000091"
-        },
-        "title": "Title 13",
-        "sub": "An Artist",
-        "duration": 184.841111,
-        "queue": "music",
-        "art": "/api/media/jellyfin:00000000000000000000000000000088/art",
-        "autoplay": true,
-        "startAt": 0,
-        "tracks": [
-          {
-            "url": "/api/media/jellyfin:00000000000000000000000000000091/tracks/0",
-            "mime": "audio/flac",
-            "duration": 184.841111,
-            "offset": 0
-          }
-        ]
-      },
-      {
-        "itemId": "10000000-0000-4000-8000-000000000015",
-        "ref": {
-          "source": "jellyfin",
-          "id": "00000000000000000000000000000092"
-        },
-        "title": "Title 14",
-        "sub": "An Artist",
-        "duration": 222.578073,
-        "queue": "music",
-        "art": "/api/media/jellyfin:00000000000000000000000000000088/art",
-        "autoplay": true,
-        "startAt": 0,
-        "tracks": [
-          {
-            "url": "/api/media/jellyfin:00000000000000000000000000000092/tracks/0",
-            "mime": "audio/flac",
-            "duration": 222.578073,
-            "offset": 0
-          }
-        ]
-      },
-      {
-        "itemId": "10000000-0000-4000-8000-000000000016",
-        "ref": {
-          "source": "jellyfin",
-          "id": "00000000000000000000000000000093"
-        },
-        "title": "Title 15",
-        "sub": "An Artist",
-        "duration": 187.130068,
-        "queue": "music",
-        "art": "/api/media/jellyfin:00000000000000000000000000000088/art",
-        "autoplay": true,
-        "startAt": 0,
-        "tracks": [
-          {
-            "url": "/api/media/jellyfin:00000000000000000000000000000093/tracks/0",
-            "mime": "audio/flac",
-            "duration": 187.130068,
-            "offset": 0
-          }
-        ]
-      },
-      {
-        "itemId": "10000000-0000-4000-8000-000000000017",
-        "ref": {
-          "source": "jellyfin",
-          "id": "00000000000000000000000000000094"
-        },
+        "chapter": 3,
+        "group": "10000000-0000-4000-8000-000000000007",
         "title": "Title 16",
-        "sub": "An Artist",
-        "duration": 222.650748,
-        "queue": "music",
-        "art": "/api/media/jellyfin:00000000000000000000000000000088/art",
-        "autoplay": true,
-        "startAt": 0,
+        "sub": "Title 12",
+        "duration": 43.63249999999999,
+        "queue": "spoken",
+        "art": "/api/media/abs:10000000-0000-4000-8000-000000000008/art",
+        "autoplay": false,
+        "startAt": 123.94900200000001,
+        "endAt": 167.581502,
         "tracks": [
           {
-            "url": "/api/media/jellyfin:00000000000000000000000000000094/tracks/0",
-            "mime": "audio/flac",
-            "duration": 222.650748,
-            "offset": 0
-          }
-        ]
-      },
-      {
-        "itemId": "10000000-0000-4000-8000-000000000018",
-        "ref": {
-          "source": "jellyfin",
-          "id": "00000000000000000000000000000095"
-        },
-        "title": "Title 17",
-        "sub": "An Artist",
-        "duration": 258.034739,
-        "queue": "music",
-        "art": "/api/media/jellyfin:00000000000000000000000000000088/art",
-        "autoplay": true,
-        "startAt": 0,
-        "tracks": [
-          {
-            "url": "/api/media/jellyfin:00000000000000000000000000000095/tracks/0",
-            "mime": "audio/flac",
-            "duration": 258.034739,
-            "offset": 0
-          }
-        ]
-      },
-      {
-        "itemId": "10000000-0000-4000-8000-000000000019",
-        "ref": {
-          "source": "jellyfin",
-          "id": "00000000000000000000000000000096"
-        },
-        "title": "Title 18",
-        "sub": "An Artist",
-        "duration": 211.057823,
-        "queue": "music",
-        "art": "/api/media/jellyfin:00000000000000000000000000000088/art",
-        "autoplay": true,
-        "startAt": 0,
-        "tracks": [
-          {
-            "url": "/api/media/jellyfin:00000000000000000000000000000096/tracks/0",
-            "mime": "audio/flac",
-            "duration": 211.057823,
-            "offset": 0
-          }
-        ]
-      },
-      {
-        "itemId": "10000000-0000-4000-8000-000000000020",
-        "ref": {
-          "source": "jellyfin",
-          "id": "00000000000000000000000000000097"
-        },
-        "title": "Title 19",
-        "sub": "An Artist",
-        "duration": 198.089478,
-        "queue": "music",
-        "art": "/api/media/jellyfin:00000000000000000000000000000088/art",
-        "autoplay": true,
-        "startAt": 0,
-        "tracks": [
-          {
-            "url": "/api/media/jellyfin:00000000000000000000000000000097/tracks/0",
-            "mime": "audio/flac",
-            "duration": 198.089478,
-            "offset": 0
-          }
-        ]
-      },
-      {
-        "itemId": "10000000-0000-4000-8000-000000000021",
-        "ref": {
-          "source": "jellyfin",
-          "id": "00000000000000000000000000000098"
-        },
-        "title": "Title 20",
-        "sub": "An Artist",
-        "duration": 224.5839,
-        "queue": "music",
-        "art": "/api/media/jellyfin:00000000000000000000000000000088/art",
-        "autoplay": true,
-        "startAt": 0,
-        "tracks": [
-          {
-            "url": "/api/media/jellyfin:00000000000000000000000000000098/tracks/0",
-            "mime": "audio/flac",
-            "duration": 224.5839,
-            "offset": 0
+            "url": "/api/media/abs:10000000-0000-4000-8000-000000000008/tracks/3",
+            "mime": "audio/mpeg",
+            "duration": 43.6325,
+            "offset": 123.94900200000001
           }
         ]
       }
@@ -982,56 +598,52 @@
   },
   "results": [
     {
-      "id": "00000000-0000-4000-8000-000000000175",
+      "id": "10000000-0000-4000-8000-000000000039",
       "outcome": "repeated"
     },
     {
-      "id": "00000000-0000-4000-8000-000000000176",
+      "id": "10000000-0000-4000-8000-000000000023",
+      "outcome": "repeated",
+      "entries": []
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000040",
       "outcome": "repeated",
       "entries": [
-        {
-          "itemId": "10000000-0000-4000-8000-000000000023",
-          "ref": {
-            "source": "abs",
-            "id": "10000000-0000-4000-8000-000000000007"
-          },
-          "chapter": 2
-        },
         {
           "itemId": "10000000-0000-4000-8000-000000000024",
           "ref": {
-            "source": "abs",
-            "id": "10000000-0000-4000-8000-000000000007"
-          },
-          "chapter": 3
-        }
-      ]
-    },
-    {
-      "id": "00000000-0000-4000-8000-000000000177",
-      "outcome": "repeated",
-      "entries": [
-        {
-          "itemId": "00000000-0000-4000-8000-000000000031",
-          "ref": {
             "source": "jellyfin",
-            "id": "00000000000000000000000000000084"
+            "id": "00000000000000000000000000000020"
           }
         }
       ]
     },
     {
-      "id": "00000000-0000-4000-8000-000000000182",
+      "id": "10000000-0000-4000-8000-000000000041",
       "outcome": "dropped",
       "reason": "gone"
     },
     {
-      "id": "00000000-0000-4000-8000-000000000183",
+      "id": "10000000-0000-4000-8000-000000000042",
       "outcome": "applied",
       "reason": "superseded"
     },
     {
-      "id": "00000000-0000-4000-8000-000000000184",
+      "id": "10000000-0000-4000-8000-000000000043",
+      "outcome": "applied",
+      "entries": [
+        {
+          "itemId": "10000000-0000-4000-8000-000000000036",
+          "ref": {
+            "source": "abs",
+            "id": "10000000-0000-4000-8000-000000000037"
+          }
+        }
+      ]
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000044",
       "outcome": "applied"
     }
   ]

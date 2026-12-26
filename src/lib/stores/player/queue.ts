@@ -5,7 +5,7 @@ import {
     queue, queueIndex, userQueueCount,
     shuffle, shuffledIndices, shuffledIndex,
     repeat, currentTime, duration,
-    playbackContext, pluginEvents
+    playbackContext, pluginEvents, type PlaybackContext
 } from './stores';
 import type { Track } from '$lib/api/tauri';
 import { ownsQueue, queueOwner } from '$lib/auralis/owner';
@@ -81,8 +81,9 @@ export function _advanceQueueIndex(dry = false): number | null {
 
 // ─── Queue mutations ──────────────────────────────────────────────────────────
 
-export function addToQueue(tracks: Track[]): void {
-    if (ownsQueue()) return queueOwner.addToQueue(tracks);
+/** `context` is the album or playlist that `tracks` are the whole of. */
+export function addToQueue(tracks: Track[], context?: PlaybackContext): void {
+    if (ownsQueue()) return queueOwner.addToQueue(tracks, context);
     tracks.forEach(t => {
         if (typeof t.id !== 'number' || isNaN(t.id)) {
             const key = t.external_id || t.path || (t as any)?.stream_url || t.title || String(Date.now() + Math.random());
