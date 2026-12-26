@@ -22,6 +22,7 @@ import {
     updateMediaSessionMetadata, updateMediaSessionPlaybackState, updateMediaSessionPosition, updateSmtcMetadata,
     updateSmtcPlaybackState,
 } from '$lib/stores/player/media-session';
+import { shuffleArray } from '$lib/stores/player/queue';
 import { _scrobblePrev, adoptPlayback, broadcastState, syncPlayerQueue } from '$lib/stores/player/playback';
 import { _startReckoning, _stopReckoning } from '$lib/stores/player/reckoning';
 import { speeds } from '$lib/stores/player/speed';
@@ -38,7 +39,7 @@ import { aside, bringOwnBack, dropFromAside, dropFromOwn, dropOwnAside, hold, ow
 import { chapterEnd, opening, queueOwned, registerQueueOwner, snapshot as onPage, whole, type QueueOwner } from './owner';
 import { coverPath, isCover, trackPath } from './paths';
 import {
-    handedOver, handOver, libraryTracks, onSnapshot, onTaken, ownPlays, readSnapshot, sayOnline, setAside, setElsewhere, setLoudness, setOutOfSight,
+    handedOver, handOver, libraryTracks, onGivesUp, onSnapshot, onTaken, ownPlays, readSnapshot, sayOnline, setAside, setElsewhere, setLoudness, setOutOfSight,
     setSpeeds, tap, type Handed, type Page, type Repeat, type Row, type Snapshot, type Song, type Tap,
 } from './player';
 import { songTrack } from './provider';
@@ -200,6 +201,32 @@ function lend(start: () => unknown): Promise<void> {
         repeat.set('none');
         isOwn();
     }, { plays: true, does: start });
+}
+
+/** Has Audion's own queue play what Auralis's player gave up, as far as it is on this device. */
+async function playWithout(asked: Tap): Promise<void> {
+    const [songs, from] = asked.type === 'playList' ? [asked.songs, asked.from] : asked.type === 'playNow' ? [[asked.song], 0] : [[], 0];
+    const keys = songs.map((song) => refKey(song.ref));
+    const found = keys.length > 0 ? await libraryTracks([...new Set(keys)]) : [];
+    const here = new Map(found.filter((track) => track.local_src).map((track) => [track.external_id!, track]));
+    const start = here.get(keys[from]);
+    if (!start) {
+        opening.set(null);
+        return addToast('Can’t reach Auralis to play that', 'error');
+    }
+    const tracks = keys.flatMap((key) => here.get(key) ?? []);
+    const at = keys.slice(0, from).filter((key) => here.has(key)).length;
+    const mixed = asked.type === 'playList' && asked.shuffle === true;
+    kept = null;
+    await lend(() => {
+        hold({
+            queue: tracks, queueIndex: at, userQueueCount: 0, shuffle: mixed, shuffledIndex: 0,
+            shuffledIndices: mixed ? [at, ...shuffleArray(tracks.map((_, i) => i).filter((i) => i !== at))] : [],
+            repeat: 'none', playbackContext: get(playbackContext), currentTime: 0,
+        });
+        void syncPlayerQueue();
+        return playTrack(start);
+    });
 }
 
 /** Auralis's queue as Audion's own, without what Autoplay picked. */
@@ -845,6 +872,7 @@ export async function initAuralisQueue(): Promise<void> {
         dropOwnAside();
         takeBack();
     });
+    void onGivesUp((tap) => void playWithout(tap).catch((e) => console.error('[Auralis] What was given up did not play:', e)));
     let wasOnline = true;
     if (!isAndroid()) isOnline.subscribe((on) => {
         if (on && !wasOnline) void sayOnline().catch((e) => console.warn('[Auralis] The network’s return was not passed on:', e));

@@ -179,6 +179,9 @@ Steps 8 and 10 wait for a yes.
   with no network, when an error or another's page comes in the place of its answer, and when it takes over 15 seconds.
 - **A song that is not on the phone is passed over and stays queued,** in its order. One that the network broke off plays
   again, from its start, right after the one that took its place. One that is tapped is tried even so.
+- **Before the first answer there is no queue to play from,** as right after signing in. A song or a list that is tapped then
+  plays from Audion's queue once the server turns out to be away, after 10 seconds at most, as far as it is on the phone.
+  That one has the engine until the next tap, also when the server is back.
 - **With nothing left, a random download plays,** or a song of the cache. With Autoplay for music off, with Repeat all on, or
   with no such song it pauses and the page says why.
 - **A book or an episode plays as far as its file was loaded,** then stops with its place kept, and music does not take over.

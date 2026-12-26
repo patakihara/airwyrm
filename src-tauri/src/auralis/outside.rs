@@ -496,6 +496,10 @@ impl Outside for Here {
         let _ = self.me.app.emit("auralis-queue-taken", ());
     }
 
+    fn give_up(&self, tap: Tap) {
+        let _ = self.me.app.emit("auralis-queue-gives-up", tap);
+    }
+
     fn heard(&self, play: Play, over: bool) {
         let _ = self.me.plays.send(if over { Told::Over(play) } else { Told::Playing(play) });
     }

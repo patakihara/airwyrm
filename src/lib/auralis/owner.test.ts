@@ -284,6 +284,7 @@ describe('while Auralis has the queue', () => {
         expect(get(player.queue)).toEqual(list);
         expect(get(player.currentTrack)).toEqual(list[0]);
         queueOwned.set(false);
+        player.currentTrack.set(null);
         initializeFromPersistedState();
         expect(get(player.queue)).toEqual([track(8)]);
     });
