@@ -1,7 +1,7 @@
 /** Auralis's queue as a whole, on the emulator: `node try/queue.mjs music|away|spoken|update`. */
 import {
   tab,
-  PART, adb, again, agree, api, begin, click, closeAll, counts, dialog, end, found, js, key, log, makeList, menuItem, nameOf, network,
+  PART, adb, again, agree, api, begin, clear, click, closeAll, counts, dialog, end, found, js, key, log, makeList, menuItem, nameOf, network,
   openAlbum, openList, openPlayer, openQueue, openSpoken, pausePage, phone, plays, ref, refs, result, resumePage, rowMenu, same, scene, screen,
   search, server, session, setSwitch, settings, shot, signIn, since, snapshot, start, stop, text, toasts, tracksOf, unsent, until,
   wait, waiting,
@@ -76,7 +76,9 @@ async function music() {
     await wait(1500);
     const { history, home, jellyfin } = since(before);
     const ids = (await tracksOf(refs().album)).map((t) => t.ref.id);
-    result('two songs heard to the end are in the history once each', same(history.map((h) => h.id), ids.slice(0, 2)) && history.every((h) => !h.skipped), history.map((h) => [ids.indexOf(h.id), h.skipped]));
+    // What played before the album is in it too.
+    const heard = history.filter((h) => ids.includes(h.id));
+    result('two songs heard to the end are in the history once each', same(heard.map((h) => h.id), ids.slice(0, 2)) && heard.every((h) => !h.skipped), history.map((h) => [ids.indexOf(h.id), h.skipped]));
     result('and for Home once each', [0, 1].every((i) => home.filter((h) => h.id === `jellyfin:${ids[i]}` && !h.skipped && h.planned).length === 1), home.map((h) => [ids.indexOf(h.id.slice(9)), h.played_ms, h.skipped, h.planned]));
     result('and told to Jellyfin once each', [0, 1, 2].every((i) => jellyfin.filter((c) => c.id === ids[i]).length === 1), jellyfin.map((c) => ids.indexOf(c.id)));
     key('play');
@@ -100,6 +102,7 @@ async function music() {
 
   for (const style of ['youtube', 'spotify', 'auralis']) await scene(style, `Play Next and Play Last in the style ${style}`, async () => {
     await settings({ queueStyle: style });
+    await clear();
     await again();
     await openAlbum(ALBUM);
     await click('.track-row', album[0]);
@@ -118,9 +121,9 @@ async function music() {
     await agree(`${style}: after both`);
     const s = await server();
     const rest = album.slice(1);
-    const expected = { youtube: [next, later, ...rest, last], spotify: [next, later, last, ...rest], auralis: [next, later, ...rest, last] }[style];
+    const expected = { youtube: [later, next, ...rest, last], spotify: [later, next, last, ...rest], auralis: [next, later, ...rest, last] }[style];
     const now = await mine();
-    // The first songs may have gone by meanwhile.
+    // The styles of YouTube Music and Spotify have the newest first. The first songs may have gone by meanwhile.
     const from = expected.indexOf(now[0]);
     result(`${style}: they stand where the style has them`, s.style === style && from >= 0 && same(now, expected.slice(from)), { now: now.slice(0, 5), last: now.at(-1), user: s.music.user.slice(0, 4), context: s.music.context.slice(0, 2), line: s.music.line });
     await openQueue();
@@ -137,23 +140,32 @@ async function music() {
 
   await scene('whole', 'a whole playlist put next and last in the style auralis', async () => {
     await settings({ queueStyle: 'auralis' });
+    await clear();
     await openAlbum(ALBUM);
     await click('.track-row', album[9]);
     await plays('the album from its tenth', album[9]);
     await openList('Road songs');
-    await click('.playlist-detail button, .mobile-action-left button', 'More', { after: 900 });
+    await click('.mobile-action-left button', 'More', { after: 900 });
     shot('playlist menu');
     await menuItem('Play Next');
     log('said', await toasts());
     await agree('a playlist put next');
+    const list = songs.slice(0, 7).map((s) => s.title);
     const now = await mine();
-    log('comes', now);
+    result('the list follows the rest of the album', same(now, [...album.slice(album.indexOf(now[0])), ...list]), now);
+    await openList('Road songs');
+    await click('.mobile-action-left button', 'More', { after: 900 });
+    await menuItem('Play Last');
+    log('said', await toasts());
+    await agree('a playlist put last');
+    result('and once more at the end', same((await mine()).slice(-14), [...list, ...list]), await mine());
     await openQueue();
-    shot('playlist put next, queue');
+    shot('playlist put next and last, queue');
   });
 
   await scene('queue', 'the queue page: a jump, a removal, shuffle and Clear', async () => {
     await settings({ queueStyle: 'auralis' });
+    await clear();
     await openAlbum(ALBUM);
     await click('.track-row', album[0]);
     await plays('the album again', album[0]);
@@ -191,6 +203,9 @@ async function music() {
     shot('cleared');
   });
 }
+
+/** Which of the album's songs the library has as files, known as Auralis's still. */
+const onPhone = () => js(`return (await inv('get_tracks_paginated',{limit:500,offset:0})).filter(t=>t.local_src&&t.external_id?.startsWith('jellyfin:')).map(t=>t.title)`);
 
 async function away() {
   await begins();
@@ -247,7 +262,9 @@ async function away() {
     await settings({ queueStyle: 'auralis' });
     await openAlbum(ALBUM);
     await click('.mobile-icon-action', 'Download', { after: 500 });
-    await until('the album is on the phone', async () => [await js(`return !!document.querySelector('.mobile-icon-action.downloaded')`), ''], 90000);
+    await until('the album is on the phone', async () => { const saved = await onPhone(); return [saved.length === album.length, saved.length]; }, 90000);
+    const twice = await js(`const all=(await inv('get_tracks_paginated',{limit:500,offset:0})).map(t=>t.title);return all.filter((t,i)=>all.indexOf(t)!==i&&${JSON.stringify(album)}.includes(t))`);
+    result('and each song is there once', twice.length === 0, twice);
     shot('downloaded');
     await click('.track-row', album[0]);
     await plays('offline: the album begins', album[0]);
@@ -291,10 +308,13 @@ async function away() {
 
   await scene('mixed', 'without a network, songs in between that are not on the phone', async () => {
     const library = await tracksOf(refs().album);
-    const [far, beyond] = [songs[6], songs[5]];
+    // One that has not been heard yet: what was streamed once may be in the app's cache.
+    const beyond = songs[7];
     await makeList('Mixed songs', [library[9].ref, library[10].ref, beyond.ref, library[11].ref, library[12].ref]);
     await again();
     await wait(8000);
+    result('after a start the album is on the phone still', (await onPhone()).length === album.length, (await onPhone()).length);
+    await clear();
     await openList('Mixed songs');
     await fab();
     await plays('mixed: the list begins', album[9]);
@@ -311,7 +331,6 @@ async function away() {
     await until('mixed: all is told', () => { const waits = unsent(); return [waits.length === 0, waits]; }, 90000);
     await agree('mixed: back online');
     result('and the server has it to come', waiting((await server()).music).includes(beyond.title), waiting((await server()).music));
-    log('not used', far.title);
   });
 
   await scene('reopened', 'opened without a network', async () => {
@@ -373,7 +392,11 @@ async function spoken() {
   });
 
   const { chapters } = book;
-  const play = async () => { await openSpoken('Audiobooks', book.title); await click('.page .fab', '', { after: 500 }); };
+  const play = async () => {
+    await openSpoken('Audiobooks', book.title);
+    // The button pauses a book that plays.
+    if (!(phone().state === 'PLAYING' && phone().title.startsWith(book.title))) await click('.page .fab', '', { after: 500 });
+  };
   const seek = (to) => js(`return inv('auralis_queue',{tap:{type:'seek',to:${to}}})`);
   const chapterIs = (what, i, within = 30000) => until(what, async () => { const [now, s, p] = [await snapshot(), await server(), phone()]; return [now.currents.spoken?.chapter === i && s.spoken.now?.endsWith(`#${i}`) && now.playing && p.state === 'PLAYING' && p.title.startsWith(book.title), { phone: nameOf(now.currents.spoken), at: now.position, server: s.spoken.now, android: p }]; }, within);
   await scene('book', 'a book of several files and chapters', async () => {
@@ -435,11 +458,12 @@ async function spoken() {
     await chapterIs('in the fourth chapter', 3);
     await wait(4000);
     const at = phone().at;
+    const was = (await server()).spoken;
     await openSpoken('Podcasts', show.title);
     await click('.page .go', two);
     await plays('the episode at once', two, { queue: 'spoken' });
     const s = await server();
-    log('server', s.spoken);
+    log('before', was, 'after', s.spoken);
     await openQueue();
     shot('the book behind the episode');
     log('queue page', await js(`return document.querySelector('.queue-panel')?.innerText.replace(/\\n+/g,' | ').slice(0,500)`));

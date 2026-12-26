@@ -196,8 +196,10 @@ export function end() {
 }
 
 // ── What a person does ──
+/** In the page: goes down the list, which draws only the rows near what is seen. */
+const DOWN = `{const first=[...document.querySelectorAll('.track-row')].find(seen);let p=first?.parentElement;while(p&&!(p.scrollHeight>p.clientHeight+50&&/auto|scroll/.test(getComputedStyle(p).overflowY)))p=p.parentElement;if(first&&i>3)p?.scrollBy(0,500)}`;
 export async function click(sel, has = '', { exact = false, after = 1200, nth = 0 } = {}) {
-  const got = await js(`let e;for(let i=0;i<20&&!e;i++){e=[...document.querySelectorAll(${JSON.stringify(sel)})].filter(e=>seen(e)&&(${exact}?[e.textContent.trim(),e.getAttribute('aria-label')].includes(${JSON.stringify(has)}):(e.textContent+' '+(e.getAttribute('aria-label')??'')).includes(${JSON.stringify(has)})))[${nth}];if(!e)await wait(300)}if(!e)return false;e.scrollIntoView({block:'center'});await wait(350);e.click();await wait(${after});return true`);
+  const got = await js(`let e;for(let i=0;i<20&&!e;i++){e=[...document.querySelectorAll(${JSON.stringify(sel)})].filter(e=>seen(e)&&(${exact}?[e.textContent.trim(),e.getAttribute('aria-label')].includes(${JSON.stringify(has)}):(e.textContent+' '+(e.getAttribute('aria-label')??'')).includes(${JSON.stringify(has)})))[${nth}];if(!e){${sel.includes('.track-row')?DOWN:''}await wait(300)}}if(!e)return false;e.scrollIntoView({block:'center'});await wait(350);e.click();await wait(${after});return true`);
   if (!got) throw new Error(`not found: ${sel} ${has}`);
 }
 export const tab = (name) => click('nav.bottom-nav button', name);
@@ -216,7 +218,7 @@ export const openList = async (name) => { await closeAll(); await tab('Library')
 export const openSpoken = async (kind, name) => { await closeAll(); await tab('Library'); await sub(kind); await click('.media-card', name, { after: 3000 }); };
 export const menuItem = (label) => click('.context-menu .menu-item', label, { after: 1500 });
 /** The row's menu, by a long press as Android tells the page of one. */
-export const rowMenu = async (sel, has) => { const ok = await js(`let e;for(let i=0;i<20&&!e;i++){e=[...document.querySelectorAll(${JSON.stringify(sel)})].find(e=>seen(e)&&e.textContent.includes(${JSON.stringify(has)}));if(!e)await wait(300)}if(!e)return false;e.scrollIntoView({block:'center'});await wait(400);const r=e.getBoundingClientRect();e.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.x+40,clientY:r.y+20}));await wait(900);return true`); if (!ok) throw new Error(`not found: ${sel} ${has}`); };
+export const rowMenu = async (sel, has) => { const ok = await js(`let e;for(let i=0;i<20&&!e;i++){e=[...document.querySelectorAll(${JSON.stringify(sel)})].find(e=>seen(e)&&e.textContent.includes(${JSON.stringify(has)}));if(!e){${sel.includes('.track-row')?DOWN:''}await wait(300)}}if(!e)return false;e.scrollIntoView({block:'center'});await wait(400);const r=e.getBoundingClientRect();e.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.x+40,clientY:r.y+20}));await wait(900);return true`); if (!ok) throw new Error(`not found: ${sel} ${has}`); };
 export const toasts = () => js(`return [...document.querySelectorAll('.toast')].map(e=>e.innerText.trim())`);
 export async function openPlayer() { await closeAll(); await click('.mobile-mini-player .track-info-group', '', { after: 1500 }); }
 export async function openQueue() { await openPlayer(); await click('.fullscreen-player .mobile-header-btns button', 'Queue', { after: 1800 }); }
@@ -245,6 +247,8 @@ export async function signIn(apk, withQueue) {
   if (withQueue !== undefined) setSwitch(withQueue);
   token = undefined;
 }
+/** Empties the queue, whatever earlier scenes left in it. */
+export const clear = async () => { await js(`await inv('auralis_queue',{tap:{type:'clear'}})`); await until('emptied', async () => [waiting((await server()).music).length === 0, ''], 10000, true); };
 export const settings = (change) => api('PUT', '/api/settings', change);
 /** A playlist of these songs of the search, or of the library's by their refs. */
 export async function makeList(name, songs) {
