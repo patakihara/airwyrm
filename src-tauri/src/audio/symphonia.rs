@@ -8,7 +8,7 @@ use crossbeam::channel::{Receiver, Sender};
 use rodio::Source;
 
 use symphonia::core::codecs::audio::AudioDecoderOptions;
-use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::errors::{Error as SymphoniaError, SeekErrorKind};
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataOptions, RawValue, StandardTag};
@@ -563,6 +563,9 @@ pub struct SymphoniaSource {
     pub decoded_frames: u64,
     /// Packets the decoder refused.
     pub refused_packets: u64,
+    /// Where the last jump went, in seconds, and whether that is past the end of the file.
+    pub jumped_to: f64,
+    pub past_end: bool,
 }
 
 impl SymphoniaSource {
@@ -703,6 +706,8 @@ impl SymphoniaSource {
             packets_decoded: 0,
             decoded_frames: 0,
             refused_packets: 0,
+            jumped_to: 0.0,
+            past_end: false,
         })
     }
 
@@ -723,11 +728,15 @@ impl SymphoniaSource {
         if let Some(gate) = &self.seek_gate {
             gate.allow();
         }
+        self.jumped_to = secs;
+        self.past_end = false;
         match self.format.seek(seek_mode, SeekTo::Time {
             time,
             track_id: Some(self.track_id),
         }) {
             Ok(_) => {}
+            // the file stays where it was, or is read to its end: what it gave now would be of another place
+            Err(SymphoniaError::SeekError(SeekErrorKind::OutOfRange)) => self.past_end = true,
             Err(e) => tracing::warn!("[AUDIO] seek error: {}", e),
         }
         self.decoder.reset();
@@ -753,6 +762,9 @@ impl SymphoniaSource {
     }
 
     fn next_sound(&mut self) -> RefillResult {
+        if self.past_end {
+            return RefillResult::Eof;
+        }
         loop {
             let packet = match self.format.next_packet() {
                 Ok(Some(p)) => p,
@@ -762,7 +774,8 @@ impl SymphoniaSource {
                         let decoded_secs =
                             self.decoded_frames as f64 / self.sample_rate.get() as f64;
                         if diag.has_runtime_error()
-                            || (expected_secs >= 10.0 && decoded_secs < (expected_secs * 0.25).min(5.0))
+                            || (expected_secs >= 10.0
+                                && decoded_secs.max(self.jumped_to) < (expected_secs * 0.25).min(5.0))
                         {
                             let summary = diag.summary().unwrap_or_default();
                             let msg = format!(
@@ -987,8 +1000,12 @@ mod tag_tests {
 
     /// Silent 128 kbit/s MP3 frames after a tag.
     fn mp3_after(name: &str, tag: &[u8]) -> std::path::PathBuf {
+        mp3_of(name, tag, 200)
+    }
+
+    fn mp3_of(name: &str, tag: &[u8], frames: usize) -> std::path::PathBuf {
         let mut bytes = tag.to_vec();
-        for _ in 0..200 {
+        for _ in 0..frames {
             let mut mp3 = vec![0u8; 417];
             mp3[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0x44]);
             bytes.extend(mp3);
@@ -1068,6 +1085,41 @@ mod tag_tests {
         let told: Vec<_> = events.try_iter().collect();
         assert!(told.iter().any(|e| matches!(e, AudioEvent::Error { .. })), "{told:?}");
         assert!(!told.iter().any(|e| matches!(e, AudioEvent::TrackFinished { .. })), "{told:?}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Serves `path` until the test is over, whole each time it is asked for.
+    fn served(path: &std::path::Path) -> String {
+        use std::io::{Read, Write};
+        let file = std::fs::read(path).unwrap();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/a.mp3", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut asked in server.incoming().flatten() {
+                let _ = asked.read(&mut [0; 4096]);
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nConnection: close";
+                let _ = write!(asked, "{head}\r\nContent-Length: {}\r\n\r\n", file.len());
+                let _ = asked.write_all(&file);
+            }
+        });
+        address
+    }
+
+    #[test]
+    fn a_jump_to_the_end_of_a_file_ends_it() {
+        // Twenty-six seconds.
+        let path = mp3_of("end", &[], 1000);
+        for from in [path.to_str().unwrap().to_string(), served(&path)] {
+            for (at, left) in [(25.5, 0.0..1.0), (26.2, 0.0..0.1), (40.0, 0.0..0.1)] {
+                let (mut source, events) = open(&from);
+                assert_eq!(source.by_ref().take(44_100).count(), 44_100);
+                source.seek(Duration::from_secs_f64(at));
+                let heard = source.by_ref().count() as f64 / 88_200.0;
+                assert!(left.contains(&heard), "{from}: {heard} s from {at}");
+                let told: Vec<_> = events.try_iter().filter(|e| !matches!(e, AudioEvent::BufferProgress { .. })).collect();
+                assert!(matches!(told[..], [AudioEvent::TrackFinished { .. }]), "{from}: {told:?} from {at}");
+            }
+        }
         let _ = std::fs::remove_file(path);
     }
 }
