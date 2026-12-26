@@ -125,37 +125,46 @@ Steps 8 and 10 wait for a yes.
   nothing for Home, and a song left early half. Auralis works out where Home starts once an hour.
 - **Learn from What I Play,** in Settings under Library, turns this off. The server is then told nothing of the songs
   played, not even where they are, so Jellyfin does not count them and a streamed song is not added by itself. Books and
-  podcasts still save their position. While music plays from Auralis's queue, turning it off has that music go on from
-  Audion's queue, and music stays there until Learn is on again and another list is played.
+  podcasts still save their position. While Auralis's queue plays, turning it off has what plays go on from
+  Audion's queue, and all stays there until Learn is on again and something else is played.
 - **A file of the phone's own is not told,** as nothing says for certain which of the server's songs it is. A song that
   plays from Auralis's queue is told from its file too, as the queue names it.
-- **The app is moving to Auralis's play queue.** Music plays from it when `server_queue` in `auralis.json` is `true`,
+- **The app is moving to Auralis's play queue.** Everything plays from it when `server_queue` in `auralis.json` is `true`,
   which is set by hand until the rest is built. `auralis/queue.rs` decides what plays, `auralis/shell.rs` runs it without
   the page, and `auralis/outside.rs` ties it to the engine and the database. `auralis/line.rs` says what the player's own
   commands make of the queue before the server has answered, and `auralis/log.rs` keeps each person's commands until it has.
   Its commands are all that tells the server where a song is and that it was played, so `/api/play` is not asked. `queue.rs`
   also tells `auralis/plays.rs` of each time a song is heard, marked as counted already but for the later rounds of Repeat one.
-  Books and podcasts play from Audion's own queue, with the music paused.
+- **Books and podcasts play from it too** (`auralis/queue/spoken.rs`), by chapters. Their times count from the start of the
+  whole book, and the player finds the file and the place in it. A chapter that ends inside a file goes on without a word
+  to the engine. A seek reaches anywhere in the book and is not a play. The place is asked of the server before a book
+  starts, and again after a pause of a minute, for two seconds at most, so a listen elsewhere counts.
+  - **Play on a book, a chapter, an episode or a show waits for the server's answer,** as only that knows the place, the
+    chapters and the files. What sounds goes on until then. Offline the page says so at once, and nothing changes.
+  - **A listen is one record in Audiobookshelf.** `POST /api/play` opens it once all that waited has been sent, and the queue's
+    `position` commands keep its place. After a silence of 50 minutes the next one is a new record.
+  - **A book whose file breaks off or can't be played** is tried again for under two minutes, then stops where it was and the
+    page says so. An episode is skipped then, as a song is. Nothing crossfades into or out of a book or an episode.
 - **A song that Auralis cannot name,** a file of the phone's or another server's, has Audion's own queue take over with what
   plays and what is to come, without a stop in the sound, until a list without such a song is played. `shell.rs` alone
   decides which of the two queues has the engine, and `queueOwned` on the page follows it. The engine first lets go of the
   next song, or finishes a change to it that has begun, then Audion's queue is filled, then it has the engine. What is
   tapped meanwhile is done after. Songs in Audion's queue that Auralis can name are still told, from what the engine plays,
   and the others never are. When that queue runs out, Autoplay goes on with Auralis's picks.
-- **An episode put in the queue has Audion's own queue take over too,** and it plays from there. What follows a book or an
-  episode by itself is found and shown by the page only while Audion's queue plays. In Auralis's queue the server says it.
+- **While a book or an episode plays, a song only the phone has can't be queued,** and the page says so, as Audion's queue
+  can't go on with a book. What follows a book or an episode by itself is found and shown by the page only while Audion's
+  queue plays. In Auralis's queue the server says it.
 - **While Auralis's queue has the engine, it has everything outside the page too,** also when Android stopped the page.
   `auralis/remote.rs` names the buttons of the notification, the lock screen, a headset and a car, a call or another app
   that takes the sound, and unplugged headphones, and says what is shown there. `MediaNotificationService.kt` asks
   `AuralisPlayer.kt` first for each of them, and goes the old way if the queue does not take it. The page writes no
   notification then. A song tapped in a car plays with its album from Auralis's queue, unless that cannot name all of it.
   Playing on from the notification wakes the page for Audion's queue only.
-  When the network returns, what waits for the server is sent at once. Books play the old way still: `is_page_s` says so,
-  and Next and Back by seconds are in `remote.rs` for when they move over. While the page controls another device, that has
-  the buttons.
+  When the network returns, what waits for the server is sent at once. While the page controls another device, that has the
+  buttons.
 - **On the desktop the page has the media controls,** whichever queue plays.
-- **Audion keeps only its own queue over a restart,** as the app keeps Auralis's. Its music is set aside while a book plays
-  (`own.ts`), and `bringOwnBack` puts it back, which nothing asks for yet. Signing out leaves in it only what is the phone's.
+- **Audion keeps only its own queue over a restart,** as the app keeps Auralis's. While that queue plays a book, its music
+  is set aside (`own.ts`), and `bringOwnBack` puts it back, which nothing asks for yet. Signing out leaves in it only what is the phone's.
   The queue it had when Auralis's was first switched on goes to Auralis, if that can name all of it.
 - **The server's address** comes from the repository secret `AURALIS_SERVER` at build time. The repo never names it.
 - **Changes to Audion's engine:** it seeks by seconds; it keeps its place when it reopens the output after a
@@ -167,7 +176,8 @@ Steps 8 and 10 wait for a yes.
 - **A podcast's episodes sort and filter as in Audiobookshelf** (`episodes.ts`): by date, either way, and all, incomplete, in
   progress or complete, each podcast keeping its own choice. "Downloaded" waits for an offline mode (Sofia, 24 December 2026).
 - **In a book or an episode, Next and Back skip** 30 seconds forward and 15 back, wherever they are pressed: on each
-  screen, in the notification, on the lock screen and on a headset. `play.ts` does it for all of them. A skip goes on into the
+  screen, in the notification, on the lock screen and on a headset. `play.ts` does it for Audion's queue, and `remote.rs` and
+  `queue/spoken.rs` for Auralis's. A skip goes on into the
   next file of a book, stops at the book's ends, and adds to one that has not landed yet. The chapter list and the
   arrows beside the chapter's name change chapter. Music keeps its next and previous song.
 - **Speed keeps the pitch** (`audio/stretch.rs`), from 0.8× to 3×. Books and podcasts share one that is remembered; music's own

@@ -13,8 +13,9 @@ import {
 import { appSettings } from '$lib/stores/settings';
 import { addToast } from '$lib/stores/toast';
 import { artUrl, byline, followingOf, item, plan, refKey, reordered, session, type Card, type Chapter, type Item, type Plan } from './api';
-import { ownsQueue, queueOwned } from './owner';
-import { artPath, AURALIS, isQueuedEpisode, streamUrl, trackPath } from './paths';
+import { opening, ownsQueue, queueOwned, queueOwner, whole } from './owner';
+import { artPath, AURALIS, isQueuedEpisode, isSpokenKey, streamUrl, trackPath } from './paths';
+import type { OfShow } from './player';
 
 /** Ids above Subsonic's range, so a track never looks like one of the phone's own. */
 function trackId(url: string): number {
@@ -74,7 +75,10 @@ function offsetOf(track: Track | null): number {
 /** Where in the whole item playback is, in seconds. */
 export const itemTime = derived([currentTrack, currentTime], ([track, time]) => offsetOf(track) + time);
 
-export const chapters = derived([playing, playingKey], ([now, key]) => (now && now.key === key ? now.plan.chapters : []));
+export const chapters = derived([playing, playingKey, whole, queueOwned], ([now, key, all, isAuralis]) => {
+    if (isAuralis) return all?.chapters ?? [];
+    return now && now.key === key ? now.plan.chapters : [];
+});
 
 export function chapterAt(list: Chapter[], time: number): number {
     for (let i = list.length - 1; i >= 0; i--) if (time >= list[i].start - 0.5) return i;
@@ -82,7 +86,7 @@ export function chapterAt(list: Chapter[], time: number): number {
 }
 
 let asked = 0;
-export const opening = writable<string | null>(null);
+export { opening };
 
 /** Where in the whole item playing it starts: where the person left it, or its start when it was finished. */
 function leftAt(p: Plan): number {
@@ -96,11 +100,18 @@ interface From {
     inQueue?: boolean;
     /** Asked again before it plays: whether it still should. */
     still?: () => boolean;
+    /** The show whose page it was tapped on. */
+    of?: OfShow;
 }
 
 /** Plays an item from where the person left it, or from `at` seconds in. Answers whether it did. */
 export async function playItem(key: string, from: From = {}): Promise<boolean> {
     const mine = ++asked;
+    // What Audion's queue goes on with by itself stays there.
+    if (!from.still && !from.inQueue && isSpokenKey(key) && queueOwner?.takesItem()) {
+        await queueOwner.playItem(key, from);
+        return true;
+    }
     opening.set(key);
     try {
         const p = await plan(key);
@@ -142,8 +153,9 @@ function follow(now: Playing): void {
     else if (showOf(from) !== null && showOf(from) === showOf(now)) main.set({ ...now, guest: from.guest });
 }
 
-/** Puts an episode in the queue, after what was put there before. */
-export function queueEpisode(it: Item): void {
+/** Puts an episode in the queue, after what was put there before. In Auralis's, a book too. */
+export function queueItem(it: Item): void {
+    if (ownsQueue()) return void queueOwner.queueItem(it);
     const key = refKey(it.ref);
     addToQueue([{
         id: trackId(key),
@@ -199,6 +211,7 @@ export async function seekItem(time: number): Promise<void> {
     const key = get(playingKey);
     const now = get(currentTrack);
     if (!key || !now) return;
+    if (ownsQueue()) return seek(time / get(duration));
     aim = { key, time, at: Date.now() };
     const start = offsetOf(now);
     const length = get(duration);
@@ -219,6 +232,7 @@ export async function seekItem(time: number): Promise<void> {
 export async function skip(seconds: number): Promise<void> {
     const key = get(playingKey);
     if (!key) return;
+    if (ownsQueue()) return queueOwner.skip(seconds);
     const from = here(key);
     const end = Math.max(...filesOf(key).map((f) => f.end)) - 1;
     const to = seconds < 0 ? Math.max(0, from + seconds) : Math.max(from, Math.min(end, from + seconds));

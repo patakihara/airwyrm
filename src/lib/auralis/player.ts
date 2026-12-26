@@ -5,7 +5,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Track } from '$lib/api/tauri';
-import type { MediaRef } from './api';
+import type { Chapter, MediaRef } from './api';
 
 export type QueueType = 'music' | 'spoken';
 export type Repeat = 'off' | 'queue' | 'one';
@@ -35,7 +35,29 @@ export interface Row extends Song {
 export type Notice =
     | { kind: 'skipped' | 'stopped'; title: string; inARow: number }
     | { kind: 'ranOut'; title: string }
-    | { kind: 'noOutput'; message: string };
+    | { kind: 'noOutput'; message: string }
+    /** Auralis could not be asked for what is to play, or has it no more. */
+    | { kind: 'unreached' | 'gone' }
+    /** A book or an episode that cannot play on, `forGood` when it never will here. */
+    | { kind: 'halted'; title: string; forGood: boolean };
+
+/** A whole book or episode. */
+export interface Whole {
+    title: string;
+    /** A book's author, or an episode's podcast. */
+    by: string | null;
+    /** In seconds. */
+    length: number;
+    chapters: Chapter[];
+}
+
+/** The show whose page an episode was tapped on, as that page has it. */
+export interface OfShow {
+    kind: 'show';
+    ref: MediaRef;
+    sort?: 'newest' | 'oldest';
+    unplayed?: boolean;
+}
 
 /** The page of the album or playlist that songs were taken from, by the library's id of it. */
 export interface Page {
@@ -56,7 +78,12 @@ export interface Snapshot {
     stopsAfterThis: boolean;
     playing: boolean;
     loading: boolean;
+    /** In seconds from its start, and in a book from the book's. */
     position: number;
+    /** What plays, when that is a book or an episode and the server has said all of it. */
+    whole: Whole | null;
+    /** Where the current chapter ends. */
+    ends: number | null;
     notice: Notice | null;
 }
 
@@ -65,6 +92,9 @@ export type Tap =
     | { type: 'playList'; songs: Song[]; from: number; page?: Page; shuffle?: boolean }
     | { type: 'playNow'; song: Song }
     | { type: 'playNext' | 'addToQueue'; songs: Song[]; page?: Page }
+    /** With `of` the show itself, the server picks the episode. */
+    | { type: 'playItem'; ref: MediaRef; from?: number; of?: OfShow }
+    | { type: 'queueItem'; item: Song; chapters: Chapter[]; how: 'next' | 'end' }
     | { type: 'next' | 'back' | 'clear' | 'play' | 'pause' | 'stop' }
     | { type: 'jump'; id: string; again?: number }
     | { type: 'remove'; ids: string[] }
@@ -73,6 +103,7 @@ export type Tap =
     | { type: 'repeat'; mode: Repeat }
     | { type: 'switch'; queue: QueueType }
     | { type: 'seek'; to: number }
+    | { type: 'skip'; by: number }
     | { type: 'takeList'; songs: Song[]; at: number; shuffle: boolean; repeat: Repeat }
     | { type: 'goOn' };
 
@@ -119,6 +150,9 @@ function inTurn<T>(name: string, command: string, given?: Record<string, unknown
 /** How loudness is evened out. */
 export const setLoudness = (loudness: { album: boolean; preamp: number; preventClipping: boolean }) =>
     invoke<void>('auralis_queue_loudness', { loudness });
+
+/** How fast books and podcasts play, and how fast music does. */
+export const setSpeeds = (speeds: { spoken: number; music: number }) => invoke<void>('auralis_queue_speeds', speeds);
 
 /** What there is to show now; null without a session. */
 export const readSnapshot = () => invoke<Snapshot | null>('auralis_queue_now');

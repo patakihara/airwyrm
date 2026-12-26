@@ -131,7 +131,7 @@ pub enum Tap {
         page: Option<Page>,
     },
     /// Plays a book or an episode from where the person is in it, or from `from` seconds. `of` is the show whose page it
-    /// was tapped on.
+    /// was tapped on. For that show itself, the server picks the episode.
     PlayItem {
         #[serde(rename = "ref")]
         media: Media,
@@ -464,8 +464,8 @@ enum Wanted {
     Next,
     /// The item the server has gone to.
     Current,
-    /// This book or episode, which a person chose.
-    Item(Media),
+    /// This book or episode, which a person chose. None for the one that the server picks of a show.
+    Item(Option<Media>),
     /// It was given up. What the server went to meanwhile does not play.
     Nothing,
 }
@@ -1269,6 +1269,8 @@ impl Player {
     }
 
     fn let_go(&mut self, sounds: bool, clear: bool, world: &mut dyn World) {
+        // Audion's queue goes on with music only.
+        let sounds = sounds && self.now.as_ref().is_none_or(|now| now.entry.queue == QueueType::Music);
         self.say_position(!(sounds && self.playing), world);
         if let Some(session) = self.session.as_ref().filter(|_| clear) {
             let mut change = Change::of(session);
@@ -1671,7 +1673,8 @@ impl Player {
         self.tries_record_again();
         let awaited = self.is_awaited(world);
         let is_wanted = |entry: &Entry| match self.asked.as_ref().map(|asked| &asked.what) {
-            Some(Wanted::Item(media)) => entry.item.named.media == *media,
+            Some(Wanted::Item(Some(media))) => entry.item.named.media == *media,
+            Some(Wanted::Item(None)) => entry.queue == QueueType::Spoken,
             _ => true,
         };
         let awaited = awaited && current.as_ref().is_some_and(is_wanted);

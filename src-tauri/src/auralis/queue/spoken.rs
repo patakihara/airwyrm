@@ -329,11 +329,12 @@ impl Player {
             return self.play(world);
         }
         self.say_position(!self.playing, world);
+        let is_show = of.as_ref().is_some_and(|of| of.media.as_ref() == Some(&media));
         let refs = vec![Added { media: media.clone(), item_id: None }];
         let from = from.map(|from| (from * 1000.0).round() as u64);
         self.log(vec![Told::Add { refs, how: How::Now, start: None, from, of, shuffle: None }], world);
         self.changes += 1;
-        self.ask(Wanted::Item(media), true, world);
+        self.ask(Wanted::Item((!is_show).then_some(media)), true, world);
         self.turn += 1;
         self.effects.push(Effect::Wake { after: Duration::from_millis(ANSWER_WITHIN as u64), turn: self.turn });
     }

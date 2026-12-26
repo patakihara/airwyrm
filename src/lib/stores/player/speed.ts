@@ -19,6 +19,8 @@ function remembered(): number {
 const spoken = writable(remembered());
 const music = writable(1);
 
+/** Each kind's own. */
+export const speeds = derived([spoken, music], ([spoken, music]) => ({ spoken, music }));
 /** The speed of what is playing now. */
 export const playbackSpeed = derived([currentTrack, spoken, music], ([track, s, m]) => (track?.spoken ? s : m));
 

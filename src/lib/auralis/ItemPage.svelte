@@ -19,7 +19,7 @@
   import Cover from './Cover.svelte';
   import EpisodeBar from './EpisodeBar.svelte';
   import EpisodeTools from './EpisodeTools.svelte';
-  import { underWay, wasPlayed } from './episodes';
+  import { choiceOf, ownSort, underWay, wasPlayed } from './episodes';
   import { addToast } from '$lib/stores/toast';
 
   export let key: string;
@@ -105,7 +105,13 @@
 
   function toggle() {
     if (here) void togglePlay();
-    else if (it) void playCard(it);
+    else if (it) void playCard(it, show ? thisShow() : undefined);
+  }
+
+  /** The podcast as its page has it now: an episode tapped there plays on in that order. */
+  function thisShow() {
+    const { sort, filter } = choiceOf(key);
+    return { kind: 'show' as const, ref: it!.ref, sort: sort ?? ownSort(it!.episodes), unplayed: filter === 'incomplete' };
   }
 
   function toChapter(start: number) {
@@ -117,7 +123,7 @@
 
   function toEpisode(episode: string) {
     if ($playingKey === episode) void togglePlay();
-    else void playItem(episode);
+    else void playItem(episode, { of: thisShow() });
   }
 
   function episodeMenu(e: Episode, x: number, y: number) {

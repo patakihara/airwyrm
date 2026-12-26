@@ -19,9 +19,12 @@ export function streamUrl(path: string): string {
     return `${media_base}/api/media/${item}/tracks/0?item=${item}&at=0`;
 }
 
+/** Whether it is a book's or an episode's ref, and no song's. */
+export const isSpokenKey = (key: string) => !/^(jellyfin|ytmusic):/.test(key);
+
 export const trackPath = (item: string) => `${TRACK}${item}`;
 
-/** Whether `track` is an episode put in Audion's queue, which is asked for once it is reached. One that Auralis's queue shows has no file's number. */
+/** Whether `track` is an episode put in Audion's queue, which is asked for once it is reached. */
 export const isQueuedEpisode = (track: { spoken?: boolean; path?: string | null; external_id?: string | null }) =>
     !!track.spoken && !!track.path?.startsWith(TRACK) && !!track.external_id?.includes('#');
 

@@ -5,6 +5,8 @@
 import { get, writable } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
 import { activeBackend, type PlaybackContext } from '$lib/stores/player/stores';
+import type { Item } from './api';
+import type { OfShow, Whole } from './player';
 
 /** Audion's functions that Auralis's queue answers in their place. */
 export interface QueueOwner {
@@ -19,6 +21,14 @@ export interface QueueOwner {
     previousTrack(): Promise<void>;
     /** `position` is a share of the whole, `previous` the second it was at. */
     seek(position: number, previous?: number): Promise<void>;
+    /** By so many seconds, through all of a book. */
+    skip(seconds: number): Promise<void>;
+    /** Plays a book, an episode, or what comes next of a show, from `at` seconds or from where the person is. */
+    playItem(key: string, from?: { at?: number; of?: OfShow }): Promise<void>;
+    /** Whether it has the queue, or takes it back to play a book or an episode. */
+    takesItem(): boolean;
+    /** Play last, for a book or an episode. */
+    queueItem(item: Item): Promise<void>;
     dismissPlayer(): void;
     toggleShuffle(): void;
     cycleRepeat(): void;
@@ -38,6 +48,12 @@ export interface QueueOwner {
 
 /** Whether Auralis has the queue. `queue.ts` sets it. */
 export const queueOwned = writable(false);
+
+/** All of the book or episode that Auralis's queue plays, and where its current chapter ends. */
+export const whole = writable<Whole | null>(null);
+export const chapterEnd = writable<number | null>(null);
+/** The book or episode that was asked for and is still to play. */
+export const opening = writable<string | null>(null);
 
 export let queueOwner: QueueOwner;
 

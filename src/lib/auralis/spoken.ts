@@ -8,7 +8,9 @@ import type { ContextMenuItem } from '$lib/stores/ui';
 import { addToast } from '$lib/stores/toast';
 import { item, library, refKey, session, upNext, type Card } from './api';
 import { tellSorts, underWay as begunOf, wasPlayed } from './episodes';
-import { playItem, queueEpisode } from './play';
+import { queueOwned, queueOwner } from './owner';
+import { playItem, queueItem } from './play';
+import type { OfShow } from './player';
 
 export type Spoken = 'books' | 'podcasts';
 
@@ -59,10 +61,14 @@ session.subscribe((s) => {
     }
 });
 
-/** Plays a card. A podcast plays the episode under way, else the first one not heard, in the order chosen for it. */
-export async function playCard(card: Pick<Card, 'ref' | 'kind'>): Promise<void> {
+/**
+ * Plays a card. A podcast plays the episode under way, else the first one not heard, in the order chosen for it.
+ * Auralis's queue picks it itself, from the page `of` the show when it was asked for there.
+ */
+export async function playCard(card: Pick<Card, 'ref' | 'kind'>, of: OfShow = { kind: 'show', ref: card.ref }): Promise<void> {
     const key = refKey(card.ref);
     if (card.kind !== 'show') return void (await playItem(key));
+    if (queueOwner?.takesItem()) return void (await playItem(key, { of }));
     try {
         const { episodes } = await item(key);
         const pick = episodes.find(begunOf) ?? episodes.find((e) => !wasPlayed(e)) ?? episodes[0];
@@ -85,13 +91,13 @@ export function itemMenu(card: Pick<Card, 'ref' | 'kind'> & { progress?: number 
         icon: 'play',
         action: () => void playCard(card),
     };
-    const queue: ContextMenuItem[] = card.kind === 'episode' ? [{
+    const queue: ContextMenuItem[] = card.kind === 'episode' || (card.kind === 'book' && get(queueOwned)) ? [{
         label: t('contextMenu.addToQueue'),
         icon: 'queue',
         action: async () => {
             try {
                 const it = await item(key);
-                queueEpisode(it);
+                queueItem(it);
                 addToast(t('trackList.addedToQueueWithTitle', { values: { title: it.title } }), 'success');
             } catch (e) {
                 addToast(e instanceof Error ? e.message : String(e), 'error');

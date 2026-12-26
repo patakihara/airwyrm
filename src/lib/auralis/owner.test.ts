@@ -48,7 +48,7 @@ import { initPlayerBridge } from '$lib/stores/player/player';
 import { session, type Item } from './api';
 import { syncLibrary } from './library';
 import { queueOwned, registerQueueOwner, type QueueOwner } from './owner';
-import { queueEpisode } from './play';
+import { queueItem } from './play';
 
 const track = (id: number) => ({ id, path: `/music/${id}.flac`, title: `${id}`, artist: 'A', album: 'B', duration: 100 }) as Track;
 const list = [track(1), track(2), track(3)];
@@ -151,8 +151,8 @@ describe('while Auralis has the queue', () => {
     it('an episode for the queue is asked of it', async () => {
         queueOwned.set(true);
         const before = all();
-        queueEpisode({ ref: { source: 'abs', id: 'e' }, title: 'E', sub: 'Show', art: null, duration: 9 } as Item);
-        expect(owner.addToQueue).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ title: 'E', spoken: true })], undefined);
+        queueItem({ ref: { source: 'abs', id: 'e' }, title: 'E', sub: 'Show', art: null, duration: 9 } as Item);
+        expect(owner.queueItem).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: 'E' }));
         expect(all()).toEqual(before);
     });
 

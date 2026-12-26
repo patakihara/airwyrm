@@ -378,6 +378,25 @@ fn an_episode_that_is_gone_is_said_to_be() {
 }
 
 #[test]
+fn of_a_show_the_server_picks_the_episode() {
+    let mut bench = singing(&["b"]);
+    let show = Media { source: "abs".into(), id: "show".into() };
+    let of = Of { kind: OfKind::Show, media: Some(show.clone()), list: None, at: None, sort: None, unplayed: None };
+    bench.taps(Tap::PlayItem { media: show, from: None, of: Some(of) });
+    let mut session = with_spoken(queue_with(&["b"], &[]), Some(episode("talk")), vec![]);
+    session.active = QueueType::Spoken;
+    assert_eq!(bench.answers(session), ["play talk from 0"]);
+}
+
+#[test]
+fn audion_s_queue_does_not_go_on_with_a_book() {
+    let mut bench = Bench::reads(1, 50.0, vec![]);
+    bench.player.lend(true);
+    assert_eq!(bench.does(Event::LetGo { sounds: true, clear: false }), ["stop"]);
+    assert_eq!(bench.player.adopted(), Adopted { sounds: false, ended: false, playing: false, position: 50.0 });
+}
+
+#[test]
 fn a_chapter_of_the_book_that_plays_is_a_seek() {
     let mut bench = Bench::reads(1, 50.0, vec![]);
     assert_eq!(bench.taps(play_item("book", Some(150.0))), ["play book@100 from 50"]);

@@ -1,7 +1,7 @@
 import { derived, get, writable } from 'svelte/store';
 import { pause, isPlaying, setVolume, volume, currentTime, duration, currentTrack, registerSleepTimerHooks } from './player';
 import { addToast } from './toast';
-import { ownsQueue, queueOwner } from '$lib/auralis/owner';
+import { chapterEnd, ownsQueue, queueOwner } from '$lib/auralis/owner';
 
 const STORAGE_KEY = 'audion_sleep_timer';
 const TICK_INTERVAL_MS = 1000;
@@ -189,7 +189,7 @@ function startTicker(): void {
             }
         } else if (currentMode === 'end_of_track') {
             const cur = get(currentTime);
-            const dur = get(duration);
+            const dur = get(chapterEnd) ?? get(duration);
             const track = get(currentTrack);
 
             if (!track || !get(isPlaying)) {
@@ -242,15 +242,15 @@ export const sleepTimerFadeEnabled = {
 export const sleepTimerActive = derived(mode, ($mode) => $mode !== null);
 
 export const sleepTimerRemainingMs = derived(
-    [endsAt, mode, now, currentTime, duration],
-    ([$endsAt, $mode, $now, $currentTime, $duration]) => {
+    [endsAt, mode, now, currentTime, duration, chapterEnd],
+    ([$endsAt, $mode, $now, $currentTime, $duration, $chapterEnd]) => {
         if (!$mode) return 0;
         if ($mode === 'duration') {
             if (!$endsAt) return 0;
             return Math.max(0, $endsAt - $now);
         }
         if ($mode === 'end_of_track') {
-            const remSec = Math.max(0, ($duration || 0) - ($currentTime || 0));
+            const remSec = Math.max(0, ($chapterEnd ?? $duration ?? 0) - ($currentTime || 0));
             return Math.round(remSec * 1000);
         }
         return 0;
