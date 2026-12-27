@@ -3,14 +3,15 @@
   import { onDestroy } from 'svelte';
   import { _ } from 'svelte-i18n';
   import EmptyState from '$lib/components/EmptyState.svelte';
+  import LibraryHeader from '$lib/components/LibraryHeader.svelte';
   import MediaCard from '$lib/components/MediaCard.svelte';
   import VirtualizedGrid from '$lib/components/Virtualizedgrid.svelte';
-  import { isMobile } from '$lib/stores/mobile';
   import { isPlaying, togglePlay } from '$lib/stores/player';
+  import { AS_IT_IS, byText, inOrder, setSort, sorts } from '$lib/stores/librarySort';
   import { getScroll, saveScroll } from '$lib/stores/scrollMemory';
   import { contextMenu } from '$lib/stores/ui';
   import { goToDiscover, goToItem } from '$lib/stores/view';
-  import { refKey, session, startSignIn } from './api';
+  import { refKey, session, startSignIn, type Card } from './api';
   import { playingKey } from './play';
   import { books, itemMenu, loadSpoken, playCard, podcasts, spokenError, type Spoken } from './spoken';
   import Cover from './Cover.svelte';
@@ -22,6 +23,17 @@
 
   $: void loadSpoken(which);
   $: cards = which === 'books' ? $books : $podcasts;
+  $: sort = $sorts[which] ?? AS_IT_IS;
+  $: choices = [
+    { id: 'name', label: $_('trackList.sortTitleAZ', { default: 'Name (A-Z)' }) },
+    { id: 'name-desc', label: $_('trackList.sortTitleZA', { default: 'Name (Z-A)' }) },
+    ...(which === 'books' ? [{ id: 'author', label: $_('auralis.author') }] : []),
+  ];
+  const byTitle = byText<Card>((card) => card.title);
+  const byAuthor = byText<Card>((card) => card.sub);
+  $: sorted = cards && inOrder(cards, sort, (card) => refKey(card.ref), {
+    name: byTitle, 'name-desc': (a, b) => byTitle(b, a), author: (a, b) => byAuthor(a, b) || byTitle(a, b),
+  });
   $: icon = which === 'books' ? 'headphones' : 'mic-2';
 </script>
 
@@ -32,11 +44,11 @@
   <EmptyState icon="cloud-off" title={$_('auralis.notLoaded')} description={$spokenError}
     actionLabel={$_('auralis.tryAgain')} onAction={() => loadSpoken(which)} />
 {:else}
-  {#if $isMobile && cards?.length}
-    <p class="count">{cards.length} {$_(which === 'books' ? 'auralis.audiobooks' : 'auralis.podcasts')}</p>
+  {#if cards?.length}
+    <LibraryHeader count={`${cards.length} ${$_(which === 'books' ? 'auralis.audiobooks' : 'auralis.podcasts')}`} {choices} {sort} onSort={(sort) => setSort(which, sort)} />
   {/if}
   <VirtualizedGrid
-    items={cards ?? []}
+    items={sorted ?? []}
     loading={!cards}
     getItemKey={(card) => refKey(card.ref)}
     bind:currentScrollTop={scrollTop}
@@ -72,7 +84,3 @@
     </MediaCard>
   </VirtualizedGrid>
 {/if}
-
-<style>
-  .count { margin: 0; padding: var(--spacing-sm) var(--spacing-md) 0; color: var(--text-secondary); font-size: var(--font-size-sm); }
-</style>

@@ -21,7 +21,7 @@
   /** A song's cover, its menu, and where its artist leads, as the queue around this has them. */
   export let artOf: (track: Track) => string | null;
   export let onMenu: (e: MouseEvent, track: Track, index: number, list: Track[]) => void;
-  export let onArtist: (name: string) => void;
+  export let onArtist: (name: string, track: Track) => void;
 
   $: layers = $snapshot ? layersOf($snapshot) : [];
   $: left = $snapshot ? leftBehind($snapshot) : 0;
@@ -198,7 +198,7 @@
                 <span class="words">
                   <span class="title">{title}</span>
                   {#if row.queue === 'music'}
-                    <span class="by"><ArtistLinks artist={track.artist || $_('common.unknownArtist')} artists={track.artists} chipClass="truncate" resetKey={track.id} on:select={(e) => onArtist(e.detail)} /></span>
+                    <span class="by"><ArtistLinks artist={track.artist || $_('common.unknownArtist')} artists={track.artists} chipClass="truncate" resetKey={track.id} on:select={(e) => onArtist(e.detail, track)} /></span>
                   {:else if track.artist}
                     <span class="by">{track.artist}</span>
                   {/if}

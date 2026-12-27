@@ -20,7 +20,8 @@
   import { playlists, albums } from "$lib/stores/library";
   import { addToast } from "$lib/stores/toast";
   import { wsStore } from "$lib/stores/websocket";
-  import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
+  import { goToAlbumDetail } from "$lib/stores/view";
+  import { goToBy, wordOfBy } from "$lib/auralis/by";
   import { registerBackHandler } from "$lib/stores/mobile";
   import { formatArtists } from "$lib/utils/artists";
   import Icon from "$lib/components/Icon.svelte";
@@ -233,7 +234,7 @@
           on:click={() => {
             showMobileMenu = false;
             toggleFullScreen();
-            goToArtistDetail(artistName);
+            void goToBy(artistName);
           }}
         >
           <Icon name="user" size={22} />
@@ -247,11 +248,11 @@
         on:click={() => {
           showMobileMenu = false;
           toggleFullScreen();
-          if ($currentTrack?.artist) goToArtistDetail($currentTrack.artist);
+          if ($currentTrack?.artist) void goToBy($currentTrack.artist);
         }}
       >
         <Icon name="user" size={22} />
-        <span>{$_('contextMenu.goToArtist')}</span>
+        <span>{$_(wordOfBy($currentTrack))}</span>
       </button>
     {/if}
 

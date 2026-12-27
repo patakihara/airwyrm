@@ -31,6 +31,11 @@
     import { session, startSignIn } from "$lib/auralis/api";
     import { requests, waiting } from "$lib/auralis/requests";
     import { books, podcasts } from "$lib/auralis/spoken";
+    import { onMount } from "svelte";
+    import Cover from "$lib/auralis/Cover.svelte";
+    import { refKey, type Card } from "$lib/auralis/api";
+    import { forgotten, loadHome, quick } from "$lib/auralis/home";
+    import { goToItem } from "$lib/stores/view";
     import type { Track, Album, Playlist } from "$lib/api/tauri";
 
     // Resolve pinned items to real entities so nothing stale or missing is shown
@@ -50,6 +55,9 @@
         pinnedPlaylists.length > 0 ||
         pinnedAlbums.length > 0 ||
         pinnedArtists.length > 0;
+
+    // The podcasts and audiobooks below want room on the first screen too.
+    $: spokenThere = !!$podcasts?.length || !!$books?.length;
 
     // Resolve recent playlists, albums, and artists played in this or previous sessions
     $: recentCollections = $recentPlayContexts
@@ -96,9 +104,9 @@
             return null;
         })
         .filter((x): x is NonNullable<typeof x> => !!x)
-        .slice(0, 6);
+        .slice(0, spokenThere ? ROWS : 6);
 
-    // Deduplicate recently played tracks and cap at 6 rows
+    // Deduplicate recently played tracks and cap the rows
     $: recentTracks = (() => {
         const seen = new Set<number>();
         const out: Track[] = [];
@@ -106,13 +114,30 @@
             if (!seen.has(t.id)) {
                 seen.add(t.id);
                 out.push(t);
-                if (out.length >= 6) break;
+                if (out.length >= (spokenThere ? ROWS : 6)) break;
             }
         }
         return out;
     })();
 
     $: hasRecentSection = recentCollections.length > 0 || recentTracks.length > 0;
+
+    // What was played last of these, as Home has it, and then the rest by title.
+    onMount(() => void loadHome());
+    const ROWS = 3;
+    $: played = [...$quick, ...($forgotten ?? [])].map(({ key }) => key);
+    const latest = (cards: Card[] | null, played: string[]): Card[] => {
+        const at = (card: Card) => {
+            const i = played.indexOf(refKey(card.ref));
+            return i < 0 ? played.length : i;
+        };
+        return [...(cards ?? [])].sort((a, b) => at(a) - at(b)).slice(0, ROWS);
+    };
+    $: spoken = [
+        { title: "auralis.podcasts", cards: latest($podcasts?.filter((card) => !card.youtube) ?? null, played), all: goToPodcasts },
+        { title: "auralis.youtubeChannels", cards: latest($podcasts?.filter((card) => card.youtube) ?? null, played), all: goToPodcasts },
+        { title: "auralis.audiobooks", cards: latest($books, played), all: goToAudiobooks },
+    ].filter(({ cards }) => cards.length > 0);
 
     $: isEmptyLibrary = $tracks.length === 0 && $playlists.length === 0 && !$session.signed_in;
 
@@ -281,6 +306,27 @@
                 </div>
             </section>
         {/if}
+
+        {#each spoken as { title, cards, all } (title)}
+            <section class="lib-section">
+                <div class="section-header">
+                    <h2>{$_(title)}</h2>
+                    <button type="button" class="section-link" on:click={all}>
+                        {$_("common.seeAll", { default: "See all" })}
+                    </button>
+                </div>
+                {#each cards as card (refKey(card.ref))}
+                    <button type="button" class="collection-row" on:click={() => goToItem(refKey(card.ref))}>
+                        <span class="row-thumb"><Cover art={card.art} kind={card.kind} size={20} /></span>
+                        <span class="row-meta">
+                            <span class="row-title">{card.title}</span>
+                            <span class="row-sub">{card.sub ?? $_(card.kind === "book" ? "auralis.audiobook" : "auralis.podcast")}</span>
+                        </span>
+                        <Icon name="chevron-right" size={18} className="row-chevron" />
+                    </button>
+                {/each}
+            </section>
+        {/each}
 
         <section class="lib-section">
             <div class="section-header">

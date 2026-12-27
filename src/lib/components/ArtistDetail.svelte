@@ -1573,6 +1573,7 @@
     :global(html.layout-mobile) .sticky-action-bar {
         padding-top: var(--safe-area-top, 0px);
         height: calc(56px + var(--safe-area-top, 0px));
+        margin-bottom: calc(-56px - var(--safe-area-top, 0px));
     }
 
     :global(html.layout-mobile) .artist-header {
@@ -1703,6 +1704,7 @@
     }
 
     :global(html.layout-mobile) .tabs {
+        top: calc(56px + var(--safe-area-top, 0px));
         overflow-x: auto;
         -webkit-overflow-scrolling: touch;
         justify-content: flex-start;

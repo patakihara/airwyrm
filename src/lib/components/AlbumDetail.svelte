@@ -1306,6 +1306,7 @@
     :global(html.layout-mobile) .sticky-action-bar {
         padding-top: var(--safe-area-top, 0px);
         height: calc(56px + var(--safe-area-top, 0px));
+        margin-bottom: calc(-56px - var(--safe-area-top, 0px));
     }
 
     :global(html.layout-mobile) .album-header {

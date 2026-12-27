@@ -224,6 +224,61 @@ fn stream_temp_storage(loaded: Loaded) -> LoadedStorage {
     LoadedStorage { dir, loaded }
 }
 
+/// The download, which can be turned to another place. `stream-download` says that such a place was reached only with
+/// the second piece that comes from there, and not at all when the first is the last: a jump to the last bytes of a
+/// file waited until the whole file was there. So the first piece is one byte.
+struct TurningStream {
+    stream: HttpStream<AudionHttpClient>,
+    turned: bool,
+    rest: Option<bytes::Bytes>,
+}
+
+impl futures::Stream for TurningStream {
+    type Item = <HttpStream<AudionHttpClient> as futures::Stream>::Item;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<Self::Item>> {
+        if let Some(rest) = self.rest.take() {
+            return std::task::Poll::Ready(Some(Ok(rest)));
+        }
+        let mut next = Pin::new(&mut self.stream).poll_next(cx);
+        if let std::task::Poll::Ready(Some(Ok(bytes))) = &mut next {
+            if std::mem::take(&mut self.turned) && bytes.len() > 1 {
+                self.rest = Some(bytes.split_off(1));
+            }
+        }
+        next
+    }
+}
+
+impl SourceStream for TurningStream {
+    type Params = <HttpStream<AudionHttpClient> as SourceStream>::Params;
+    type StreamCreationError = <HttpStream<AudionHttpClient> as SourceStream>::StreamCreationError;
+
+    async fn create(params: Self::Params) -> Result<Self, Self::StreamCreationError> {
+        Ok(Self { stream: HttpStream::create(params).await?, turned: false, rest: None })
+    }
+
+    fn content_length(&self) -> Option<u64> {
+        self.stream.content_length()
+    }
+
+    async fn seek_range(&mut self, start: u64, end: Option<u64>) -> std::io::Result<()> {
+        self.rest = None;
+        self.turned = true;
+        // It is given the end of the first part that is missing, which may be one before the start.
+        self.stream.seek_range(start, end.filter(|&end| end > start)).await
+    }
+
+    async fn reconnect(&mut self, current_position: u64) -> std::io::Result<()> {
+        self.rest = None;
+        self.stream.reconnect(current_position).await
+    }
+
+    fn supports_seek(&self) -> bool {
+        self.stream.supports_seek()
+    }
+}
+
 struct SyncByteStream(
     Mutex<Pin<Box<dyn futures::Stream<Item = Result<bytes::Bytes, reqwest::Error>> + Send>>>,
 );
@@ -1650,86 +1705,105 @@ pub struct HttpMediaSource {
     download_complete: Arc<AtomicBool>,
     seekable: Arc<AtomicBool>,
     progressive: bool,
+    /// Whether the server gives parts of the file.
+    ranges: bool,
     cursor_pos: u64,
-    pending_eof: bool,
+    /// Whether what is read next is at a place that was not loaded yet, and is to load some way ahead first.
+    jumped: bool,
     cache_target: Option<CachePersistTarget>,
     /// Progressive sources defer taking the cache target until the download
     /// completes, so a failed probe's eager reopen can still claim it.
     cache_url: Option<String>,
 }
 
-impl Read for HttpMediaSource {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.pending_eof {
-            return Ok(0);
-        }
-        match self.reader.as_mut() {
-            Some(r) => {
-                // what was loaded is still played when the download broke off
-                let n = r.read(buf).or_else(|e| self.loaded.read(self.cursor_pos, buf).ok_or(e))?;
-                self.cursor_pos = self.cursor_pos.saturating_add(n as u64);
-                Ok(n)
+/// How much is loaded from a new place before it plays.
+const AHEAD: u64 = 256 * 1024;
+
+impl HttpMediaSource {
+    /// Waits until what comes at the cursor is there, or never will be. A download that is busy elsewhere is turned to
+    /// it: an audiobook's chapter titles may stand at the end of its file, and are read between its sound. Not on a
+    /// server that has not said it gives parts: it may send the whole file, which would be taken for the part.
+    fn load(&mut self) {
+        let Some(reader) = self.reader.as_mut() else {
+            return;
+        };
+        let over = reader.cancellation_token();
+        let enough = if std::mem::take(&mut self.jumped) { AHEAD } else { 1 };
+        while !over.is_cancelled() {
+            let (end, writing) = self.loaded.end_and_writing(self.cursor_pos);
+            if end - self.cursor_pos >= enough || Some(end) == self.byte_len {
+                return;
             }
-            None => Ok(0),
+            // The last byte alone comes in one piece, and `TurningStream` needs two.
+            let from = self.byte_len.map_or(end, |len| end.min(len.saturating_sub(2)));
+            let near = writing <= end && end - writing <= AHEAD;
+            let turns = self.ranges && !near && (from == end || self.loaded.end_and_writing(from).0 == from);
+            if !turns {
+                self.loaded.wait(Duration::from_millis(100));
+            } else if reader.seek(SeekFrom::Start(from)).is_err() {
+                return;
+            }
         }
     }
 }
 
-impl Seek for HttpMediaSource {
-    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-        // Symphonia demuxers (notably isomp4) probe stream length via
-        // `seek(SeekFrom::End(0))` + `seek(SeekFrom::Start(pos))`. Forwarding
-        // `End(0)` or a no-op `Start(cursor_pos)` / `Current(0)` to
-        // `StreamDownload` while prefetching causes `HttpStream` to replace
-        // the live stream with `stream::empty()` and issue a new range request.
-        if let (SeekFrom::End(0), Some(len)) = (pos, self.byte_len) {
-            if !self.download_complete.load(Ordering::Acquire) {
-                self.pending_eof = true;
-                return Ok(len);
-            }
+impl Read for HttpMediaSource {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() || self.byte_len.is_some_and(|len| self.cursor_pos >= len) {
+            return Ok(0);
         }
-        if matches!(pos, SeekFrom::Current(0)) {
-            if self.pending_eof {
-                return Ok(self.byte_len.unwrap_or(self.cursor_pos));
-            }
-            return Ok(self.cursor_pos);
+        // what was loaded is still played when the download broke off
+        let mut there = self.loaded.read(self.cursor_pos, buf);
+        if there.is_none() {
+            self.load();
+            there = self.loaded.read(self.cursor_pos, buf);
         }
-        if let SeekFrom::Start(target) = pos {
-            if target == self.cursor_pos {
-                self.pending_eof = false;
-                return Ok(target);
+        let n = match (there, self.reader.as_mut()) {
+            (Some(n), _) => n,
+            // It is over: the reader knows whether it ended or broke off.
+            (None, Some(reader)) => {
+                reader.seek(SeekFrom::Start(self.cursor_pos))?;
+                reader.read(buf)?
             }
-        }
-        let effective_pos = if self.pending_eof {
-            self.pending_eof = false;
-            if let (SeekFrom::Current(delta), Some(len)) = (pos, self.byte_len) {
-                let target = if delta >= 0 {
-                    len.saturating_add(delta as u64)
-                } else {
-                    len.saturating_sub(delta.unsigned_abs())
-                };
-                SeekFrom::Start(target)
-            } else {
-                pos
-            }
-        } else {
-            pos
+            (None, None) => 0,
         };
-        match self.reader.as_mut() {
-            Some(r) => {
-                let new_pos = r.seek(effective_pos).or_else(|e| match effective_pos {
-                    SeekFrom::Start(at) if self.loaded.reaches(at) => Ok(at),
-                    SeekFrom::Current(by) => self.cursor_pos.checked_add_signed(by).filter(|&at| self.loaded.reaches(at)).ok_or(e),
-                    _ => Err(e),
+        self.cursor_pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for HttpMediaSource {
+    /// Only says where to read on: demuxers look at the end and turn back before they read (notably isomp4), which is
+    /// not to stop the download.
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        let Some(reader) = self.reader.as_mut() else {
+            return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "Stream reader closed"));
+        };
+        let target = match pos {
+            SeekFrom::Start(at) => Some(at),
+            SeekFrom::Current(by) => self.cursor_pos.checked_add_signed(by),
+            SeekFrom::End(by) => {
+                let len = self.byte_len.ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::Unsupported, "The stream has no known length")
                 })?;
-                self.cursor_pos = new_pos;
-                Ok(new_pos)
+                len.checked_add_signed(by)
             }
-            None => Err(std::io::Error::new(
-                std::io::ErrorKind::BrokenPipe,
-                "Stream reader closed",
-            )),
+        };
+        let target = target.ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "A place before the start of the stream")
+        })?;
+        if !self.loaded.reaches(target) {
+            if reader.cancellation_token().is_cancelled() && Some(target) != self.byte_len {
+                // It broke off before it came there, which the reader says.
+                reader.seek(SeekFrom::Start(target))?;
+            }
+            self.jumped = true;
+        } else if target > 0 {
+            // A look elsewhere is over. The start still loads ahead: a demuxer looks at the end before it reads there.
+            self.jumped = false;
         }
+        self.cursor_pos = target;
+        Ok(target)
     }
 }
 
@@ -1863,8 +1937,9 @@ fn open_media_source_ex(
     let complete_flag = Arc::clone(&download_complete);
     let progress_tx = event_tx.clone();
     let mut last_reported: f32 = -1.0;
-    let settings = Settings::default().on_progress(
-        move |stream: &HttpStream<AudionHttpClient>, state, _| {
+    // `HttpMediaSource::load` waits for enough to play from, so the download is not to.
+    let settings = Settings::default().prefetch_bytes(0).on_progress(
+        move |stream: &TurningStream, state, _| {
             let is_complete = matches!(state.phase, StreamPhase::Complete);
             if is_complete {
                 complete_flag.store(true, Ordering::Release);
@@ -1894,7 +1969,7 @@ fn open_media_source_ex(
     let loaded = Loaded::default();
     let storage_loaded = loaded.clone();
     let (ua, extra_headers) = resolve_effective_headers(path_or_url, &parsed);
-    let reader = rt
+    let (reader, ranges) = rt
         .block_on(async move {
             let mut default_headers = HeaderMap::new();
             default_headers.insert(header::ACCEPT, HeaderValue::from_static("*/*"));
@@ -1962,9 +2037,13 @@ fn open_media_source_ex(
             let stream = HttpStream::new(client, parsed)
                 .await
                 .map_err(|e| format!("Failed to open HTTP stream: {}", e))?;
-            StreamDownload::from_stream(stream, stream_temp_storage(storage_loaded), settings)
+            let ranges = stream.header("Accept-Ranges").is_some_and(|unit| !unit.eq_ignore_ascii_case("none"))
+                || stream.header("Content-Range").is_some();
+            let stream = TurningStream { stream, turned: false, rest: None };
+            let reader = StreamDownload::from_stream(stream, stream_temp_storage(storage_loaded), settings)
                 .await
-                .map_err(|e| format!("Failed to start stream download: {}", e))
+                .map_err(|e| format!("Failed to start stream download: {}", e))?;
+            Ok::<_, String>((reader, ranges))
         })
         .map_err(|e| format!("Failed to open HTTP stream '{}': {}", path_or_url, e))?;
 
@@ -1989,8 +2068,9 @@ fn open_media_source_ex(
             download_complete,
             seekable,
             progressive,
+            ranges,
             cursor_pos: 0,
-            pending_eof: false,
+            jumped: true,
             cache_target,
             cache_url,
         }),

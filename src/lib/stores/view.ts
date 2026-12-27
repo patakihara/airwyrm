@@ -225,6 +225,9 @@ export function goToLibraryAll(): void {
     currentView.set({ type: 'library-all' });
 }
 
+/** The pages whose own header reaches the top of the phone's screen, with their back button in it. */
+export const PAGES_WITH_HEADER: string[] = ['album-detail', 'artist-detail', 'playlist-detail', 'item'];
+
 export function goToTracks(): void {
     currentView.set({ type: 'tracks' });
 }

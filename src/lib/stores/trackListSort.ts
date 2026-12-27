@@ -10,11 +10,14 @@ export type TrackListSortField =
     | 'album'
     | 'duration'
     | 'date_added'
+    | 'random'
     | null;
 
 export interface TrackListSortState {
     field: TrackListSortField;
     direction: 'asc' | 'desc';
+    /** What a random order is made of. */
+    seed?: number;
 }
 
 const STORAGE_KEY = 'audion.tracklist.sort.v1';
@@ -25,6 +28,7 @@ const FIELDS: readonly Exclude<TrackListSortField, null>[] = [
     'album',
     'duration',
     'date_added',
+    'random',
 ];
 
 export const DEFAULT_TRACKLIST_SORT: TrackListSortState = {

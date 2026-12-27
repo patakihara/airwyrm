@@ -51,7 +51,8 @@
     type MbArtistInfo,
     type Track,
   } from "$lib/api/tauri";
-  import { goToAlbumDetail, goToArtistDetail } from "$lib/stores/view";
+  import { goToAlbumDetail } from "$lib/stores/view";
+  import { goToBy } from "$lib/auralis/by";
   import { likedTrackIds, toggleLike } from "$lib/stores/liked";
   import { isStatsForNerdsOpen, toggleFullScreen } from "$lib/stores/ui";
   import { addToast } from "$lib/stores/toast";
@@ -523,7 +524,7 @@
                 marquee
                 marqueeTrigger="hover"
                 resetKey={$currentTrack.id}
-                on:select={(e) => goToArtistDetail(e.detail)}
+                on:select={(e) => goToBy(e.detail)}
               />
             </div>
             {#if $currentTrack.album}

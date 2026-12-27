@@ -43,7 +43,7 @@
     import { customArtworks } from "$lib/stores/customArtwork";
     import { formatDuration } from "$lib/api/tauri";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
-    import { goToArtistDetail } from "$lib/stores/view";
+    import { goToBy } from "$lib/auralis/by";
     import { onMount, onDestroy } from "svelte";
     import Icon from "$lib/components/Icon.svelte";
     import ComingUp from "$lib/auralis/ComingUp.svelte";
@@ -226,10 +226,10 @@
         mobileContentScrollTop = (e.target as HTMLElement).scrollTop;
     }
 
-    function handleArtistSelect(artistName: string) {
+    function handleArtistSelect(artistName: string, track: Track | null) {
         if (get(isQueueVisible)) isQueueVisible.set(false);
         if (get(isFullScreen)) closeFullScreen();
-        goToArtistDetail(artistName);
+        void goToBy(artistName, track);
     }
 
     function observeHeight(node: HTMLElement, onHeight: (h: number) => void) {
@@ -583,7 +583,7 @@
                                     marqueeTrigger="external"
                                     marqueeActive={hoveredCurrentTrack}
                                     resetKey={$currentTrack.id}
-                                    on:select={(e) => handleArtistSelect(e.detail)}
+                                    on:select={(e) => handleArtistSelect(e.detail, $currentTrack)}
                                 />
                             </div>
                             <span class="track-duration"
@@ -685,7 +685,7 @@
                                                     marqueeTrigger="external"
                                                     marqueeActive={hoveredQueueKey === item.track.id + "-next-" + item.index}
                                                     resetKey={item.track.id}
-                                                    on:select={(e) => handleArtistSelect(e.detail)}
+                                                    on:select={(e) => handleArtistSelect(e.detail, item.track)}
                                                 />
                                             </div>
                                         </button>
@@ -781,7 +781,7 @@
                                                     marqueeTrigger="external"
                                                     marqueeActive={hoveredQueueKey === item.track.id + "-history-" + item.index}
                                                     resetKey={item.track.id}
-                                                    on:select={(e) => handleArtistSelect(e.detail)}
+                                                    on:select={(e) => handleArtistSelect(e.detail, item.track)}
                                                 />
                                             </div>
                                         </button>
