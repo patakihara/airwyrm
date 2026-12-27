@@ -12,6 +12,7 @@
   } from "$lib/api/tauri";
   import {
     playTracks,
+    askToPlay,
     togglePlay,
     currentTrack,
     isPlaying,
@@ -616,8 +617,10 @@
   /** Plays the list from its track at `index`. An order of the whole library plays all of it. */
   async function playSorted(index: number) {
     const { id } = sortedTracks[index];
+    const isLast = askToPlay();
     const list = sortField ? await wholeList() : sortedTracks;
-    playTracks(list, Math.max(0, list.findIndex((track) => track.id === id)), playbackContext);
+    const at = list.findIndex((track) => track.id === id);
+    if (at >= 0 && isLast()) playTracks(list, at, playbackContext);
   }
 
   function playTrackAtIndex(trackIndex: number, trackId: number) {
@@ -697,7 +700,9 @@
   }
 
   async function handleMobileShuffleAll() {
+    const isLast = askToPlay();
     const list = queueTracks && queueTracks.length > 0 ? queueTracks : await wholeList();
+    if (!isLast()) return;
     const playable = list.filter((t) => !getCachedUnavailable(t));
     if (playable.length === 0) return;
     const randomTrack = playable[Math.floor(Math.random() * playable.length)];

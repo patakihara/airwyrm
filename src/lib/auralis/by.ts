@@ -41,6 +41,8 @@ currentTrack.subscribe((track) => {
 
 /** How long a tap waits for the server before it says so. */
 const PATIENCE = 400;
+/** How long it waits at all, as a slow server's answer may take a minute. */
+const LIMIT = 5000;
 let asked = 0;
 
 /** Goes to who `track` is by, of whose artists `name` is one. */
@@ -51,8 +53,9 @@ export async function goToBy(name: string, track: Track | null = get(currentTrac
     if (isBook(key)) return goToItem(key);
     const from = get(currentView);
     // Without an answer its own page is as near as this gets, and says what is wrong.
+    const tooLate = new Promise<undefined>((done) => setTimeout(done, LIMIT));
     const slow = setTimeout(() => addToast(get(_)('recs.loading', { default: 'Loading…' }), 'info'), PATIENCE);
-    const show = await showOf(key);
+    const show = await Promise.race([showOf(key), tooLate]);
     clearTimeout(slow);
     // Gone elsewhere meanwhile.
     if (mine === asked && get(currentView) === from) goToItem(show ?? key);

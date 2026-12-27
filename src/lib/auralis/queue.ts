@@ -14,7 +14,7 @@ import { recordRecentPlayContext, recordTrackPlay } from '$lib/stores/activity';
 import { loadPersistedState, savePersistedState, type PersistedState } from '$lib/stores/persist';
 import {
     activeBackend, bufferedProgress, clearUpcoming, currentTime, currentTrack, cycleRepeat, dismissPlayer,
-    duration, isPlaying, isStreaming, isTrackLoading, nextTrack, pause, playbackContext, playFromQueue, playTrack, playTracks,
+    duration, goOn, isPlaying, isStreaming, isTrackLoading, nextTrack, pause, playbackContext, playFromQueue, playTrack, playTracks,
     pluginEvents, previousTrack, queue, queueIndex, removeFromQueue, reorderQueue, repeat, resume, seek, shuffle,
     shuffledIndex, shuffledIndices, togglePlay, toggleShuffle, userQueueCount, type PlaybackContext,
 } from '$lib/stores/player';
@@ -783,10 +783,10 @@ function placeOf(index: number): () => number {
 /** What is asked for while the queue goes over to Audion's, as Audion's function is asked for it once it has. */
 const LATER: Asked = {
     playTrack: (track, startTime) => () => playTrack(track, false, startTime),
-    playTracks: (...given) => () => playTracks(...given),
+    playTracks: (...given) => () => goOn(() => playTracks(...given)),
     playFromQueue(index, startTime) {
         const at = placeOf(index);
-        return () => playFromQueue(at(), startTime);
+        return () => goOn(() => playFromQueue(at(), startTime));
     },
     togglePlay: () => togglePlay,
     pause: () => pause,
@@ -795,7 +795,10 @@ const LATER: Asked = {
     previousTrack: () => previousTrack,
     seek: (...given) => () => seek(...given),
     skip: (seconds) => () => auralis.skip(seconds),
-    playItem: (key, from) => async () => void (await (await import('./play')).playItem(key, from)),
+    playItem: (key, from) => async () => {
+        const { playItem } = await import('./play');
+        await goOn(() => playItem(key, from));
+    },
     queueItem: (...given) => async () => void (await (await import('./play')).queueItem(...given)),
     dismissPlayer: () => dismissPlayer,
     toggleShuffle: () => toggleShuffle,

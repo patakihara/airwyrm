@@ -21,6 +21,8 @@ export {
     registerSleepTimerHooks, registerItemHooks,
 } from './playback';
 
+export { askToPlay, goOn } from './asked';
+
 // Queue management
 export {
     addToQueue, removeFromQueue, reorderQueue, clearUpcoming,

@@ -7,7 +7,7 @@ import { derived, get, writable } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import type { Track } from '$lib/api/tauri';
 import {
-    activeBackend, currentTime, currentTrack, duration, isPlaying, isTrackLoading, pause, playbackSpeed, playFromQueue,
+    activeBackend, askToPlay, currentTime, currentTrack, duration, goOn, isPlaying, isTrackLoading, pause, playbackSpeed, playFromQueue,
     playTracks, queue, queueIndex, registerItemHooks, seek, shuffle, toggleShuffle,
 } from '$lib/stores/player';
 import { addToast } from '$lib/stores/toast';
@@ -106,6 +106,7 @@ interface From {
 /** Plays an item from where the person left it, or from `at` seconds in. Answers whether it did. */
 export async function playItem(key: string, from: From = {}): Promise<boolean> {
     const mine = ++asked;
+    if (!from.still) askToPlay();
     // What Audion's queue goes on with by itself stays there.
     if (!from.still && !from.inQueue && isSpokenKey(key) && queueOwner?.takesItem()) {
         await queueOwner.playItem(key, from);
@@ -126,10 +127,10 @@ export async function playItem(key: string, from: From = {}): Promise<boolean> {
         if (held.length === tracks.length && get(queue).length > held.length) {
             queue.update((q) => q.map((track, i) => tracks[held.indexOf(i)] ?? track));
             follow({ key, plan: p, guest: held[0] > 0 });
-            void playFromQueue(held[index], start);
+            void goOn(() => playFromQueue(held[index], start));
         } else {
             main.set({ key, plan: p });
-            playTracks(tracks, index, undefined, start);
+            goOn(() => playTracks(tracks, index, undefined, start));
         }
         return true;
     } catch (e) {

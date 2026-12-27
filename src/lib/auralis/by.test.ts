@@ -68,4 +68,16 @@ describe('who a track is by', () => {
         vi.useRealTimers();
         expect(at.went.at(-1)).toBe('item abs:late');
     });
+
+    it('is the episode itself when the answer takes too long, which then leads nowhere', async () => {
+        vi.useFakeTimers();
+        at.items['abs:stuck'] = new Promise((done) => setTimeout(() => done({ episode: { show: { source: 'abs', id: 'late' } } }), 9000));
+        const going = goToBy('', spoken('stuck'));
+        await vi.advanceTimersByTimeAsync(4900);
+        expect(at.went).toEqual([]);
+        await vi.advanceTimersByTimeAsync(5000);
+        await going;
+        vi.useRealTimers();
+        expect(at.went).toEqual(['item abs:stuck']);
+    });
 });

@@ -27,6 +27,7 @@ import { submitListenbrainzListen, submitLastfmNowPlaying, submitLastfmScrobble 
 import { activeRemoteDevice } from '$lib/stores/websocket';
 import { pluginStore } from '$lib/stores/plugin-store';
 import { buildSmartOrder, type TrackAffinity } from './smartShuffle';
+import { askToPlay } from './asked';
 import {
     nativeAudioPlay, nativeAudioPreload, nativeAudioPause, nativeAudioResume,
     nativeAudioStop, nativeAudioSetVolume, nativeAudioSeek, nativeAudioSetRepeatOne,
@@ -1442,6 +1443,7 @@ export function playTracks(
     startTime: number = 0,
     shuffled?: boolean,
 ): void {
+    askToPlay();
     if (ownsFor(tracks)) return queueOwner.playTracks(tracks, startIndex, context, startTime, shuffled);
     if (shuffled !== undefined) shuffle.set(shuffled);
     const currentQueue = get(queue);
@@ -1959,6 +1961,7 @@ export function cycleRepeat(): void {
 
 /** Settles once the track plays, or something else was started instead. */
 export async function playFromQueue(index: number, startTime = 0): Promise<void> {
+    askToPlay();
     if (ownsQueue()) return queueOwner.playFromQueue(index, startTime);
     const q = get(queue);
     const currentIdx = get(queueIndex);
