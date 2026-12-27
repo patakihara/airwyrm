@@ -10,6 +10,7 @@ import {
     activeBackend, currentTime, currentTrack, duration, isPlaying, isTrackLoading, pause, playbackSpeed, playFromQueue,
     playTracks, queue, queueIndex, registerItemHooks, seek, shuffle, toggleShuffle,
 } from '$lib/stores/player';
+import { spokenSpeed } from '$lib/stores/player/speed';
 import { addToast } from '$lib/stores/toast';
 import { artUrl, byline, followingOf, item, plan, refKey, reordered, type Card, type Chapter, type Item, type Plan } from './api';
 import { putInOwn } from './own';
@@ -327,6 +328,9 @@ function playNextItem(failed: boolean): Promise<boolean> | null {
 }
 
 export function initAuralisPlayback(): void {
+    playing.subscribe((now) => {
+        if (now && !ownsQueue()) spokenSpeed.set(now.plan.speed ?? null);
+    });
     leading.subscribe(refreshComing);
     reordered.subscribe(refreshComing);
     registerItemHooks({ step: stepByTime, ended: playNextItem, restart, reached });

@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use serde::Serialize;
 
 use super::line::{Context, Entry, Group, How, Item, Known, Media, More, Named, Origin, OriginKind, Position, Put};
-use super::line::{QUEUES, Queue, QueueType, Repeat, Session, Style};
+use super::line::{QUEUES, Queue, QueueType, Repeat, Session, Speed, Style};
 
 /// Chance, and ids where the one worked out is taken.
 pub trait Luck {
@@ -1294,6 +1294,19 @@ fn out_of_place(list: &mut [Item], moves: impl Fn(&Item) -> bool, order: Option<
     }
 }
 
+/// `speed` kept for all that is known of its book or show.
+pub fn at_speed(session: &Session, speed: &Speed) -> Session {
+    let mut to = session.clone();
+    let currents = [&mut to.currents.music, &mut to.currents.spoken].into_iter().flatten();
+    currents.chain(&mut to.upcoming).for_each(|entry| set_speed(&mut entry.speed, speed));
+    to
+}
+
+/// Makes `now` the new `speed` where that is of the same book or show.
+pub fn set_speed(now: &mut Option<Speed>, speed: &Speed) {
+    now.iter_mut().filter(|now| now.of == speed.of).for_each(|now| now.rate = speed.rate);
+}
+
 /// Music's repeat set. A queue that stops going round loses what waits there only by it.
 pub fn repeated(session: &Session, mode: Repeat) -> Session {
     if mode == session.repeat {
@@ -1886,7 +1899,7 @@ pub(super) mod tests {
             Told::Shuffle { on: true, order } => Some(shuffled(s, order.as_deref(), &mut Fixed::default())),
             Told::Shuffle { on: false, .. } => Some(in_order(s)),
             Told::Repeat { mode } => Some(repeated(s, *mode)),
-            Told::Position { .. } => unreachable!(),
+            Told::Position { .. } | Told::Speed(_) => unreachable!(),
         }
     }
 
