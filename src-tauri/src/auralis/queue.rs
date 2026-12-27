@@ -89,8 +89,8 @@ pub trait World: Luck {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Downloaded {
     pub whole: Whole,
-    /// Where the person was in it, as far as this device knows, in seconds.
-    pub place: f64,
+    /// Where the person was in it, as far as this device knows.
+    pub place: Option<Position>,
     pub skips: Vec<Skip>,
 }
 
@@ -547,7 +547,7 @@ struct Asked {
     plays: bool,
     since: i64,
     looks: u32,
-    /// What was chosen, while neither the server was told of it nor this device plays it by itself.
+    /// What was chosen, until it plays.
     chosen: Option<Chosen>,
 }
 
@@ -557,6 +557,19 @@ struct Chosen {
     media: Media,
     from: Option<f64>,
     of: Option<Of>,
+    /// The command that told the server of it.
+    told: Option<String>,
+}
+
+/// A book or episode that began here where this device knew the person to be, while the server may know better.
+struct Unsure {
+    media: Media,
+    /// Where it began, in seconds.
+    from: f64,
+    /// When the person was there.
+    taken_at: i64,
+    /// Seconds heard of it since.
+    heard: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -623,6 +636,7 @@ pub struct Player {
     record: Option<Record>,
     /// What to pass over in the episode last asked for.
     skips: Option<Skips>,
+    unsure: Option<Unsure>,
     /// How often the session was read again for its picks since it changed.
     looks: u32,
     notice: Option<Notice>,
@@ -990,9 +1004,10 @@ impl Player {
         let now = self.now.as_ref().filter(|now| session.current().is_some_and(|c| c.id() == now.entry.id()));
         if let Some(now) = now {
             let ms = (now.position * 1000.0).round() as u64;
+            let taken_at = self.unsure.as_ref().map_or_else(|| world.now(), |unsure| unsure.taken_at);
             // Where it only stood still, it may have been moved on elsewhere since.
             session.queues.of_mut(session.active).position.take_if(|position| position.ms != ms);
-            session.queues.of_mut(session.active).position.get_or_insert(Position { ms, taken_at: world.now() });
+            session.queues.of_mut(session.active).position.get_or_insert(Position { ms, taken_at });
         }
         Some(Kept {
             session,
@@ -1645,7 +1660,9 @@ impl Player {
         if listened > 0.0 {
             now.hear(listened, world.now());
         }
-        if now.untold >= TELL_EVERY {
+        let untold = now.untold;
+        self.hears_unsure(listened, world);
+        if untold >= TELL_EVERY {
             self.say_position(!self.playing, world);
         }
         self.opened();
@@ -1928,6 +1945,9 @@ impl Player {
         if !awaited && self.waits_for_item() {
             self.gives_up(Notice::Gone, world);
         }
+        if self.finds_place(current.as_ref(), theirs, world) {
+            return;
+        }
         match (&mut self.now, current) {
             (Some(now), Some(current)) if now.entry.id() == current.id() => {
                 now.entry = current;
@@ -2106,8 +2126,16 @@ impl Player {
             return false;
         };
         let is_jump = !is_first && book.as_ref() == Some(&named.media);
-        let told = if is_jump { Told::Jump { item_id: named.item_id, again } } else { Told::Started(named) };
-        self.log(vec![told], world);
+        let unsure = self.unsure.take_if(|unsure| is_jump || unsure.media == named.media);
+        if unsure.is_some() && !is_jump {
+            // On into the next chapter from where it began here. What is told of that waits as its place does.
+            self.unsure = unsure;
+        } else {
+            // The server may be in another chapter, from which it knows no way to this one.
+            let is_known = is_jump && unsure.is_none();
+            let told = if is_known { Told::Jump { item_id: named.item_id, again } } else { Told::Started(named) };
+            self.log(vec![told], world);
+        }
         self.go(to);
         true
     }
@@ -2167,6 +2195,7 @@ impl Player {
     /// Has `entry` for the current item, not yet played.
     fn put(&mut self, entry: Option<Entry>) {
         self.over();
+        self.unsure.take_if(|unsure| entry.as_ref().is_none_or(|entry| entry.item.named.media != unsure.media));
         self.begun += u64::from(entry.is_some());
         self.now = entry.map(|entry| Now::of(self.completed(entry)));
     }
@@ -2309,6 +2338,10 @@ impl Player {
     fn say_position(&mut self, paused: bool, world: &mut dyn World) {
         if let Some(play) = self.now.as_ref().and_then(Now::play) {
             self.effects.push(Effect::Heard { play, over: false });
+        }
+        if self.unsure.is_some() {
+            // Told now, it would count as the newest place there is.
+            return;
         }
         let (Some(now), Some(session)) = (&mut self.now, &mut self.session) else { return };
         let has_news = match now.entry.queue {

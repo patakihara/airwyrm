@@ -32,7 +32,7 @@ object AuralisDownloads {
     /** How long nothing may be fetched, as when the server is away, before Android is to try again later. */
     private const val PATIENCE_MS = 60_000L
 
-    /** `title` is null while nothing is being fetched. */
+    /** `title` is null while nothing comes in. */
     private class Work(json: JSONObject) {
         private val loading = json.optJSONObject("loading")
         val left = json.getInt("left")
@@ -56,6 +56,8 @@ object AuralisDownloads {
 
     fun hear(context: Context, said: JSONObject) {
         val now = Work(said)
+        // one that is done was fetched, also when that was too quick to be told
+        if (now.left != work?.left) stopWatch()
         work = now
         if (now.left == 0) {
             finish(again = false)
@@ -94,11 +96,17 @@ object AuralisDownloads {
         ended.service.jobFinished(ended.params, again)
     }
 
+    private fun stopWatch() {
+        isResting = false
+        main.removeCallbacks(giveUp)
+    }
+
     private fun watch() {
         val rests = run != null && work?.title == null
         if (rests == isResting) return
-        isResting = rests
-        if (rests) main.postDelayed(giveUp, PATIENCE_MS) else main.removeCallbacks(giveUp)
+        if (!rests) return stopWatch()
+        isResting = true
+        main.postDelayed(giveUp, PATIENCE_MS)
     }
 
     private fun schedule(context: Context, work: Work) {

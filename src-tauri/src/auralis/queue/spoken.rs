@@ -231,8 +231,12 @@ impl Player {
             self.begin(world);
             return false;
         }
-        now.position = if has_more { part.to } else { end.unwrap_or(part.to) };
-        now.unsaid = true;
+        let at = if has_more { part.to } else { end.unwrap_or(part.to) };
+        (now.position, now.unsaid) = (at, true);
+        if !has_more && self.whole_of(&entry.item.named.media).is_none_or(|whole| at >= whole.length() - TAIL) {
+            // Heard to its end, however short that was.
+            self.stays_here(world);
+        }
         if has_more {
             self.begin(world);
         }
@@ -266,6 +270,8 @@ impl Player {
 
     /// To `to` seconds from the start of the book or episode, into whichever chapter that falls. A seek is no play.
     pub(super) fn seek_to(&mut self, to: f64, world: &mut dyn World) {
+        // Whoever goes to a place in it wants to be there.
+        self.stays_here(world);
         let Some(now) = &self.now else { return };
         // Whoever goes back into a part wants to hear it, also further on in it. On the way forward it is passed over.
         if let Some(skips) = &mut self.skips {
@@ -439,28 +445,31 @@ impl Player {
             return self.play(world);
         }
         if world.downloaded(&media).is_some() {
-            return self.chooses(Chosen { media, from, of }, world);
+            return self.chooses(Chosen { media, from, of, told: None }, world);
         }
         self.asks_for_item(media, from, of, world);
     }
 
-    /// Has the server play the book or episode `media`, and say from where.
-    pub(super) fn asks_for_item(&mut self, media: Media, from: Option<f64>, of: Option<Of>, world: &mut dyn World) {
+    /// Has the server play the book or episode `media`, and say from where. Answers with the command's id.
+    pub(super) fn asks_for_item(&mut self, media: Media, from: Option<f64>, of: Option<Of>, world: &mut dyn World) -> String {
         self.say_position(!self.playing, world);
         let is_show = of.as_ref().is_some_and(|of| of.media.as_ref() == Some(&media));
         let refs = vec![Added { media: media.clone(), item_id: None }];
         let from = from.map(|from| (from * 1000.0).round() as u64);
-        self.log(vec![Told::Add { refs, how: How::Now, start: None, from, of, shuffle: None }], world);
+        let id = world.new_id();
+        let told = Told::Add { refs, how: How::Now, start: None, from, of, shuffle: None };
+        self.log_as(vec![(id.clone(), told, None)], world);
         self.changes += 1;
         self.ask(Wanted::Item((!is_show).then_some(media)), true, world);
         self.turn += 1;
         self.effects.push(Effect::Wake { after: Duration::from_millis(ANSWER_WITHIN as u64), turn: self.turn });
+        id
     }
 
     /// Tells the server which page the current episode was played on, once it is known where in it that is: the place
     /// told counts as the newest there is.
     pub(super) fn says_page(&mut self, world: &mut dyn World) {
-        if self.page.is_none() || self.now.as_ref().is_some_and(|now| now.stage == Stage::Asking) {
+        if self.page.is_none() || self.unsure.is_some() || self.now.as_ref().is_some_and(|now| now.stage == Stage::Asking) {
             return;
         }
         let Some((media, of)) = self.page.take() else { return };

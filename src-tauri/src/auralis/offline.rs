@@ -12,7 +12,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use futures::StreamExt;
 use reqwest::{Method, StatusCode, header};
@@ -34,6 +34,10 @@ const OVER: f64 = 5.0;
 /// The wait after a failure, which doubles with each.
 const FIRST_REST: Duration = Duration::from_secs(10);
 const LONGEST_REST: Duration = Duration::from_secs(10 * 60);
+/// As long as the server may have one rest.
+const LONGEST_ASKED: Duration = Duration::from_secs(60 * 60);
+/// How much longer than all others one rests that the server did not answer to, so that another has its turn first.
+const TURN: Duration = Duration::from_secs(1);
 /// How often one is tried while the server is there and only this fails.
 const MOST_TRIES: u32 = 8;
 const TELL_EVERY: Duration = Duration::from_millis(500);
@@ -120,23 +124,22 @@ struct Part {
     kind: Option<String>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default)]
 struct List {
     items: Vec<Item>,
+    /// What was kept of items that this version cannot read. It stays as it was, for one that can.
+    odd: Vec<Value>,
     /// Whether nothing is to be fetched now.
-    #[serde(default)]
     held: bool,
     /// Whether that is done over a metered network too.
-    #[serde(default)]
     any_network: bool,
-    #[serde(skip)]
     person: Option<String>,
     /// What is being fetched, and how many bytes there are of its current file.
-    #[serde(skip)]
     loading: Option<(Media, u64)>,
     /// How often each failed, by its folder, and until when it rests.
-    #[serde(skip)]
     rests: HashMap<String, (u32, Instant)>,
+    /// Until when the server had each rest. By the clock, as `Instant` stands still while a phone sleeps.
+    asked: HashMap<String, SystemTime>,
 }
 
 /// What the page shows of an item.
@@ -183,6 +186,12 @@ enum Stop {
     Dropped,
     /// The server is not there.
     Away,
+    /// The connection was cut in the middle of the file, of which it `gained` some or nothing.
+    Broke { gained: bool },
+    /// The server says when to ask again.
+    Rests(Duration),
+    /// There is no room on this device.
+    Full,
     /// It may work another time.
     Later(String),
     Never(String),
@@ -223,6 +232,11 @@ fn number_of(track: &Track) -> Option<usize> {
     number.parse().ok()
 }
 
+/// Those of `items` that are songs, by their ids in the library.
+fn songs_of<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<i64> {
+    items.filter_map(|item| Some(item.song.as_ref()?.track)).collect()
+}
+
 fn is_same_file(one: &Track, other: &Track) -> bool {
     (one.duration - other.duration).abs() <= LENGTH
 }
@@ -243,7 +257,8 @@ impl List {
     /// For Android, which keeps the app running while `left` is not 0.
     fn sign(&self) -> Value {
         let waiting = || self.items.iter().filter(|item| item.step == Step::Waiting);
-        let loading = self.loading.as_ref().and_then(|(media, bytes)| {
+        // Only once something comes of it, or a server that has it asked for again and again would keep the app running.
+        let loading = self.loading.as_ref().filter(|(_, bytes)| *bytes > 0).and_then(|(media, bytes)| {
             let item = waiting().find(|item| item.media == *media)?;
             Some(json!({ "title": item.title, "percent": (item.progress(*bytes) * 100.0) as u32 }))
         });
@@ -306,6 +321,15 @@ impl Item {
     }
 }
 
+impl Auralis {
+    /// Tells the page that these songs do not come.
+    fn gives_up_songs(&self, songs: Vec<i64>, why: &str) {
+        for track in songs {
+            self.emit("auralis-song-downloaded", SongDone { track, path: None, error: Some(why.into()) });
+        }
+    }
+}
+
 impl Shelf {
     /// `app` is the app's own folder.
     pub(super) fn new(app: &Path) -> Shelf {
@@ -331,27 +355,61 @@ impl Shelf {
     fn with<T>(&self, me: &Auralis, work: impl FnOnce(&mut List, &str) -> T) -> Option<T> {
         let saved = me.saved();
         let person = saved.token.and(saved.person);
+        let mut left = vec![];
         let mut list = self.list.lock().unwrap();
         if list.person != person {
+            left = songs_of(list.items.iter().filter(|item| item.step == Step::Waiting));
             *list = person.as_deref().map(|person| self.read(person)).unwrap_or_default();
             list.person = person.clone();
         }
-        person.map(|person| work(&mut list, &person))
+        let done = person.map(|person| work(&mut list, &person));
+        drop(list);
+        // They go on once their person is back, but no page waits for that.
+        me.gives_up_songs(left, "You signed out of Auralis");
+        done
     }
 
     fn save(&self, list: &List) {
         let Some(person) = &list.person else { return };
+        let items = list.items.iter().filter_map(|item| serde_json::to_value(item).ok());
+        let items: Vec<Value> = items.chain(list.odd.iter().cloned()).collect();
+        let kept = json!({ "items": items, "held": list.held, "any_network": list.any_network });
         let saved = std::fs::create_dir_all(&self.dir)
-            .and_then(|()| write_private(&file_of(&self.dir, "downloads", person), list));
+            .and_then(|()| write_private(&file_of(&self.dir, "downloads", person), &kept));
         if let Err(e) = saved {
             tracing::error!("[AURALIS] the list of downloads could not be saved: {e}");
         }
     }
 
-    /// The list as it was left. What is on the disk and not in it goes, and what is in it and not on the disk is fetched
-    /// again.
+    /// The list as it was left. What is in it and not on the disk is fetched again. What is on the disk and not in it
+    /// goes, but only when the list could be read: else nobody knows what it is, and it may be all there is.
     fn read(&self, person: &str) -> List {
-        let mut list = List::deserialize(read_kept(&file_of(&self.dir, "downloads", person))).unwrap_or_default();
+        let file = file_of(&self.dir, "downloads", person);
+        let aside = file.with_extension("json.unread");
+        let mut kept = read_kept(&file);
+        if kept.is_null() {
+            // One put aside as the disk did not give it just then may be good.
+            let again = std::fs::read(&aside).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+            if let Some(again) = again.filter(|_| std::fs::rename(&aside, &file).is_ok()) {
+                kept = again;
+            }
+        }
+        let is_read = kept["items"].is_array();
+        if !is_read && !kept.is_null() {
+            tracing::error!("[AURALIS] the list of downloads is none");
+            let _ = std::fs::rename(&file, &aside);
+        }
+        let mut list =
+            List { held: kept["held"] == true, any_network: kept["any_network"] == true, ..List::default() };
+        for one in kept["items"].as_array().into_iter().flatten() {
+            match Item::deserialize(one) {
+                Ok(item) => list.items.push(item),
+                Err(e) => {
+                    tracing::error!("[AURALIS] a download could not be read: {e}");
+                    list.odd.push(one.clone());
+                }
+            }
+        }
         for item in &mut list.items {
             let folder = self.folder(person, item);
             for part in &mut item.files {
@@ -361,10 +419,15 @@ impl Shelf {
                 }
             }
         }
+        let odd: Vec<Option<String>> = list.odd.iter().map(|one| one["folder"].as_str().map(str::to_string)).collect();
+        if !is_read || aside.exists() || odd.contains(&None) {
+            return list;
+        }
         let all = file_of(&self.dir, "files", person).with_extension("");
         for entry in std::fs::read_dir(all).into_iter().flatten().flatten() {
             let name = entry.file_name();
-            if !list.items.iter().any(|item| name.to_str() == Some(&*item.folder)) {
+            let is_listed = list.items.iter().any(|item| name.to_str() == Some(&*item.folder));
+            if !is_listed && !odd.contains(&name.to_str().map(str::to_string)) {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }
@@ -455,8 +518,7 @@ impl Shelf {
         let found = self.with(me, |list, _| {
             let item = list.items.iter().find(|item| item.media == *media && item.is_done())?;
             let whole = item.whole.clone()?;
-            let place = item.place.map_or(0.0, |place| place.ms as f64 / 1000.0);
-            Some(Downloaded { place, skips: item.skips.clone(), whole })
+            Some(Downloaded { place: item.place, skips: item.skips.clone(), whole })
         });
         found.flatten()
     }
@@ -544,20 +606,29 @@ impl Shelf {
         Ok(())
     }
 
-    /// Takes `gone` off this device. What is being fetched stops with its next bytes.
+    /// Takes `gone` off this device, as a person asks. A page that waits for a song of them waits no longer.
     fn remove(&self, me: &Auralis, gone: &[Media]) {
-        let folders = self.with(me, |list, person| {
-            let folders: Vec<PathBuf> =
-                list.items.iter().filter(|item| gone.contains(&item.media)).map(|item| self.folder(person, item)).collect();
-            list.items.retain(|item| !gone.contains(&item.media));
+        let songs = self.take_off(me, |item| gone.contains(&item.media));
+        me.gives_up_songs(songs, "The download was removed");
+    }
+
+    /// Takes what `is_it` off the list and the disk. What is being fetched stops with its next bytes. Answers with the
+    /// songs of it.
+    fn take_off(&self, me: &Auralis, is_it: impl Fn(&Item) -> bool) -> Vec<i64> {
+        let gone = self.with(me, |list, person| {
+            let (gone, kept): (Vec<Item>, Vec<Item>) = std::mem::take(&mut list.items).into_iter().partition(|item| is_it(item));
+            list.items = kept;
             self.save(list);
-            folders
+            let folders: Vec<PathBuf> = gone.iter().map(|item| self.folder(person, item)).collect();
+            (folders, songs_of(gone.iter()))
         });
-        for folder in folders.into_iter().flatten() {
+        let (folders, songs) = gone.unwrap_or_default();
+        for folder in folders {
             // One in use on Windows goes the next time the list is read.
             let _ = std::fs::remove_dir_all(folder);
         }
         self.tell(me, true);
+        songs
     }
 
     fn hold(&self, me: &Auralis, on: bool) {
@@ -578,9 +649,16 @@ impl Shelf {
         self.tell(me, true);
     }
 
-    /// Android has the app run for this again: what rests is tried now, and it is told anew what there is.
+    /// Android has the app run for this again: what rests is tried now, unless the server said when, and it is told anew
+    /// what there is.
     fn goes_on_now(&self, me: &Auralis) {
-        self.list.lock().unwrap().rests.values_mut().for_each(|(_, until)| *until = Instant::now());
+        let _ = self.with(me, |list, _| {
+            let List { rests, asked, .. } = list;
+            for (folder, (_, until)) in rests {
+                let left = asked.get(folder).and_then(|until| until.duration_since(SystemTime::now()).ok());
+                *until = Instant::now() + left.unwrap_or_default().min(LONGEST_ASKED);
+            }
+        });
         self.wake.notify_one();
         *self.said.lock().unwrap() = Value::Null;
         self.tell(me, true);
@@ -697,8 +775,22 @@ impl Shelf {
             // Nothing says of which file that is a part.
             has = 0;
         }
+        if Some(has) != known.size {
+            // Of YouTube's nothing ever says which version it is.
+            let is_youtube = item.whole.as_ref().is_some_and(|whole| whole.youtube == Some(true));
+            if known.version.is_none() && !is_youtube {
+                has = 0;
+            }
+        }
         if has == 0 || Some(has) != known.size {
-            known = self.stream(me, item, n, &part, known, has).await?;
+            known = match self.stream(me, item, n, &part, known, has).await {
+                Err(Stop::Full) => {
+                    // Half a file is of no use there, and takes up what room there was.
+                    let _ = std::fs::remove_file(&part);
+                    return Err(Stop::Full);
+                }
+                streamed => streamed?,
+            };
         }
         if item.song.is_some() {
             return Ok(());
@@ -753,8 +845,21 @@ impl Shelf {
             }
             StatusCode::NOT_FOUND | StatusCode::FORBIDDEN => return Err(Stop::Never("The server no longer has it".into())),
             StatusCode::UNPROCESSABLE_ENTITY => return Err(Stop::Never("This cannot be downloaded".into())),
-            status => return Err(Stop::Later(format!("the server answered {}", status.as_u16()))),
+            status => {
+                let rest = text(header::RETRY_AFTER).and_then(|rest| rest.trim().parse::<u64>().ok());
+                return Err(match rest {
+                    Some(rest) => Stop::Rests(Duration::from_secs(rest.max(1)).min(LONGEST_ASKED)),
+                    None => Stop::Later(format!("the server answered {}", status.as_u16())),
+                });
+            }
         };
+        if from == 0 {
+            // First, or what is left of another file would pass for the start of this one if the app ended now.
+            match std::fs::remove_file(part) {
+                Err(e) if e.kind() != ErrorKind::NotFound => return Err(on_disk(e)),
+                _ => {}
+            }
+        }
         let begun = Part { name: None, size, version, kind: kind.or(known.kind) };
         self.change(me, &item.folder, |item| {
             if let Some(part) = item.files.get_mut(n) {
@@ -769,7 +874,10 @@ impl Shelf {
         let broke = loop {
             let chunk = match body.next().await {
                 Some(Ok(chunk)) => chunk,
-                Some(Err(e)) => break Some(on_the_way(e)),
+                Some(Err(e)) => {
+                    let _ = on_the_way(e);
+                    break Some(Stop::Broke { gained: bytes > from });
+                }
                 None => break None,
             };
             file.write_all(&chunk).await.map_err(on_disk)?;
@@ -783,7 +891,7 @@ impl Shelf {
         match broke {
             Some(why) => Err(why),
             None if size.is_some_and(|size| size != bytes) || bytes == 0 => {
-                Err(Stop::Later("the file broke off".into()))
+                Err(Stop::Broke { gained: bytes > from })
             }
             None => Ok(Part { size: Some(bytes), ..begun }),
         }
@@ -795,8 +903,18 @@ impl Shelf {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder).map_err(on_disk)?;
         }
-        // That folder may be on another disk.
-        tokio::fs::copy(part, &path).await.map_err(on_disk)?;
+        // That folder may be on another disk. Under its own name it is there whole or not at all, as a look through the
+        // folder would take half of it for the song.
+        let mut copy = path.clone().into_os_string();
+        copy.push(".part");
+        let copied = match tokio::fs::copy(part, &copy).await {
+            Ok(_) => tokio::fs::rename(&copy, &path).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = copied {
+            let _ = std::fs::remove_file(&copy);
+            return Err(on_disk(e));
+        }
         let on_server = |path: String| format!("{}{path}", media_base(&me.saved()));
         let cover = song.cover.as_ref().map(|cover| outside::cover_path(cover).map_or_else(|| cover.clone(), on_server));
         let input = DownloadAudioInput {
@@ -817,7 +935,7 @@ impl Shelf {
             crate::db::queries::update_track_after_download(&conn, song.track, &path)
                 .map_err(|e| Stop::Later(e.to_string()))?;
         }
-        self.remove(me, std::slice::from_ref(&item.media));
+        self.take_off(me, |one| one.folder == item.folder);
         me.emit("auralis-song-downloaded", SongDone { track: song.track, path: Some(path), error: None });
         Ok(())
     }
@@ -826,30 +944,52 @@ impl Shelf {
     fn is_left(&self, me: &Auralis, item: &Item, why: Stop, tries: u32) -> Option<Duration> {
         let _ = self.with(me, |list, _| list.loading = None);
         let rest = |tries: u32| (FIRST_REST * 2u32.pow(tries.min(8))).min(LONGEST_REST);
-        let error = match why {
-            Stop::Dropped => return None,
-            Stop::Away => return Some(rest(tries)),
-            Stop::Later(error) => {
-                tracing::warn!("[AURALIS] a download waits: {error}");
-                let failed = self.with(me, |list, _| {
-                    let (failed, until) = list.rests.entry(item.folder.clone()).or_insert((0, Instant::now()));
-                    *until = Instant::now() + rest(*failed);
-                    *failed += 1;
-                    *failed
-                });
-                if failed.is_none_or(|failed| failed < MOST_TRIES) {
-                    return None;
-                }
-                error
-            }
-            Stop::Never(error) => error,
+        let rests_for = |time: Duration| {
+            let _ = self.with(me, |list, _| {
+                list.rests.entry(item.folder.clone()).or_insert((0, Instant::now())).1 = Instant::now() + time;
+            });
         };
+        let is_full = matches!(why, Stop::Full);
+        let (error, gained) = match why {
+            Stop::Dropped => return None,
+            Stop::Away => {
+                rests_for(rest(tries) + TURN);
+                return Some(rest(tries));
+            }
+            Stop::Rests(time) => {
+                rests_for(time);
+                let _ = self.with(me, |list, _| list.asked.insert(item.folder.clone(), SystemTime::now() + time));
+                return None;
+            }
+            Stop::Broke { gained } => ("The connection breaks off each time".to_string(), Some(gained)),
+            Stop::Later(error) => (error, Some(false)),
+            Stop::Full => ("There is no room left on this device".to_string(), None),
+            Stop::Never(error) => (error, None),
+        };
+        if let Some(gained) = gained {
+            tracing::warn!("[AURALIS] a download waits: {error}");
+            let failed = self.with(me, |list, _| {
+                let (failed, until) = list.rests.entry(item.folder.clone()).or_insert((0, Instant::now()));
+                // One that gets on is no failure, however often it is cut.
+                *failed = if gained { 0 } else { *failed };
+                *until = Instant::now() + rest(*failed);
+                *failed += 1;
+                *failed
+            });
+            if failed.is_none_or(|failed| failed < MOST_TRIES) {
+                return None;
+            }
+        }
         tracing::warn!("[AURALIS] a download failed: {error}");
         if let Some(song) = &item.song {
-            // The page says so once, and the song can be asked for again.
-            self.remove(me, std::slice::from_ref(&item.media));
-            me.emit("auralis-song-downloaded", SongDone { track: song.track, path: None, error: Some(error) });
-        } else {
+            // The page says so once, and the song can be asked for again. One that only lacks room stays listed, with what
+            // there is of it.
+            if !is_full && self.take_off(me, |one| one.folder == item.folder).is_empty() {
+                return None;
+            }
+            me.gives_up_songs(vec![song.track], &error);
+        }
+        if item.song.is_none() || is_full {
             let folder = &item.folder;
             let _ = self.with(me, |list, _| {
                 for item in list.items.iter_mut().filter(|item| item.folder == *folder) {
@@ -982,8 +1122,10 @@ fn read_range(range: &str) -> Option<(u64, Option<u64>)> {
 }
 
 fn on_disk(e: std::io::Error) -> Stop {
+    if matches!(e.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded) {
+        return Stop::Full;
+    }
     Stop::Never(match e.kind() {
-        ErrorKind::StorageFull => "There is no room left on this device".into(),
         ErrorKind::PermissionDenied => "Permission denied. Allow access to files in the app's settings".into(),
         _ => e.to_string(),
     })
