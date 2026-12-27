@@ -237,10 +237,10 @@ impl Player {
         if let Some(skips) = self.skips.as_mut().filter(|_| to < now.position) {
             skips.lets = skips.part_at(to, 0.0).map(|part| part.start).filter(|start| to - start > PASSES);
         }
-        self.go_to(to, world);
+        self.jump_within(to, world);
     }
 
-    fn go_to(&mut self, to: f64, world: &mut dyn World) {
+    fn jump_within(&mut self, to: f64, world: &mut dyn World) {
         let Some(now) = &self.now else { return };
         let Named { media, chapter, .. } = now.named().clone();
         let whole = self.whole_of(&media).cloned();
@@ -290,7 +290,7 @@ impl Player {
             return false;
         };
         skips.lets = Some(part.start);
-        self.go_to(part.end, world);
+        self.jump_within(part.end, world);
         let to = self.now.as_ref().map_or(part.end, |now| now.position);
         self.notice = Some(Notice::Passed { what: part.kind, seconds: (to - at).round(), to });
         true
