@@ -15,7 +15,7 @@
   import { asked, watchRequests } from './requests';
   import { clock, day, length, words } from './format';
   import { chapterAt, itemTime, opening, playItem, playingKey, playListen, seekItem, stepByTime } from './play';
-  import { queueOwned } from './owner';
+  import { queueOwned, snapshot } from './owner';
   import { itemMenu, loadNext, playCard } from './spoken';
   import { coverOf, downloaded, downloadOf, followDownloads } from './downloads';
   import Also from './Also.svelte';
@@ -183,16 +183,17 @@
   }
   onDestroy(() => clearTimeout(later));
 
-  // Another listen is the latest then, and the one before it is among the earlier ones.
-  let picked = false;
-  async function toListen(listen?: Listen) {
-    await playListen(it!.ref, listen);
-    picked = true;
-  }
-  $: if (picked && $opening === null) {
-    picked = false;
-    clearTimeout(later);
-    later = setTimeout(() => void load(key), 1500);
+  const toListen = (listen?: Listen) => playListen(it!.ref, listen);
+  // A play has begun, maybe of another listen: that is the latest then, and the one before it is among the earlier ones.
+  // It can be long after it was picked, when the server was away.
+  $: begins($snapshot?.active === 'spoken' ? $snapshot.begun : null);
+  let begun: number | null = null;
+  function begins(now: number | null) {
+    if (now !== null && begun !== null && now !== begun && it?.listens) {
+      clearTimeout(later);
+      later = setTimeout(() => void load(key), 1500);
+    }
+    begun = now ?? begun;
   }
 
   function bookMenu(ev: MouseEvent) {
