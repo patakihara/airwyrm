@@ -6,6 +6,7 @@
     import ArtistLinks from "./ArtistLinks.svelte";
     import {
         getAlbumCoverFromTracks,
+        loadAll,
         loadMoreAlbums,
     } from "$lib/stores/library";
     import { contextMenu } from "$lib/stores/ui";
@@ -23,6 +24,8 @@
     import { pinnedItems, isPinned } from "$lib/stores/pinned";
     import { buildAlbumContextMenu } from "$lib/menus/contextMenus";
     import Icon from "$lib/components/Icon.svelte";
+    import LibraryHeader from "$lib/components/LibraryHeader.svelte";
+    import { AS_IT_IS, byText, inOrder, setSort, sorts } from "$lib/stores/librarySort";
 
     let currentScrollTop = getScroll("albums");
 
@@ -45,44 +48,23 @@
     $: playing = $isPlaying;
     $: pausedAlbumId = !playing ? playingAlbumId : null;
 
-    // Mobile sort state
-    type AlbumSortMode = "default" | "name-asc" | "name-desc" | "artist-asc";
-    let albumSortMode: AlbumSortMode = "default";
-
-    function albumSortLabel(mode: AlbumSortMode): string {
-        switch (mode) {
-            case "name-asc": return $_("trackList.sortTitleAZ", { default: "Name (A-Z)" });
-            case "name-desc": return $_("trackList.sortTitleZA", { default: "Name (Z-A)" });
-            case "artist-asc": return $_("trackList.artist", { default: "Artist" });
-            default: return $_("trackList.sort", { default: "Sort" });
-        }
-    }
-
-    function openAlbumSortMenu(e: MouseEvent) {
-        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-        contextMenu.set({
-            visible: true,
-            x: rect.right - 160,
-            y: rect.bottom + 6,
-            items: [
-                { label: $_("trackList.defaultOrder", { default: "Default" }), icon: "list-music", action: () => { albumSortMode = "default"; } },
-                { label: $_("trackList.sortTitleAZ", { default: "Name (A-Z)" }), icon: "arrow-up", action: () => { albumSortMode = "name-asc"; } },
-                { label: $_("trackList.sortTitleZA", { default: "Name (Z-A)" }), icon: "arrow-down", action: () => { albumSortMode = "name-desc"; } },
-                { label: $_("trackList.artist", { default: "Artist" }), icon: "user", action: () => { albumSortMode = "artist-asc"; } },
-            ],
-        });
-    }
+    $: sort = $sorts.albums ?? AS_IT_IS;
+    $: if (sort.id !== null && !externalScroll && !disableLoadMore && albums.length > 0) void loadAll(loadMoreAlbums);
+    $: choices = [
+        { id: "name", label: $_("trackList.sortTitleAZ", { default: "Name (A-Z)" }) },
+        { id: "name-desc", label: $_("trackList.sortTitleZA", { default: "Name (Z-A)" }) },
+        { id: "artist", label: $_("trackList.artist", { default: "Artist" }) },
+    ];
+    const byName = byText<Album>((album) => album.name);
+    const byArtist = byText<Album>((album) => album.artist);
 
     // Sorting/Pinning logic
     $: sortedAlbums = (() => {
-        const list = [...albums];
-        if (albumSortMode === "name-asc") {
-            list.sort((a, b) => a.name.localeCompare(b.name));
-        } else if (albumSortMode === "name-desc") {
-            list.sort((a, b) => b.name.localeCompare(a.name));
-        } else if (albumSortMode === "artist-asc") {
-            list.sort((a, b) => (a.artist || "").localeCompare(b.artist || "") || a.name.localeCompare(b.name));
-        }
+        const list = inOrder(albums, externalScroll ? AS_IT_IS : sort, (album) => album.id, {
+            name: byName,
+            "name-desc": (a, b) => byName(b, a),
+            artist: (a, b) => byArtist(a, b) || byName(a, b),
+        });
         if (disablePinSorting) return list;
         return list.sort((a, b) => {
             const aPinned = isPinned("album", a.id, $pinnedItems);
@@ -179,18 +161,7 @@
 </script>
 
 {#if !externalScroll && albums.length > 0}
-    <div class="mobile-grid-toolbar">
-        <span class="mobile-grid-count">{albums.length} {$_("sidebar.albums")}</span>
-        <button
-            type="button"
-            class="mobile-grid-sort-btn"
-            class:active={albumSortMode !== "default"}
-            on:click|stopPropagation={openAlbumSortMenu}
-        >
-            <Icon name="arrow-up-down" size={16} />
-            <span>{albumSortLabel(albumSortMode)}</span>
-        </button>
-    </div>
+    <LibraryHeader count={`${albums.length} ${$_("sidebar.albums")}`} {choices} {sort} onSort={(sort) => setSort("albums", sort)} />
 {/if}
 
 <VirtualizedGrid
@@ -271,53 +242,5 @@
             var(--bg-surface) 0%,
             var(--bg-highlight) 100%
         );
-    }
-
-    .mobile-grid-toolbar {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: var(--spacing-sm) var(--spacing-md);
-        margin-bottom: var(--spacing-xs);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-        min-height: 44px;
-        flex-shrink: 0;
-    }
-
-    .mobile-grid-count {
-        font-size: var(--font-size-xs);
-        color: var(--text-secondary);
-        font-weight: var(--font-weight-medium);
-    }
-
-    .mobile-grid-sort-btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        min-height: 32px;
-        padding: 0 12px;
-        border-radius: var(--radius-md);
-        background: var(--bg-surface);
-        color: var(--text-primary);
-        font-size: var(--font-size-sm);
-        font-weight: var(--font-weight-semibold);
-        border: 1px solid transparent;
-        cursor: pointer;
-        transition: background-color var(--transition-fast), border-color var(--transition-fast);
-    }
-
-    .mobile-grid-sort-btn:hover {
-        background: var(--bg-highlight);
-        border-color: rgba(255, 255, 255, 0.08);
-    }
-
-    :global(html.layout-mobile) .mobile-grid-sort-btn {
-        min-height: 44px;
-        border-radius: var(--radius-full);
-    }
-
-    .mobile-grid-sort-btn.active {
-        color: var(--accent-primary);
-        background: var(--accent-subtle);
     }
 </style>

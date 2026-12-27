@@ -23,6 +23,7 @@
     playlists,
     loadPlaylists,
     resolveTrackCover,
+    loadAll,
     loadMoreTracks,
     tracks as libraryTracks,
     trackCount,
@@ -48,6 +49,8 @@
     setTrackListSort,
     type TrackListSortField,
   } from "$lib/stores/trackListSort";
+  import { shuffled, type Sort } from "$lib/stores/librarySort";
+  import LibraryHeader from "$lib/components/LibraryHeader.svelte";
   import MetadataModal from "$lib/components/MetadataModal.svelte";
   import EmptyState from "$lib/components/EmptyState.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -75,6 +78,8 @@
   export let onEnterMultiSelect: (() => void) | undefined = undefined;
   export let onExitMultiSelect: (() => void) | undefined = undefined;
   export let showMobileActionBar: boolean = true;
+  /** How many there are, in words, for a tab of the library, whose header it then has. */
+  export let header: string | null = null;
   export let externalScroll: boolean = false;
   export let queueTracks: Track[] | null = null; // New prop for unified queue context
   export let showToolbar: boolean = true;
@@ -208,6 +213,7 @@
   $: sortScope = sortScopeForCurrentList();
   let sortField: SortField = initialSort.field;
   let sortDirection: "asc" | "desc" = initialSort.direction;
+  let sortSeed = initialSort.seed ?? 0;
   let lastSortScope = initialSortScope;
   let showAdvancedMetadata = false;
 
@@ -218,12 +224,14 @@
     const saved = getTrackListSort(sortScope);
     sortField = saved.field;
     sortDirection = saved.direction;
+    sortSeed = saved.seed ?? 0;
   }
 
   function persistSortState() {
     setTrackListSort(sortScope, {
       field: sortField,
       direction: sortDirection,
+      ...(sortField === "random" ? { seed: sortSeed } : {}),
     });
   }
 
@@ -247,6 +255,7 @@
   // Optimized sorting with memoization
   let lastSortField: SortField = null;
   let lastSortDirection: "asc" | "desc" = "asc";
+  let lastSortSeed = 0;
   let lastFilteredTracks: Track[] = [];
   let cachedSortedTracks: Track[] = [];
 
@@ -255,13 +264,16 @@
     if (
       sortField !== lastSortField ||
       sortDirection !== lastSortDirection ||
+      sortSeed !== lastSortSeed ||
       filteredTracks !== lastFilteredTracks
     ) {
-      if (sortField !== lastSortField || sortDirection !== lastSortDirection) {
+      if (sortField !== lastSortField || sortDirection !== lastSortDirection || sortSeed !== lastSortSeed) {
         trackSelectionStore.resetAnchor();
       }
       if (!sortField) {
         cachedSortedTracks = filteredTracks;
+      } else if (sortField === "random") {
+        cachedSortedTracks = shuffled(filteredTracks, sortSeed, (track) => track.id);
       } else {
         cachedSortedTracks = [...filteredTracks].sort((a, b) => {
           let valA: any = "";
@@ -302,11 +314,30 @@
 
       lastSortField = sortField;
       lastSortDirection = sortDirection;
+      lastSortSeed = sortSeed;
       lastFilteredTracks = filteredTracks;
     }
   }
 
   $: sortedTracks = cachedSortedTracks;
+  // An order of the whole library needs all of it.
+  $: if (header !== null && sortField && tracks.length > 0) void loadAll(loadMoreTracks);
+
+  $: headerChoices = [
+    { id: "title", label: $_("trackList.title"), turns: true },
+    { id: "artist", label: $_("trackList.artist"), turns: true },
+    { id: "album", label: $_("trackList.album"), turns: true },
+    { id: "duration", label: $_("trackList.duration"), turns: true },
+    { id: "date_added", label: $_("trackList.dateAdded"), turns: true, desc: true },
+  ];
+
+  function sortFromHeader({ id, desc, seed }: Sort) {
+    sortField = id as SortField;
+    sortDirection = desc ? "desc" : "asc";
+    sortSeed = seed ?? 0;
+    trackSelectionStore.resetAnchor();
+    persistSortState();
+  }
 
   // 4: Build track index map
   let trackIndexMap = new Map<number, number>();
@@ -1559,6 +1590,19 @@
 {/if}
 
 <div class="track-list" class:external-scroll={externalScroll} bind:this={rootElement}>
+  {#if header !== null && tracks.length > 0 && !($isMobile && effectiveMultiSelectMode)}
+    <LibraryHeader count={header} choices={headerChoices} onSort={sortFromHeader}
+      sort={{ id: sortField, desc: sortDirection === "desc", seed: sortSeed }}>
+      {#if $isMobile}
+        <button type="button" on:click={handleMobileShuffleAll} aria-label={$_("liked.shuffle")} title={$_("liked.shuffle")}>
+          <Icon name="shuffle" size={18} />
+        </button>
+        <button type="button" on:click={enterMobileSelect} aria-label={$_("trackList.select", { default: "Select" })} title={$_("trackList.select", { default: "Select" })}>
+          <Icon name="check-circle" size={18} />
+        </button>
+      {/if}
+    </LibraryHeader>
+  {/if}
   {#if !$isMobile && showToolbar}
     <div class="list-toolbar">
       <span class="toolbar-hint"
@@ -1576,7 +1620,7 @@
         {showAdvancedMetadata ? $_('trackList.hideDetails') : $_('trackList.showDetails')}
       </button>
     </div>
-  {:else if showMobileActionBar && sortedTracks.length > 0}
+  {:else if showMobileActionBar && sortedTracks.length > 0 && (header === null || effectiveMultiSelectMode)}
     <div class="mobile-track-bar">
       {#if effectiveMultiSelectMode}
         <span class="mobile-select-count">

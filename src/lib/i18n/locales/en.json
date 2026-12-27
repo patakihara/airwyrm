@@ -65,6 +65,7 @@
     "defaultOrder": "Default",
     "sortTitleAZ": "Name (A-Z)",
     "sortTitleZA": "Name (Z-A)",
+    "sortRandom": "Random",
     "streamFormat": "STREAM"
   },
   "album": {
@@ -1458,6 +1459,7 @@
     "welcome": "Sign in to Auralis for your music, audiobooks and podcasts, or add a music folder from this device",
     "audiobooks": "Audiobooks",
     "audiobook": "Audiobook",
+    "author": "Author",
     "podcasts": "Podcasts",
     "podcast": "Podcast",
     "song": "Song",

@@ -3,6 +3,8 @@
   import { onMount } from 'svelte';
   import { _ } from 'svelte-i18n';
   import EmptyState from '$lib/components/EmptyState.svelte';
+  import LibraryHeader from '$lib/components/LibraryHeader.svelte';
+  import { AS_IT_IS, byText, inOrder, setSort, sorts } from '$lib/stores/librarySort';
   import { goToDiscover } from '$lib/stores/view';
   import { session, startSignIn, type Request } from './api';
   import { cancel, choose, loadRequests, MEDIA, requests, requestsError, retry, statusWords, watchRequests } from './requests';
@@ -23,6 +25,14 @@
     }
   }
 
+  $: sort = $sorts.requests ?? AS_IT_IS;
+  $: choices = [
+    { id: 'name', label: $_('trackList.sortTitleAZ', { default: 'Name (A-Z)' }) },
+    { id: 'name-desc', label: $_('trackList.sortTitleZA', { default: 'Name (Z-A)' }) },
+  ];
+  const byTitle = byText<Request>((r) => r.title);
+  $: sorted = inOrder($requests ?? [], sort, (r) => r.id, { name: byTitle, 'name-desc': (a, b) => byTitle(b, a) });
+
   const can = (r: Request, verb: Request['verbs'][number]) => r.verbs.includes(verb);
   const line = (...parts: (string | null)[]) => parts.filter(Boolean).join(' · ');
   const releases = (n: number) => (n === 1 ? '1 release' : `${n} releases`);
@@ -38,8 +48,11 @@
   <EmptyState icon="download" title={$_('auralis.noRequests')} description={$_('auralis.noRequestsHint')}
     actionLabel={$_('sidebar.discover')} onAction={() => goToDiscover()} />
 {:else}
+  {#if sorted.length}
+    <LibraryHeader count={`${sorted.length} ${$_('auralis.requests')}`} {choices} {sort} onSort={(sort) => setSort('requests', sort)} />
+  {/if}
   <div class="list">
-    {#each $requests ?? [] as r (r.id)}
+    {#each sorted as r (r.id)}
       <ItemRow
         art={r.art}
         kind={{ album: 'album', song: 'track', book: 'book', podcast: 'show' }[r.medium]}

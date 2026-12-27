@@ -927,6 +927,22 @@ export async function loadMoreTracks(): Promise<boolean> {
     }
 }
 
+const loadingAll = new Set<() => Promise<boolean>>();
+
+/** Loads what is left with `more`, as an order of all of it needs. */
+export async function loadAll(more: () => Promise<boolean>): Promise<void> {
+    if (loadingAll.has(more)) return;
+    loadingAll.add(more);
+    try {
+        do {
+            // Only one thing loads at a time, and what asks meanwhile is told that there is no more.
+            while (get(isLoading)) await new Promise((done) => setTimeout(done, 100));
+        } while (await more());
+    } finally {
+        loadingAll.delete(more);
+    }
+}
+
 /**
  * Load next paginated batch of albums and append to the store.
  * Returns true if new albums were appended, false if already at the end.

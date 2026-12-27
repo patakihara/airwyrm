@@ -23,6 +23,7 @@
         tracks,
         albums,
         artists,
+        trackCount,
         addTrackToLibrary,
         pushPendingTrack,
     } from "$lib/stores/library";
@@ -1129,6 +1130,7 @@
                                 tracks={filteredTracks}
                                 showAlbum={true}
                                 scrollKey="tracks"
+                                header={`${effectiveSourceFilter === "all" ? Math.max($trackCount, filteredTracks.length) : filteredTracks.length} ${$_("common.tracks", { default: "Tracks" })}`}
                             />
                         </div>
                     </div>
