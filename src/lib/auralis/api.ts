@@ -49,6 +49,8 @@ export interface Item extends Card {
     episodes: Episode[];
     /** The order a podcast's come in. */
     sort?: EpisodeSort;
+    /** What a random one is made of. */
+    seed?: number;
     episode?: { show: MediaRef; description: string | null; publishedAt: number | null; finished: boolean; played?: boolean };
 }
 

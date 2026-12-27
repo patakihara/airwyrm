@@ -90,6 +90,7 @@ export interface OfShow {
     kind: 'show';
     ref: MediaRef;
     sort?: EpisodeSort;
+    seed?: number;
     unplayed?: boolean;
 }
 

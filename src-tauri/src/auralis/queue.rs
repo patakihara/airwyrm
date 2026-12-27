@@ -749,7 +749,7 @@ fn of(from: &Origin, at: Option<usize>) -> Of {
         OriginKind::Playlist => OfKind::List,
         _ => OfKind::Album,
     };
-    Of { kind, media: from.media.clone(), list: from.list.clone(), at, sort: None, unplayed: None }
+    Of { kind, media: from.media.clone(), list: from.list.clone(), at, sort: None, seed: None, unplayed: None }
 }
 
 /// What `Player::shuffles` knows an album or a playlist by.
@@ -3160,6 +3160,7 @@ mod tests {
                 list: None,
                 at: Some(2),
                 sort: None,
+                seed: None,
                 unplayed: None,
             };
             let refs = vec![Added { media: playing.media, item_id: Some(playing.item_id) }];
@@ -3740,7 +3741,7 @@ mod tests {
         );
         let show = Media { source: "abs".into(), id: "show".into() };
         let sort = Some("newest".into());
-        let of = Of { kind: OfKind::Show, media: Some(show), list: None, at: None, sort, unplayed: Some(true) };
+        let of = Of { kind: OfKind::Show, media: Some(show), list: None, at: None, sort, seed: None, unplayed: Some(true) };
         let media = Media { source: "abs".into(), id: "one".into() };
         assert_eq!(
             read(json!({

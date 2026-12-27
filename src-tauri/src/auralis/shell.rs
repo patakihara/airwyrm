@@ -718,7 +718,7 @@ impl<O: Outside> Shell<O> {
             Press::Track(track) => return self.play_track(track),
             // From where the person is in it, which the server knows.
             Press::Item { media, show } => {
-                let of = show.map(|show| Of { kind: OfKind::Show, media: Some(show), list: None, at: None, sort: None, unplayed: None });
+                let of = show.map(|show| Of { kind: OfKind::Show, media: Some(show), list: None, at: None, sort: None, seed: None, unplayed: None });
                 return self.chosen_outside(Tap::PlayItem { media, from: None, of });
             }
             _ => {}

@@ -439,6 +439,9 @@ pub struct Of {
     /// How the page of a show is sorted: `newest` or `oldest` first, or `random`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort: Option<String>,
+    /// What the random order of that page is made of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u32>,
     /// Whether that page shows only what was not played yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unplayed: Option<bool>,

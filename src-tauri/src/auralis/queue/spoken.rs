@@ -397,7 +397,8 @@ impl Player {
     // ── To another book or episode ──────────────────────────────────────────
 
     /// Plays the book or episode `media`, from `from` or from where the person is in it. Which run it is in, and where
-    /// that was, the server says; what sounds goes on until then.
+    /// that was, the server says; what sounds goes on until then. Played on the page of its show, what is on already plays
+    /// on, and the server hears of it, as what follows then goes by that page.
     pub(super) fn play_item(&mut self, media: Media, from: Option<f64>, of: Option<Of>, world: &mut dyn World) {
         let Some(session) = &self.session else { return };
         let is_on = session.queues.spoken.current.as_ref().is_some_and(|item| item.named.media == media);
@@ -407,6 +408,12 @@ impl Player {
             }
             if let Some(from) = from {
                 self.seek_to(from, world);
+            }
+            if of.as_ref().is_some_and(|of| of.sort.is_some()) {
+                self.say_position(!self.playing, world);
+                let refs = vec![Added { media, item_id: None }];
+                let from = self.now.as_ref().filter(|now| now.entry.queue == QueueType::Spoken).map(|now| (now.position * 1000.0).round() as u64);
+                self.log(vec![Told::Add { refs, how: How::Now, start: None, from, of, shuffle: None }], world);
             }
             return self.play(world);
         }

@@ -7,7 +7,7 @@
   import { longpress } from '$lib/actions/longpress';
   import { extractPalette } from '$lib/stores/palette';
   import { isMobile } from '$lib/stores/mobile';
-  import { isPlaying, togglePlay } from '$lib/stores/player';
+  import { activeBackend, isPlaying, togglePlay } from '$lib/stores/player';
   import { contextMenu } from '$lib/stores/ui';
   import { goBack, goToItem } from '$lib/stores/view';
   import { artUrl, item, markPlayed, refKey, session, showPage, startSignIn, type Episode, type EpisodeSort, type FoundShow, type Item, type ShowPage } from './api';
@@ -15,6 +15,7 @@
   import { asked, watchRequests } from './requests';
   import { clock, day, length, words } from './format';
   import { chapterAt, itemTime, opening, playItem, playingKey, seekItem, stepByTime } from './play';
+  import { queueOwned } from './owner';
   import { itemMenu, loadNext, playCard } from './spoken';
   import Cover from './Cover.svelte';
   import EpisodeBar from './EpisodeBar.svelte';
@@ -105,13 +106,14 @@
   $: playWord = running ? $_('common.pause') : !show && it?.progress && it.progress < 1 ? $_('common.resume') : $_('common.play');
 
   function toggle() {
-    if (here) void togglePlay();
+    if (show && here) playOn($playingKey!);
+    else if (here) void togglePlay();
     else if (it) void playCard(it, show ? thisShow() : undefined);
   }
 
   /** The podcast as its page has it now: an episode tapped there plays on in that order. */
   function thisShow() {
-    return { kind: 'show' as const, ref: it!.ref, sort, unplayed: choiceOf(key).filter === 'incomplete' };
+    return { kind: 'show' as const, ref: it!.ref, sort, seed: sort === 'random' ? it!.seed : undefined, unplayed: choiceOf(key).filter === 'incomplete' };
   }
 
   function toChapter(start: number) {
@@ -122,7 +124,13 @@
   }
 
   function toEpisode(episode: string) {
-    if ($playingKey === episode) void togglePlay();
+    if ($playingKey === episode) playOn(episode);
+    else void playItem(episode, { of: thisShow() });
+  }
+
+  /** Pauses the episode that is on, or plays it on, and what follows it then goes by this page. */
+  function playOn(episode: string) {
+    if ($isPlaying || !$queueOwned || $activeBackend === 'remote') void togglePlay();
     else void playItem(episode, { of: thisShow() });
   }
 
