@@ -184,7 +184,7 @@
   <EmptyState icon="cloud-off" title={$_('auralis.notLoaded')} description={error}
     actionLabel={$_('auralis.tryAgain')} onAction={() => load(key)} />
 {:else}
-  <div class="page" on:scroll={onScroll}>
+  <div class="page item-page" on:scroll={onScroll}>
     <div class="top" class:visible={scrolled} bind:this={bar}>
       <button class="top-btn" on:click={goBack} aria-label={$_('common.back', { default: 'Back' })}><Icon name="arrow-left" size={22} /></button>
       <span class="top-title" class:revealed={scrolled}>{it?.title ?? ''}</span>
@@ -439,7 +439,7 @@
   .row:has(+ .go) { min-height: 68px; }
   .now .go { color: var(--accent-primary); }
   .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  :global(html.layout-mobile) .top { height: calc(56px + var(--safe-area-top, 0px)); padding-top: var(--safe-area-top, 0px); }
+  :global(html.layout-mobile) .top { height: calc(56px + var(--safe-area-top, 0px)); margin-bottom: calc(-56px - var(--safe-area-top, 0px)); padding-top: var(--safe-area-top, 0px); }
   :global(html.layout-mobile) header { flex-direction: column; gap: var(--spacing-md); padding: calc(56px + var(--safe-area-top, 0px) + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm); }
   :global(html.layout-mobile) .plain { padding-inline: calc(var(--spacing-md) - var(--spacing-xs)); }
   :global(html.layout-mobile) .art { align-self: center; width: 180px; height: 180px; }

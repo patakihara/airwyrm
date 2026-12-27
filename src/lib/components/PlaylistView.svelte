@@ -35,6 +35,8 @@
     import { saveScroll, getScroll } from "$lib/stores/scrollMemory";
     import { progressiveScan } from "$lib/stores/progressiveScan";
     import Icon from "$lib/components/Icon.svelte";
+    import LibraryHeader from "$lib/components/LibraryHeader.svelte";
+    import { AS_IT_IS, byText, inOrder, setSort, sorts } from "$lib/stores/librarySort";
     import { addToast } from "$lib/stores/toast";
     import { editError, newPlaylist } from "$lib/auralis/lists";
 
@@ -292,7 +294,20 @@
     }
 
     // Sorting
-    $: sortedPlaylists = [...$playlists].sort((a, b) => {
+    $: sort = $sorts.playlists ?? AS_IT_IS;
+    $: choices = [
+        { id: "name", label: $_("trackList.sortTitleAZ", { default: "Name (A-Z)" }) },
+        { id: "name-desc", label: $_("trackList.sortTitleZA", { default: "Name (Z-A)" }) },
+        { id: "songs", label: $_("artist.mostSongs", { default: "Most Songs" }) },
+        { id: "added", label: $_("trackList.dateAdded"), turns: true, desc: true },
+    ];
+    const byName = byText<Playlist>((list) => list.name);
+    $: sortedPlaylists = inOrder($playlists, sort, (list) => list.id, {
+        name: byName,
+        "name-desc": (a, b) => byName(b, a),
+        songs: (a, b) => ($playlistTrackCounts[b.id] ?? 0) - ($playlistTrackCounts[a.id] ?? 0) || byName(a, b),
+        added: byText((list) => list.created_at),
+    }).sort((a, b) => {
         const aPinned = isPinned("playlist", a.id, $pinnedItems);
         const bPinned = isPinned("playlist", b.id, $pinnedItems);
         if (aPinned && !bPinned) return -1;
@@ -336,56 +351,64 @@
     };
 </script>
 
-<div class="playlist-view">
+<div class="playlist-view" class:mobile={$isMobile}>
+    {#if !$isMobile}
     <header class="view-header">
         <h1>{$_("sidebar.playlists")}</h1>
         <div class="header-actions">
-            {#if $isMobile}
-                <button
-                    class="btn-primary"
-                    on:click={() => (showCreateForm = !showCreateForm)}
-                    aria-expanded={showCreateForm}
-                    aria-controls="create-form"
-                >
-                    <Icon name="plus" size={20} />
-                    {$_("playlists.newPlaylist")}
-                </button>
-                <button
-                    class="btn-secondary"
-                    on:click|stopPropagation={openMobileImportMenu}
-                    aria-haspopup="menu"
-                >
-                    <Icon name="upload" size={20} />
-                    {$_("common.import", { default: "Import" })}
-                </button>
-            {:else}
-                <button
-                    class="btn-secondary"
-                    on:click={() => (showImportModal = true)}
-                    title={$_("playlists.importPlaylistHint", { default: "Import .m3u, .m3u8, JSON or text playlist" })}
-                >
-                    <Icon name="upload" size={20} />
-                    {$_("playlists.importPlaylist", { default: "Import Playlist" })}
-                </button>
-                <button
-                    class="btn-secondary"
-                    on:click={handleImportFolder}
-                >
-                    <Icon name="folder" size={20} />
-                    {$_("playlists.importFolder")}
-                </button>
-                <button
-                    class="btn-primary"
-                    on:click={() => (showCreateForm = !showCreateForm)}
-                    aria-expanded={showCreateForm}
-                    aria-controls="create-form"
-                >
-                    <Icon name="plus" size={20} />
-                    {$_("playlists.newPlaylist")}
-                </button>
-            {/if}
+            <button
+                class="btn-secondary"
+                on:click={() => (showImportModal = true)}
+                title={$_("playlists.importPlaylistHint", { default: "Import .m3u, .m3u8, JSON or text playlist" })}
+            >
+                <Icon name="upload" size={20} />
+                {$_("playlists.importPlaylist", { default: "Import Playlist" })}
+            </button>
+            <button
+                class="btn-secondary"
+                on:click={handleImportFolder}
+            >
+                <Icon name="folder" size={20} />
+                {$_("playlists.importFolder")}
+            </button>
+            <button
+                class="btn-primary"
+                on:click={() => (showCreateForm = !showCreateForm)}
+                aria-expanded={showCreateForm}
+                aria-controls="create-form"
+            >
+                <Icon name="plus" size={20} />
+                {$_("playlists.newPlaylist")}
+            </button>
         </div>
     </header>
+    {/if}
+
+    {#if $isMobile || $playlists.length > 0}
+        <LibraryHeader count={`${$playlists.length} ${$_("sidebar.playlists")}`} {choices} {sort} onSort={(sort) => setSort("playlists", sort)}>
+            {#if $isMobile}
+                <button
+                    type="button"
+                    on:click={() => (showCreateForm = !showCreateForm)}
+                    aria-expanded={showCreateForm}
+                    aria-controls="create-form"
+                    aria-label={$_("playlists.newPlaylist")}
+                    title={$_("playlists.newPlaylist")}
+                >
+                    <Icon name="plus" size={18} />
+                </button>
+                <button
+                    type="button"
+                    on:click|stopPropagation={openMobileImportMenu}
+                    aria-haspopup="menu"
+                    aria-label={$_("common.import", { default: "Import" })}
+                    title={$_("common.import", { default: "Import" })}
+                >
+                    <Icon name="upload" size={18} />
+                </button>
+            {/if}
+        </LibraryHeader>
+    {/if}
 
     {#if showCreateForm}
         <div
@@ -508,6 +531,11 @@
         padding: 0;
     }
 
+    /* The header sits where the other library tabs have it. */
+    .playlist-view.mobile {
+        padding-top: var(--spacing-sm);
+    }
+
     .view-header {
         display: flex;
         align-items: center;
@@ -533,38 +561,6 @@
     .header-actions .btn-primary {
         white-space: nowrap;
         flex-shrink: 0;
-    }
-
-    /* Mobile: hide the big heading => the pill tabs above already show
-       which library view is active
-       push the remaining
-       actions (import/create) to the right since h1 no longer anchors the
-       space between layout */
-    :global(html.layout-mobile) .view-header h1 {
-        display: none;
-    }
-
-    :global(html.layout-mobile) .view-header {
-        justify-content: flex-start;
-        padding: var(--spacing-sm) var(--spacing-md) 0;
-    }
-
-    :global(html.layout-mobile) .header-actions {
-        width: 100%;
-        gap: var(--spacing-sm);
-        flex-wrap: wrap;
-        justify-content: flex-start;
-    }
-
-    :global(html.layout-mobile) .header-actions::-webkit-scrollbar {
-        display: none;
-    }
-
-    :global(html.layout-mobile) .header-actions .btn-secondary,
-    :global(html.layout-mobile) .header-actions .btn-primary {
-        min-height: 44px;
-        padding: var(--spacing-xs) var(--spacing-md);
-        font-size: var(--font-size-sm);
     }
 
     .create-form {

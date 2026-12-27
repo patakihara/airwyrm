@@ -17,11 +17,13 @@
         navigationHistory,
         navDirection,
         type ViewState,
+        PAGES_WITH_HEADER,
     } from "$lib/stores/view";
     import {
         tracks,
         albums,
         artists,
+        trackCount,
         addTrackToLibrary,
         pushPendingTrack,
     } from "$lib/stores/library";
@@ -149,6 +151,7 @@
     import { getCurrentWebview } from "@tauri-apps/api/webview";
 
     import { confirm } from "$lib/stores/dialogs";
+    import { swipe } from "$lib/actions/swipe";
     import { addToast } from "$lib/stores/toast";
     import { editError } from "$lib/auralis/lists";
     import { isDragging, dragCounter, isDraggingLyrics } from "$lib/stores/dnd";
@@ -176,6 +179,45 @@
     $: isLibraryView = ["library-all", "tracks", "albums", "artists", "playlists", "audiobooks", "podcasts", "requests"].includes(
         $currentView.type,
     );
+
+    // The library's tabs on the phone, in the order that a swipe goes through.
+    $: libraryTabs = [
+        { type: "library-all", label: $_("common.all", { default: "All" }), open: goToLibraryAll },
+        { type: "tracks", label: $_("common.tracks", { default: "Tracks" }), open: goToTracks },
+        { type: "albums", label: $_("sidebar.albums"), open: goToAlbums },
+        { type: "artists", label: $_("sidebar.artists"), open: goToArtists },
+        { type: "playlists", label: $_("sidebar.playlists"), open: goToPlaylists },
+        ...($session.signed_in ? [
+            { type: "audiobooks", label: $_("auralis.audiobooks"), open: goToAudiobooks },
+            { type: "podcasts", label: $_("auralis.podcasts"), open: goToPodcasts },
+        ] : []),
+        ...(HEARTS ? [{ type: "liked-songs", label: $_("library.likedShort", { default: "Liked" }), open: goToLikedSongs }] : []),
+        ...($session.signed_in ? [{ type: "requests", label: $_("auralis.requests"), open: goToRequests }] : []),
+    ];
+    $: openedTab = libraryTabs.findIndex(({ type }) => type === $currentView.type);
+    let tabStrip: HTMLElement | undefined;
+
+    function openTab(i: number) {
+        const from = openedTab;
+        if (!libraryTabs[i] || i === from) return;
+        libraryTabs[i].open();
+        // The page comes in from the side that its tab is on.
+        navDirection.set(i < from ? "back" : "forward");
+    }
+
+    $: if (tabStrip && openedTab >= 0) void showTab(openedTab);
+    async function showTab(i: number) {
+        await tick();
+        tabStrip?.children[i]?.scrollIntoView({ inline: "center", block: "nearest", behavior: isReducedMotion() ? "auto" : "smooth" });
+    }
+
+    const tabSwipe = {
+        onSwipe(to: 1 | -1) {
+            if ($isMobile && isLibraryView && !isSearching && openedTab >= 0) openTab(openedTab + to);
+        },
+        // A song goes in the queue with a swipe to the right.
+        taken: (from: Element, to: 1 | -1) => to === -1 && !!from.closest(".track-row"),
+    };
 
     $: showMobileBack =
         $navigationHistory.canGoBack &&
@@ -836,7 +878,7 @@
     {/if}
 
     <!-- Mobile: Consistent top bar across views (Search toggle + Settings gear) -->
-    {#if $isMobile && !$useDesktopTitleBar && (!["settings", "home", "album-detail", "artist-detail", "item"].includes($currentView.type) || $mobileSearchOpen || isSearching)}
+    {#if $isMobile && !$useDesktopTitleBar && (!["settings", "home", ...PAGES_WITH_HEADER].includes($currentView.type) || $mobileSearchOpen || isSearching)}
         <header class="mobile-top-bar">
             {#if $mobileSearchOpen || isSearching}
                 <div
@@ -943,81 +985,21 @@
     <!-- Mobile: Sticky library sub-tabs -->
     {#if $isMobile && isLibraryView && !isSearching}
         <div class="mobile-library-tabs-wrapper">
-            <div class="mobile-library-tabs">
-                <button
-                    class="lib-tab"
-                    class:active={$currentView.type === "library-all"}
-                    on:click={goToLibraryAll}
-                >
-                    {$_("common.all", { default: "All" })}
-                </button>
-                <button
-                    class="lib-tab"
-                    class:active={$currentView.type === "tracks"}
-                    on:click={goToTracks}
-                >
-                    {$_("common.tracks", { default: "Tracks" })}
-                </button>
-                <button
-                    class="lib-tab"
-                    class:active={$currentView.type === "albums"}
-                    on:click={goToAlbums}
-                >
-                    {$_("sidebar.albums")}
-                </button>
-                <button
-                    class="lib-tab"
-                    class:active={$currentView.type === "artists"}
-                    on:click={goToArtists}
-                >
-                    {$_("sidebar.artists")}
-                </button>
-                <button
-                    class="lib-tab"
-                    class:active={$currentView.type === "playlists"}
-                    on:click={goToPlaylists}
-                >
-                    {$_("sidebar.playlists")}
-                </button>
-                {#if $session.signed_in}
+            <div class="mobile-library-tabs" bind:this={tabStrip}>
+                {#each libraryTabs as tab, i (tab.type)}
                     <button
                         class="lib-tab"
-                        class:active={$currentView.type === "audiobooks"}
-                        on:click={goToAudiobooks}
+                        class:active={$currentView.type === tab.type}
+                        on:click={() => openTab(i)}
                     >
-                        {$_("auralis.audiobooks")}
+                        {tab.label}{#if tab.type === "requests" && $waiting}<span class="lib-tab-count">{$waiting}</span>{/if}
                     </button>
-                    <button
-                        class="lib-tab"
-                        class:active={$currentView.type === "podcasts"}
-                        on:click={goToPodcasts}
-                    >
-                        {$_("auralis.podcasts")}
-                    </button>
-                {/if}
-                {#if HEARTS}
-                <button
-                    class="lib-tab"
-                    class:active={$currentView.type === "liked-songs"}
-                    on:click={goToLikedSongs}
-                >
-                    {$_("library.likedShort", { default: "Liked" })}
-                </button>
-                {/if}
-                {#if $session.signed_in}
-                    <button
-                        class="lib-tab"
-                        class:active={$currentView.type === "requests"}
-                        on:click={goToRequests}
-                    >
-                        {$_("auralis.requests")}{#if $waiting}<span class="lib-tab-count">{$waiting}</span>{/if}
-                    </button>
-                {/if}
+                {/each}
             </div>
         </div>
     {/if}
 
-    <div class="view-transition-container">
+    <div class="view-transition-container" use:swipe={tabSwipe}>
         {#key `${$currentView.type}:${$currentView.id ?? ""}:${$currentView.name ?? ""}:${$currentView.subsonicId ?? $currentView.itemKey ?? ""}:${isSearching}`}
             <div
                 class="transition-wrapper"
@@ -1128,6 +1110,7 @@
                                 tracks={filteredTracks}
                                 showAlbum={true}
                                 scrollKey="tracks"
+                                header={`${effectiveSourceFilter === "all" ? Math.max($trackCount, filteredTracks.length) : filteredTracks.length} ${$_("common.tracks", { default: "Tracks" })}`}
                             />
                         </div>
                     </div>

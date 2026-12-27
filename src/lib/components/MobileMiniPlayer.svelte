@@ -16,7 +16,7 @@
     type TouchVelocitySample,
   } from "$lib/components/mini-player-gestures";
   import ArtistLinks from "$lib/components/ArtistLinks.svelte";
-  import { goToArtistDetail } from "$lib/stores/view";
+  import { goToBy } from "$lib/auralis/by";
   import {
     currentTrack,
     queueIndex,
@@ -727,7 +727,7 @@
                   compact
                   tapMenu
                   chipClass="track-artist truncate"
-                  on:select={(e) => goToArtistDetail(e.detail)}
+                  on:select={(e) => goToBy(e.detail)}
                 />
               {:else}
                 <span class="track-artist truncate">{$currentTrack.artist || $_('player.unknownArtist')}</span>

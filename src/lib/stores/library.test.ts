@@ -138,4 +138,21 @@ describe('library store performance optimizations', () => {
         expect(remaining[0].id).toBe(2);
         expect(get(lib.trackCount)).toBe(1);
     });
+
+    it('loads the rest of the songs in one go, each once', async () => {
+        const lib = await import('./library');
+        await lib.loadLibrary();
+        const song = (id: number) => ({ id, title: `Track ${id}`, path: `/t${id}.mp3` }) as Track;
+        lib.trackCount.set(6);
+        mockGetTracksPaginated.mockImplementation(async (_size: number, offset: number) => ({ 2: [song(2), song(3), song(4)], 5: [song(5)] })[offset] ?? []);
+
+        const lengths: number[] = [];
+        const stop = lib.tracks.subscribe((list) => lengths.push(list.length));
+        await Promise.all([lib.loadAllTracks(), lib.loadAllTracks()]);
+        stop();
+
+        expect(get(lib.tracks).map(({ id }) => id)).toEqual([1, 2, 3, 4, 5]);
+        expect(lengths).toEqual([2, 5]);
+        expect(get(lib.isLoading)).toBe(false);
+    });
 });

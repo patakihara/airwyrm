@@ -34,11 +34,12 @@
   import { initConsoleCapture } from "$lib/services/console-capture";
   import { loadLikedTracks } from "$lib/stores/liked";
   import { updateTrackCoverPath } from "$lib/stores/library";
+  import { goToBy } from "$lib/auralis/by";
   import {
     goBack,
-    goToArtistDetail,
     navigationHistory,
     currentView,
+    PAGES_WITH_HEADER,
     cacheLastViewForNextLaunch,
   } from "$lib/stores/view";
   import {
@@ -262,7 +263,7 @@
 
     // tray artist click => focus window + navigate to artist detail
     listen<string>("tray://go-to-artist", ({ payload: artist }) => {
-      if (artist) goToArtistDetail(artist);
+      if (artist) void goToBy(artist);
     })
       .then((unlisten) => {
         unlistenGoToArtist = unlisten;
@@ -586,7 +587,7 @@
 
 <a href="#main-content" class="skip-link">{$_("app.skipToMainContent")}</a>
 
-<div class="app-content" class:mobile={$isMobile} class:has-titlebar={$useDesktopTitleBar} class:pip={$isMiniPlayer} class:has-mini-player={$isMobile && $currentTrack && !$isFullScreen} id="main-content">
+<div class="app-content" class:mobile={$isMobile} class:has-titlebar={$useDesktopTitleBar} class:to-top={$isMobile && !$useDesktopTitleBar && !$mobileSearchOpen && !$searchQuery && PAGES_WITH_HEADER.includes($currentView.type)} class:pip={$isMiniPlayer} class:has-mini-player={$isMobile && $currentTrack && !$isFullScreen} id="main-content">
   <slot />
 </div>
 
@@ -696,6 +697,11 @@
     /* single bottom clearance driven by --bottom-chrome-inset (updates when .has-mini-player is active) */
     padding-bottom: var(--bottom-chrome-inset, calc(var(--mobile-nav-height, 64px) + var(--safe-area-bottom, 0px)));
     padding-left: var(--safe-area-left, 0px);
+  }
+
+  /* the page makes room for the status bar itself, in its header's colour */
+  .app-content.mobile.to-top {
+    padding-top: 0;
   }
 
   /* hybrid: mobile page layout, but the desktop title bar is still mounted

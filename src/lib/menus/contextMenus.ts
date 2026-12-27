@@ -31,6 +31,7 @@ import { playTracks, currentTrack, queue, removeFromQueue, dismissPlayer } from 
 import { counted, editError, firstError, isAuralisPlaylist, putOnPlaylist } from '$lib/auralis/lists';
 import { playlists, loadLibrary, loadPlaylists, addExternalTrackToLibrary } from '$lib/stores/library';
 import { get } from 'svelte/store';
+import { goToBy, wordOfBy } from '$lib/auralis/by';
 import { goToAlbumDetail, goToArtistDetail } from '$lib/stores/view';
 import { pinItem, unpinItem, isPinned, pinnedItems } from '$lib/stores/pinned';
 import { setCustomArtwork } from '$lib/stores/customArtwork';
@@ -132,7 +133,9 @@ function buildGoToArtistItem(
     artist: string | null | undefined,
     artists: string[] | undefined,
     onGoToArtist?: (artistName: string) => void,
+    track?: Track,
 ): ContextMenuItem {
+    if (track?.spoken) return { label: t(wordOfBy(track)), icon: 'mic-2', action: () => void goToBy('', track) };
     const names = artists && artists.length > 0 ? artists : (artist ? [artist] : []);
     const navigate = (name: string) => {
         if (onGoToArtist) onGoToArtist(name);
@@ -650,7 +653,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
             ...queueItems(t, (how) => putInQueue([track], how, t), { disabled: isUnavailable }),
             ...likeItems,
             SEP,
-            buildGoToArtistItem(t, track.artist, track.artists),
+            buildGoToArtistItem(t, track.artist, track.artists, undefined, track),
             {
                 label: t('contextMenu.goToAlbum'),
                 icon: 'disc',
@@ -754,6 +757,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
             track.artist,
             track.artists,
             opts.onGoToArtist ? (name) => opts.onGoToArtist!(name, track) : undefined,
+            track,
         ),
         {
             label: t('contextMenu.goToAlbum'),
