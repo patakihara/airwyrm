@@ -878,7 +878,7 @@ impl Change {
     /// No music is to come, now or by Repeat.
     fn empty(&mut self, world: &mut dyn World) {
         // With nothing queued, a Clear would only keep Autoplay's picks from what plays last.
-        if !self.to.queues.music.is_over() {
+        if !self.to.queues.music.is_over() || self.to.queues.music.plays_radio() {
             let to = rules::cleared(&self.to, QueueType::Music);
             self.tell(Told::Clear { queue: QueueType::Music }, to, world);
         }
@@ -904,17 +904,19 @@ impl Change {
         self.told.push((id, Told::Add { refs, how, start, from: None, of: None, shuffle: None, listen: None }, None));
     }
 
-    fn play_radio(&mut self, song: Song, world: &mut dyn World) {
+    /// Plays `song`, unless music `is_on` it, and then its radio. Repeat of the whole queue would leave no room for that,
+    /// and the server turns it off by itself.
+    fn play_radio(&mut self, song: Song, is_on: bool, world: &mut dyn World) {
         let id = world.new_id();
-        let block = Block { start: Start::At(0), ..Block::loose(Kind::Song, entries_of(vec![song.clone()], &id)) };
-        self.to = rules::added(&self.to, How::Now, &id, block, world.now(), world);
-        self.go_on_with_radio(&song, id);
-    }
-
-    /// The radio of `song`, which plays, by the command `id`.
-    fn go_on_with_radio(&mut self, song: &Song, id: String) {
-        let media = Some(song.media.clone());
-        let radio = Origin { kind: OriginKind::Radio, media: media.clone(), list: None, title: Some(song.title.clone()) };
+        if self.to.repeat == Repeat::Queue {
+            self.to = rules::repeated(&self.to, Repeat::Off);
+        }
+        if !is_on {
+            let block = Block { start: Start::At(0), ..Block::loose(Kind::Song, entries_of(vec![song.clone()], &id)) };
+            self.to = rules::added(&self.to, How::Now, &id, block, world.now(), world);
+        }
+        let media = Some(song.media);
+        let radio = Origin { kind: OriginKind::Radio, media: media.clone(), list: None, title: Some(song.title) };
         self.to = rules::on_radio(&self.to, radio);
         let of = Some(Of { kind: OfKind::Radio, media, list: None, at: None, sort: None, seed: None });
         let told = Told::Add { refs: vec![], how: How::Now, start: None, from: None, of, shuffle: None, listen: None };
@@ -1335,19 +1337,28 @@ impl Player {
         });
     }
 
-    /// Which songs its radio plays only the server knows. It turns off Repeat of the whole queue itself.
+    /// Which songs its radio plays only the server knows.
     fn play_radio(&mut self, song: Song, world: &mut dyn World) {
         let Some(session) = &self.session else { return };
         let is_on = session.queues.music.current.as_ref().is_some_and(|item| item.named.media == song.media);
         if !is_on {
-            return self.start(world, |change, world| change.play_radio(song, world));
+            return self.start(world, |change, world| change.play_radio(song, false, world));
         }
         self.switch(QueueType::Music, world);
         let Some(session) = &self.session else { return };
         let mut change = Change::of(session);
-        change.go_on_with_radio(&song, world.new_id());
+        change.play_radio(song, true, world);
         self.log_as(change.told, world);
         self.hold(change.to);
+        // What was asked for before is not to play any more.
+        self.asked = None;
+        if let Some(now) = self.now.as_mut().filter(|now| now.stage == Stage::Ended) {
+            // Once more, and not on with what follows.
+            now.position = 0.0;
+            self.begun += 1;
+            self.playing = true;
+            return self.begin(world);
+        }
         self.play(world);
     }
 

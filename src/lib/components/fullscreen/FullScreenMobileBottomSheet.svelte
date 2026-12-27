@@ -1,7 +1,7 @@
 <script lang="ts">
   import { HEARTS } from "$lib/hearts";
   import { keepStreamed, streamsOnly } from "$lib/auralis/keep";
-  import { putInQueue, queueItems } from "$lib/auralis/put";
+  import { putInQueue, queueItems, radioItems } from "$lib/auralis/put";
   import { _ } from "svelte-i18n";
   import { createEventDispatcher, onDestroy } from "svelte";
   import { fly, slide } from "svelte/transition";
@@ -177,7 +177,7 @@
 
     <!-- Inline Add to Queue -->
     {#if $currentTrack}
-      {#each queueItems($_, (how) => $currentTrack && putInQueue([$currentTrack], how, $_)) as item (item.label)}
+      {#each [...queueItems($_, (how) => $currentTrack && putInQueue([$currentTrack], how, $_)), ...radioItems($_, $currentTrack)] as item (item.label)}
         <button
           type="button"
           class="sheet-item"

@@ -651,7 +651,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
         return [
             { label: t('contextMenu.play'), icon: 'play', action: doPlay, disabled: isUnavailable },
             ...queueItems(t, (how) => putInQueue([track], how, t), { disabled: isUnavailable }),
-            ...radioItems(t, track, isUnavailable),
+            ...radioItems(t, track, { disabled: isUnavailable }),
             ...likeItems,
             SEP,
             buildGoToArtistItem(t, track.artist, track.artists, undefined, track),
@@ -724,7 +724,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
         // (same as single-track), but the batch action itself must not
         // silently queue up other unavailable tracks from the selection
         ...queueItems(t, (how) => putInQueue(targetTracks.filter((tr) => !isTrackUnavailable(tr)), how, t), { named: withCount, disabled: isUnavailable }),
-        ...(targetTracks.length > 1 ? [] : radioItems(t, track, isUnavailable)),
+        ...(targetTracks.length > 1 ? [] : radioItems(t, track, { disabled: isUnavailable })),
         ...likeItems,
         SEP,
         {

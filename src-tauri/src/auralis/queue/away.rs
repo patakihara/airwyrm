@@ -11,26 +11,37 @@ use super::*;
 const STILL_OPENS: Duration = Duration::from_secs(5);
 
 impl Change {
-    /// Plays `song` now, and all of `waiting` after it. What Back was pressed on would give way to it.
+    /// Plays `song` now, and all of `waiting` after it. What Back was pressed on would give way to it. While a radio keeps
+    /// music going, `song` is put next and started: Play would end that in the two older styles.
     fn play_before(&mut self, song: Song, waiting: &[Entry], world: &mut dyn World) {
+        if self.to.active == QueueType::Music && self.to.queues.music.plays_radio() {
+            let started = self.put_first(song, world).and_then(|id| rules::jumped(&self.to, &id, None));
+            if let Some((to, named)) = started.and_then(|to| Some((to.clone(), to.current()?.named.clone()))) {
+                self.tell(Told::Started(named), to, world);
+            }
+            return;
+        }
         self.add(vec![song], How::Now, world);
         let is_lost = |entry: &&Entry| !entry.autoplay && !self.to.queues.of(entry.queue).holds(entry.id());
         let lost: Vec<&Entry> = waiting.iter().filter(is_lost).collect();
-        lost.into_iter().rev().for_each(|entry| self.put_back(entry, world));
+        lost.into_iter().rev().for_each(|entry| {
+            self.put_first(Song::from(entry), world);
+        });
     }
 
-    /// Queues the song `left` again, before all else.
-    fn put_back(&mut self, left: &Entry, world: &mut dyn World) {
+    /// Queues `song` before all else, and answers its id there.
+    fn put_first(&mut self, song: Song, world: &mut dyn World) -> Option<String> {
         let before = self.to.queues.music.clone();
-        self.add(vec![Song::from(left)], How::Next, world);
+        self.add(vec![song], How::Next, world);
         let music = &self.to.queues.music;
         let id = music.rest().find(|item| !before.holds(item.id())).map(|item| item.id().to_string());
         let first = music.rest().next().map(|item| item.id().to_string());
-        if let Some((item_id, first)) = id.zip(first).filter(|(id, first)| id != first) {
+        if let Some((item_id, first)) = id.clone().zip(first).filter(|(id, first)| id != first) {
             if let Some(to) = rules::moved(&self.to, &item_id, Some(&first)) {
                 self.tell(Told::Move { item_id, before: Some(first) }, to, world);
             }
         }
+        id
     }
 }
 
@@ -156,7 +167,7 @@ impl Player {
     fn put_back(&mut self, left: &Entry, world: &mut dyn World) {
         let Some(session) = &self.session else { return };
         let mut change = Change::of(session);
-        change.put_back(left, world);
+        change.put_first(Song::from(left), world);
         self.log_as(change.told, world);
         self.hold(change.to);
     }

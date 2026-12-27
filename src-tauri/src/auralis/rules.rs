@@ -1386,10 +1386,9 @@ pub fn repeated(session: &Session, mode: Repeat) -> Session {
 }
 
 /// Music plays the song of `radio`, which keeps it going from then on, as the server has it: what it played from gives
-/// way, but for Spotify style, where the rest of that plays first. While all of it repeated, nothing else would follow.
+/// way, but for Spotify style, where the rest of that plays first.
 pub fn on_radio(session: &Session, radio: Origin) -> Session {
-    let once = if session.repeat == Repeat::Queue { repeated(session, Repeat::Off) } else { session.clone() };
-    let mut turn = Turn::of(&once);
+    let mut turn = Turn::of(session);
     let style = turn.s.style;
     let q = turn.q(QueueType::Music);
     q.goes_on_again();

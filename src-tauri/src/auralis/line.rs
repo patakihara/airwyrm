@@ -708,6 +708,10 @@ impl Queue {
         self.user.iter().chain(self.context.iter().flat_map(|c| &c.items)).chain(&self.line)
     }
 
+    pub fn plays_radio(&self) -> bool {
+        self.going.as_ref().is_some_and(|going| going.kind == OriginKind::Radio)
+    }
+
     /// Whether it has nothing after its current item.
     pub fn is_over(&self) -> bool {
         self.more.all() == 0 && self.rest().next().is_none()

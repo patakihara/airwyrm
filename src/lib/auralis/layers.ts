@@ -61,8 +61,9 @@ export function layersOf(s: Snapshot): Layer[] {
         layers.push({ id: 'called', heading: { key: `auralis.queue.after.${plays}` }, rows: marked(called, groups), more: 0, moves: false });
     }
     if (picks.length > 0) {
-        const isRadio = frame.going?.kind === 'radio';
-        const going = (isRadio || s.style === 'auralis') && frame.going?.title;
+        const by = s.frames[picks[0].row.queue].going;
+        const isRadio = by?.kind === 'radio';
+        const going = (isRadio || s.style === 'auralis') && by?.title;
         const heading = going
             ? { key: isRadio ? 'auralis.queue.radio' : 'auralis.queue.keepsGoing', values: { title: going } }
             : { key: 'auralis.playsByItself' };
