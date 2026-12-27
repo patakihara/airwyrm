@@ -351,7 +351,7 @@
     };
 </script>
 
-<div class="playlist-view">
+<div class="playlist-view" class:mobile={$isMobile}>
     {#if !$isMobile}
     <header class="view-header">
         <h1>{$_("sidebar.playlists")}</h1>
@@ -529,6 +529,11 @@
         flex-direction: column;
         height: 100%;
         padding: 0;
+    }
+
+    /* The header sits where the other library tabs have it. */
+    .playlist-view.mobile {
+        padding-top: var(--spacing-sm);
     }
 
     .view-header {
