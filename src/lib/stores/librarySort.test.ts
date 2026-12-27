@@ -19,7 +19,8 @@ describe('a random order', () => {
         const seeds = new Set<number | undefined>();
         let sort: Sort = AS_IT_IS;
         for (let i = 0; i < 5; i++) {
-            sortMenu([random], sort, (picked) => (sort = picked))[0].action!();
+            const [item] = sortMenu([random], sort, (picked) => (sort = picked));
+            if (item && "action" in item) item.action?.();
             seeds.add(sort.seed);
         }
         expect(sort.id).toBe(RANDOM);
