@@ -665,6 +665,7 @@ impl Shelf {
                 }
                 None => false,
             },
+            Noted::Known(theirs) => item.is_at(theirs),
             Noted::Speed(_) => false,
         });
         if is_moved {

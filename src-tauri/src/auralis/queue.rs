@@ -103,6 +103,8 @@ pub enum Noted<'a> {
     Apart,
     /// The server has the person somewhere newer, and it goes on there.
     Moved(Option<Position>),
+    /// The server has the person there.
+    Known(Position),
     Speed(&'a Speed),
 }
 
@@ -1935,6 +1937,9 @@ impl Player {
         let current = session.current_entry(session.active).map(|entry| self.completed(entry));
         let place = |session: &Session| session.queues.spoken.position;
         let (theirs, ours) = (place(&session), self.session.as_ref().and_then(place));
+        if let Some((theirs, spoken)) = theirs.zip(session.current_entry(QueueType::Spoken)) {
+            world.notes(&spoken.item.named.media, Noted::Known(theirs));
+        }
         self.session = Some(session);
         self.settled = Some(self.changes);
         self.note_shuffles();

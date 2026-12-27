@@ -4,6 +4,7 @@ import { get } from 'svelte/store';
 import { isTauri } from '$lib/api/tauri';
 import { isPlaying, togglePlay } from '$lib/stores/player';
 import { mobileSearchOpen } from '$lib/stores/mobile';
+import { tracks } from '$lib/stores/library';
 import { searchQuery } from '$lib/stores/search';
 import { addToast } from '$lib/stores/toast';
 import { currentView, goToDownloads, navigationHistory } from '$lib/stores/view';
@@ -59,12 +60,16 @@ export async function initOffline(): Promise<void> {
     };
     books.subscribe(isThere);
     podcasts.subscribe(isThere);
-    spokenError.subscribe((error) => {
+    spokenError.subscribe(async (error) => {
         if (isDone || !error) return;
         isDone = true;
-        if (error.startsWith('The server answered') || Date.now() - start > STARTS) return;
+        if (error.startsWith('The server answered')) return;
+        const isHere = () => get(downloads).items.some(({ state }) => state === 'done') || get(tracks).some((track) => track.local_src && track.external_id);
+        // The songs may be read later than the server is found to be away.
+        while (!isHere() && Date.now() - start < STARTS) await new Promise((done) => setTimeout(done, 100));
+        if (Date.now() - start > STARTS) return;
         if (get(searchQuery) || get(mobileSearchOpen)) return;
         const isFirst = !get(navigationHistory).canGoBack && ['home', 'library-all', 'audiobooks', 'podcasts'].includes(get(currentView).type);
-        if (isFirst && get(downloads).items.some(({ state }) => state === 'done')) goToDownloads();
+        if (isFirst) goToDownloads();
     });
 }
