@@ -28,6 +28,7 @@ pub(super) fn book() -> Whole {
             chapter("three", 100.0, 150.0),
             chapter("four", 150.0, 180.0),
         ],
+        speed: None,
     }
 }
 
@@ -545,6 +546,86 @@ fn a_book_put_next_goes_in_with_all_its_chapters() {
     bench.taps(Tap::QueueItem { item, chapters, how: How::Next });
     assert_eq!(bench.told(), ["add 1 next"]);
     assert!(bench.next().windows(4).any(|w| w == ["one", "two", "three", "four"]), "{:?}", bench.next());
+}
+
+// ── Its speed ───────────────────────────────────────────────────────────────
+
+fn speed(of: &str, rate: f64) -> Speed {
+    Speed { of: Media { source: "abs".into(), id: of.into() }, rate }
+}
+
+/// An episode of `show`, which the person plays at `rate`.
+fn episode_of(show: &str, title: &str, rate: f64) -> Entry {
+    Entry { speed: Some(speed(show, rate)), ..episode(title) }
+}
+
+/// `current` is on, and `next` follows it.
+fn listening(current: Entry, next: Vec<Entry>) -> Session {
+    let mut session = with_spoken(session_of(None, vec![], next.clone()), Some(current), next);
+    session.active = QueueType::Spoken;
+    session
+}
+
+fn shown_speed(bench: &Bench) -> Option<Speed> {
+    bench.shown.as_ref().unwrap().speed.clone()
+}
+
+#[test]
+fn each_show_plays_at_its_own_speed() {
+    let next = vec![episode_of("slow", "b", 1.0), episode_of("fast", "c", 1.5)];
+    let mut bench = begun(listening(episode_of("fast", "a", 1.5), next));
+    assert_eq!(bench.taps(Tap::Play), ["play a from 0 at 1.5x"]);
+    assert!(bench.hears("a", 59.0).contains(&"load b".to_string()));
+    // The engine goes on by itself, and is told how fast.
+    assert!(bench.advances("b").contains(&"at 1x".to_string()));
+    assert_eq!(shown_speed(&bench), Some(speed("slow", 1.0)));
+    bench.hears("b", 1.0);
+    assert_eq!(bench.taps(Tap::Next), ["play c from 0 at 1.5x"]);
+}
+
+#[test]
+fn a_speed_chosen_is_kept_for_that_show_only_and_told() {
+    let next = vec![episode_of("slow", "b", 1.0), episode_of("fast", "c", 1.5)];
+    let mut bench = begun(listening(episode_of("fast", "a", 1.5), next));
+    bench.taps(Tap::Play);
+    bench.hears("a", 5.0);
+    assert!(bench.does(Event::PlayAt(speed("fast", 2.0))).contains(&"at 2x".to_string()));
+    assert_eq!(bench.told, [Told::Speed(speed("fast", 2.0))]);
+    assert_eq!(shown_speed(&bench), Some(speed("fast", 2.0)));
+    assert_eq!(bench.taps(Tap::Next), ["play b from 0"]);
+    bench.hears("b", 5.0);
+    assert_eq!(bench.taps(Tap::Next), ["play c from 0 at 2x"]);
+}
+
+#[test]
+fn a_speed_chosen_on_another_device_is_taken_up_as_it_plays() {
+    let mut bench = begun(listening(episode_of("show", "a", 1.0), vec![]));
+    bench.taps(Tap::Play);
+    bench.hears("a", 5.0);
+    let mut session = listening(episode_of("show", "a", 1.75), vec![]);
+    session.queues.spoken.position = Some(Position { ms: 5_000, taken_at: 0 });
+    assert_eq!(bench.answers(session), ["at 1.75x"]);
+}
+
+#[test]
+fn a_book_keeps_its_speed_through_all_its_chapters_and_when_the_app_starts_again() {
+    let mut bench = Bench::reads(1, 50.0, vec![]);
+    let whole = Whole { speed: Some(speed("book", 1.0)), ..book() };
+    bench.player.whole = Some(whole.clone());
+    bench.player.now.as_mut().unwrap().entry.speed = whole.speed.clone();
+    bench.does(Event::PlayAt(speed("book", 1.25)));
+    assert_eq!(bench.player.whole.as_ref().unwrap().speed, Some(speed("book", 1.25)));
+    let kept = serde_json::to_string(&bench.player.whole).unwrap();
+    assert_eq!(serde_json::from_str::<Option<Whole>>(&kept).unwrap().unwrap().entry(3, "c3".into()).unwrap().speed, Some(speed("book", 1.25)));
+}
+
+#[test]
+fn music_has_no_speed_of_its_own_and_what_the_server_does_not_say_is_normal() {
+    let mut bench = singing(&["b"]);
+    assert_eq!(shown_speed(&bench), None);
+    assert_eq!(bench.taps(Tap::Next), ["play b from 0"]);
+    let mut bench = begun(listening(episode("a"), vec![]));
+    assert_eq!(bench.taps(Tap::Play), ["play a from 0"]);
 }
 
 // ── Its place ───────────────────────────────────────────────────────────────

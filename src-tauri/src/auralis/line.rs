@@ -193,6 +193,14 @@ pub struct Track {
     pub sub: Option<String>,
 }
 
+/// How fast the person plays a book or a show, on every device. A YouTube channel is a show.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Speed {
+    /// The book, or an episode's show.
+    pub of: Media,
+    pub rate: f64,
+}
+
 /// An entry with all it takes to play it. Its times are seconds from the start of the whole item.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -209,6 +217,9 @@ pub struct Entry {
     pub end_at: Option<f64>,
     /// None when the server could not say.
     pub tracks: Option<Vec<Track>>,
+    /// None for music, and for what the server has not told of yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<Speed>,
 }
 
 /// One of a book's chapters, in seconds from the book's start.
@@ -252,6 +263,8 @@ pub struct Whole {
     pub youtube: Option<bool>,
     pub tracks: Vec<Track>,
     pub chapters: Vec<Chapter>,
+    #[serde(default)]
+    pub speed: Option<Speed>,
 }
 
 impl Whole {
@@ -267,6 +280,7 @@ impl Whole {
             youtube: meta["youtube"].as_bool(),
             tracks: Vec::deserialize(&plan["tracks"]).ok().filter(|tracks: &Vec<Track>| !tracks.is_empty())?,
             chapters: Vec::deserialize(&plan["chapters"]).unwrap_or_default(),
+            speed: Speed::deserialize(&plan["speed"]).ok(),
         })
     }
 
@@ -292,6 +306,7 @@ impl Whole {
             start_at: start,
             end_at: Some(end),
             tracks: Some(tracks).filter(|tracks| !tracks.is_empty()),
+            speed: self.speed.clone(),
             ..Entry::bare(Item::new(named, title, Some(self.title.clone()), Some(end - start), self.youtube), QueueType::Spoken)
         })
     }
@@ -528,6 +543,8 @@ pub enum Told {
     Repeat {
         mode: Repeat,
     },
+    /// How fast a book or a show plays from now on.
+    Speed(Speed),
 }
 
 /// One change to the session, with an id of its own, so that one sent twice applies once.
@@ -663,7 +680,7 @@ impl Entry {
 
     /// An entry that only the queue lists, which says nothing of how it plays.
     pub fn bare(item: Item, queue: QueueType) -> Entry {
-        Entry { item, queue, art: None, autoplay: false, start_at: 0.0, end_at: None, tracks: None }
+        Entry { item, queue, art: None, autoplay: false, start_at: 0.0, end_at: None, tracks: None, speed: None }
     }
 }
 
@@ -767,6 +784,7 @@ pub(crate) mod tests {
                 title: None,
                 sub: None,
             }]),
+            speed: None,
         }
     }
 

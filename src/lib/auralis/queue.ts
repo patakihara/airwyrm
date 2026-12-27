@@ -25,7 +25,7 @@ import {
 import { shuffleArray } from '$lib/stores/player/queue';
 import { _scrobblePrev, adoptPlayback, broadcastState, syncPlayerQueue } from '$lib/stores/player/playback';
 import { _startReckoning, _stopReckoning } from '$lib/stores/player/reckoning';
-import { speeds } from '$lib/stores/player/speed';
+import { speeds, spokenSpeed } from '$lib/stores/player/speed';
 import { isWindowHidden } from '$lib/stores/offstage';
 import { isOnline } from '$lib/stores/network';
 import { searchQuery } from '$lib/stores/search';
@@ -450,6 +450,7 @@ function draw(): void {
     dismissed = false;
     whole.set(shown.whole);
     chapterEnd.set(shown.ends);
+    spokenSpeed.set(shown.speed);
     if (drawn !== shown.begun || isNewOf(shown, row)) {
         drawn = shown.begun;
         const track = currentTrackOf(shown, row);

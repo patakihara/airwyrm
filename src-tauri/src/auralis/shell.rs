@@ -28,7 +28,7 @@ use serde_json::json;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::files::{file_of, read_kept, write_private};
-use super::line::{Media, Of, OfKind, Session, Skip, Whole};
+use super::line::{Media, Of, OfKind, Session, Skip, Speed, Whole};
 use super::log::{self, Log, Next, SESSION};
 use super::plays::{Listens, Play};
 use super::queue::{Adopted, Effect, Event, Handed, Kept, Page, Planned, Player, Snapshot, Song, Tap, World};
@@ -114,6 +114,8 @@ pub enum Message {
     Engine(Event),
     /// How fast the engine plays.
     Speed(f64),
+    /// How fast a book or a show is to play, whichever queue it plays in.
+    PlayAt(Speed),
     /// The network is there again.
     Online,
     /// The server answered something that was not asked for this queue.
@@ -395,6 +397,7 @@ impl<O: Outside> Shell<O> {
             Message::Tap(tap) => self.tapped(tap),
             Message::Press(press) => self.pressed(press),
             Message::Speed(speed) => self.speed = speed,
+            Message::PlayAt(speed) => self.happens(Event::PlayAt(speed)),
             Message::Online => {
                 self.lacks_server = false;
                 self.tell(Word::Online);
@@ -804,7 +807,8 @@ impl<O: Outside> Shell<O> {
     }
 
     fn happens(&mut self, event: Event) {
-        let tells_all = matches!(event, Event::Unlearned);
+        // A speed says nothing of the songs that are not to be told.
+        let tells_all = matches!(event, Event::Unlearned | Event::PlayAt(_));
         let mut words = Vec::new();
         let mut changed = false;
         for effect in self.player.handle(event, &mut self.outside) {
@@ -1286,7 +1290,7 @@ mod tests {
         fn engine(&mut self, effect: Effect) {
             let name = |sound: Sound| sound.path.trim_start_matches("http://a/").to_string();
             self.does(match effect {
-                Effect::Play { sound, from } => format!("play {} from {from}", name(sound)),
+                Effect::Play { sound, from, .. } => format!("play {} from {from}", name(sound)),
                 Effect::Load(sound) => format!("load {}", name(sound)),
                 other => format!("{other:?}").to_lowercase(),
             });
@@ -2110,6 +2114,21 @@ mod tests {
         assert_eq!(bench.app.done(), [""; 0]);
         let kept = std::fs::read_to_string(file_of(&folder.0, "commands", "kara")).unwrap();
         assert!(!kept.contains("tone"));
+    }
+
+    #[test]
+    fn a_speed_is_told_though_songs_are_private_and_audion_s_queue_plays() {
+        let folder = Folder::new();
+        let server = Fake::new();
+        let mut bench = Bench::playing(&folder);
+        bench.asks(&server);
+        bench.hands_over();
+        bench.handed_over();
+        bench.app.is(false, Some("kara"));
+        bench.looks();
+        let of = Media { source: "abs".into(), id: "show".into() };
+        bench.shell.hear(Message::PlayAt(Speed { of, rate: 1.5 }));
+        assert_eq!(log_of(&folder, "kara").last().unwrap(), "speed");
     }
 
     #[test]

@@ -47,12 +47,19 @@ export interface Item extends Card {
     episode?: { show: MediaRef; description: string | null; publishedAt: number | null; finished: boolean; played?: boolean };
 }
 
+/** How fast the person plays a book, or the episodes of a show, on every device. */
+export interface Speed { of: MediaRef; rate: number }
+
+/** Keeps that, and sends it once Auralis can be reached. */
+export const keepSpeed = (speed: Speed) => invoke<void>('auralis_speed', { speed });
+
 export interface Plan {
     meta: { title: string; sub: string | null; art: string | null; youtube?: boolean };
     tracks: { url: string; mime: string; duration: number; offset: number; title?: string; sub?: string }[];
     chapters: Chapter[];
     startAt: number;
     next?: MediaRef;
+    speed?: Speed;
 }
 
 export interface Session {

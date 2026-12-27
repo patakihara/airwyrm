@@ -15,7 +15,7 @@ const { rust, spies, network } = vi.hoisted(() => {
         /** What the Rust side has and gets. */
         rust: {
             now: null as unknown, library: [] as unknown[], taps: [] as unknown[], asked: [] as string[][],
-            asides: [] as boolean[], loudness: [] as unknown[], speeds: null as unknown,
+            asides: [] as boolean[], loudness: [] as unknown[], speeds: [] as unknown[],
             /** What it hands over, and what the engine then has. Each answers once the test lets it. */
             handed: null as unknown, adopted: null as unknown, lets: null as Promise<void> | null,
             /** What it is asked, but for taps, in order. */
@@ -51,7 +51,7 @@ vi.mock('@tauri-apps/api/core', () => ({
         if (command === 'auralis_queue_now') return rust.now;
         if (command === 'auralis_queue_aside') rust.asides.push(given.clear);
         if (command === 'auralis_queue_loudness') rust.loudness.push((given as unknown as { loudness: unknown }).loudness);
-        if (command === 'auralis_queue_speeds') rust.speeds = given;
+        if (command === 'auralis_speed') rust.speeds.push((given as unknown as { speed: unknown }).speed);
         if (command === 'auralis_status') return { server: '', signed_in: false, owns_queue: false };
         if (command === 'auralis_play') {
             await rust.plans;
@@ -60,6 +60,7 @@ vi.mock('@tauri-apps/api/core', () => ({
             return {
                 meta: { title: item, sub: 'The show', art: null, variant: 'spoken' }, chapters: [], startAt: 61,
                 tracks: [{ url, mime: 'audio/mpeg', duration: 900, offset: 0 }],
+                speed: { of: { source: 'abs', id: 'show' }, rate: 1.5 },
             };
         }
         if (command === 'auralis_request') {
@@ -161,7 +162,7 @@ const snapshot = (more: Partial<Snapshot> = {}): Snapshot => ({
     active: 'music', style: 'youtube', frames: { music: frame(3), spoken: frame(0) },
     currents: { music: row('s3'), spoken: null }, begun: 3, heard: [row('s1'), row('s2')],
     following: [row('s4'), row('s5'), row('s6')], shuffle: false, repeat: 'off', stopsAfterThis: false, playing: true,
-    loading: false, position: 12, whole: null, ends: null, notice: null, ...more,
+    loading: false, position: 12, whole: null, ends: null, speed: null, notice: null, ...more,
 });
 const playing = (id: string, begun: number, more: Partial<Snapshot> = {}) =>
     snapshot({ currents: { music: row(id), spoken: null }, begun, position: 0, ...more });
@@ -689,11 +690,26 @@ describe('books and podcasts', () => {
         expect(during).toBeLessThan(before);
     });
 
-    it('have a speed of their own, which the player knows with no page there', async () => {
-        await told(reading());
-        player.setSpeed(1.5);
+    it('each play at the speed kept for them, and a new one is kept', async () => {
+        const of = { source: 'abs', id: 'b1' };
+        await told(reading({ speed: { of, rate: 1.5 } }));
+        expect(get(player.playbackSpeed)).toBe(1.5);
+        player.setSpeed(2);
         await settled();
-        expect(rust.speeds).toEqual({ spoken: 1.5, music: 1 });
+        expect([get(player.playbackSpeed), rust.speeds.splice(0)]).toEqual([2, [{ of, rate: 2 }]]);
+        await told(reading({ begun: 9, speed: { of: { source: 'abs', id: 'b2' }, rate: 1 } }));
+        expect(get(player.playbackSpeed)).toBe(1);
+        // An older Auralis says none, and one is remembered here.
+        await told(reading({ begun: 10 }));
+        player.setSpeed(1.75);
+        await told(reading({ begun: 11 }));
+        expect([get(player.playbackSpeed), rust.speeds]).toEqual([1.75, []]);
+        player.setSpeed(1);
+        // Music goes on at its own.
+        await told(snapshot({ begun: 12, speed: { of, rate: 2 } }));
+        expect(get(player.playbackSpeed)).toBe(1);
+        player.setSpeed(1.25);
+        expect([get(player.playbackSpeed), rust.speeds]).toEqual([1.25, []]);
         player.setSpeed(1);
     });
 });
@@ -1258,6 +1274,16 @@ describe('a song only the phone has joins', () => {
             await player.resume();
             await settled();
             expect(get(player.currentTime)).toBe(61);
+        });
+
+        it('it plays at its show’s speed, and a new one is kept', async () => {
+            queueItem(episode, 'next');
+            await settled();
+            void player.playFromQueue(get(player.queue).findIndex((track) => track.spoken));
+            await settled();
+            expect([isAuralis(), get(player.playbackSpeed)]).toEqual([false, 1.5]);
+            player.setSpeed(2);
+            expect([get(player.playbackSpeed), rust.speeds.splice(0)]).toEqual([2, [{ of: { source: 'abs', id: 'show' }, rate: 2 }]]);
         });
 
         it('music after it goes on from Auralis’s picks, with Autoplay on', async () => {

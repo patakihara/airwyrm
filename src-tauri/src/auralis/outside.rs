@@ -12,7 +12,7 @@ use tauri::{Manager, State};
 use tokio::sync::oneshot;
 
 use super::library::{COVER, TRACK, stream_url};
-use super::line::{self as file, Entry, Media, Origin, OriginKind};
+use super::line::{self as file, Entry, Media, Origin, OriginKind, Speed};
 use super::lists;
 use super::plays::{Play, Told};
 use super::queue::{Adopted, CRASHED, Effect, Event, Handed, Page, Snapshot, Song, Sound, Tap, World};
@@ -262,7 +262,7 @@ fn song_id(key: &str) -> i64 {
 /// What the engine is to be told, in order.
 fn commands(effect: Effect) -> Vec<AudioCommand> {
     match effect {
-        Effect::Play { sound, from } => {
+        Effect::Play { sound, from, .. } => {
             let mut commands = vec![AudioCommand::Play(sound.path, sound.gain)];
             if from > 0.0 {
                 // While a song is being opened, that is where it is to start.
@@ -278,6 +278,7 @@ fn commands(effect: Effect) -> Vec<AudioCommand> {
         Effect::Seek(to) => vec![AudioCommand::SeekAbsolute(to)],
         Effect::Stop => vec![AudioCommand::Stop],
         Effect::Loop(on) => vec![AudioCommand::SetRepeatOne(on)],
+        Effect::Speed(speed) => vec![AudioCommand::SetSpeed(speed as f32)],
         Effect::Log(_)
         | Effect::Heard { .. }
         | Effect::Plan(_)
@@ -295,7 +296,7 @@ pub(super) struct Manner {
     pub(super) crossfade: u32,
 }
 
-/// How fast books and podcasts play, and how fast music does.
+/// How fast music plays, and what is `spoken` while Auralis has said no speed for it, as an older one never does.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Speeds {
     spoken: f32,
@@ -315,9 +316,10 @@ impl From<Speeds> for Manner {
 }
 
 impl Manner {
-    /// Books and podcasts have a speed of their own, and their files never fade into each other.
-    fn commands(self, is_spoken: bool) -> [AudioCommand; 2] {
-        let (speed, crossfade) = if is_spoken { (self.spoken, 0) } else { (self.music, self.crossfade) };
+    /// Each book and show has a speed `kept` for it, and their files never fade into each other.
+    fn commands(self, is_spoken: bool, kept: Option<f64>) -> [AudioCommand; 2] {
+        let spoken = kept.map_or(self.spoken, |speed| speed as f32);
+        let (speed, crossfade) = if is_spoken { (spoken, 0) } else { (self.music, self.crossfade) };
         [AudioCommand::SetSpeed(speed), AudioCommand::SetCrossfadeSeconds(crossfade)]
     }
 }
@@ -451,7 +453,7 @@ impl Outside for Here {
         *self.me.queue_plays.write().unwrap() = here;
         if !here && self.me.plays_spoken.swap(false, Relaxed) {
             // How fast it plays from here on, the page says.
-            let [_, crossfade] = self.me.manner.lock().unwrap().commands(false);
+            let [_, crossfade] = self.me.manner.lock().unwrap().commands(false, None);
             self.tell_engine(crossfade);
         }
     }
@@ -462,10 +464,10 @@ impl Outside for Here {
         }
         let Some(engine) = self.me.engine() else { return };
         let plays = matches!(effect, Effect::Play { .. } | Effect::Resume);
-        if let Effect::Play { sound, .. } = &effect {
+        if let Effect::Play { sound, speed, .. } = &effect {
             let is_spoken = sound.part.is_some();
-            if self.me.plays_spoken.swap(is_spoken, Relaxed) != is_spoken {
-                self.me.manner.lock().unwrap().commands(is_spoken).into_iter().for_each(|command| self.tell_engine(command));
+            if self.me.plays_spoken.swap(is_spoken, Relaxed) || is_spoken {
+                self.me.manner.lock().unwrap().commands(is_spoken, *speed).into_iter().for_each(|command| self.tell_engine(command));
             }
         }
         for command in commands(effect) {
@@ -600,7 +602,7 @@ pub fn auralis_queue_loudness(loudness: Loudness) -> Result<(), String> {
     Ok(())
 }
 
-/// How fast books and podcasts play, and how fast music does.
+/// How fast music plays, and what is spoken while Auralis has said no speed for it.
 #[tauri::command]
 pub fn auralis_queue_speeds(spoken: f32, music: f32) -> Result<(), String> {
     let me = auralis()?;
@@ -612,6 +614,13 @@ pub fn auralis_queue_speeds(spoken: f32, music: f32) -> Result<(), String> {
     if me.saved().speeds != speeds {
         me.update(|s| s.speeds = speeds);
     }
+    Ok(())
+}
+
+/// How fast a book or a show plays from now on, on every device.
+#[tauri::command]
+pub fn auralis_speed(speed: Speed) -> Result<(), String> {
+    auralis()?.tell_queue(Message::PlayAt(speed));
     Ok(())
 }
 
@@ -910,13 +919,14 @@ mod tests {
                 AudioCommand::Stop => "stop".into(),
                 AudioCommand::SeekAbsolute(to) => format!("seek {to}"),
                 AudioCommand::SetRepeatOne(on) => format!("repeat one {on}"),
+                AudioCommand::SetSpeed(speed) => format!("speed {speed}"),
                 _ => "something else".into(),
             };
             commands(effect).into_iter().map(name).collect()
         };
         let sound = || Sound { path: "/a".into(), gain: Some(-2.0), streamed: false, part: None };
-        assert_eq!(told(Effect::Play { sound: sound(), from: 0.0 }), ["play /a Some(-2.0)"]);
-        assert_eq!(told(Effect::Play { sound: sound(), from: 8.5 }), ["play /a Some(-2.0)", "seek 8.5"]);
+        assert_eq!(told(Effect::Play { sound: sound(), from: 0.0, speed: None }), ["play /a Some(-2.0)"]);
+        assert_eq!(told(Effect::Play { sound: sound(), from: 8.5, speed: None }), ["play /a Some(-2.0)", "seek 8.5"]);
         assert_eq!(told(Effect::Load(sound())), ["preload /a Some(-2.0)"]);
         assert_eq!(told(Effect::Unload), ["clear preload"]);
         assert_eq!(told(Effect::Pause), ["pause"]);
@@ -924,18 +934,20 @@ mod tests {
         assert_eq!(told(Effect::Seek(3.0)), ["seek 3"]);
         assert_eq!(told(Effect::Stop), ["stop"]);
         assert_eq!(told(Effect::Loop(true)), ["repeat one true"]);
+        assert_eq!(told(Effect::Speed(1.5)), ["speed 1.5"]);
         assert_eq!(told(Effect::Show(None)), [""; 0]);
     }
 
     #[test]
     fn a_book_has_a_speed_of_its_own_and_never_fades() {
-        let manner = Manner { spoken: 1.5, music: 1.0, crossfade: 6 };
+        let manner = Manner { spoken: 1.25, music: 1.0, crossfade: 6 };
         assert!(matches!(
-            manner.commands(true),
+            manner.commands(true, Some(1.5)),
             [AudioCommand::SetSpeed(1.5), AudioCommand::SetCrossfadeSeconds(0)]
         ));
+        assert!(matches!(manner.commands(true, None), [AudioCommand::SetSpeed(1.25), _]));
         assert!(matches!(
-            manner.commands(false),
+            manner.commands(false, None),
             [AudioCommand::SetSpeed(1.0), AudioCommand::SetCrossfadeSeconds(6)]
         ));
     }

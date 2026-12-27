@@ -233,8 +233,9 @@ Steps 8 and 10 wait for a yes.
   at the song's end; and a jump in an Opus song lands on the very place, where it could be some seconds late.
 - **Changes to its Android side:** earbuds' play and pause keys work, and one press of Next is one step, not two.
   The notification may go again right after it came, which ended the app before.
-- **Speed keeps the pitch** (`audio/stretch.rs`), from 0.8× to 3×. Books and podcasts share one that is remembered; music's own
-  starts at 1× each time. The stretch sits behind the point where the engine counts what has played, so only what
+- **Speed keeps the pitch** (`audio/stretch.rs`), from 0.8× to 3×. Auralis keeps one for each book, podcast and
+  YouTube channel, on every device, and `queue.rs` has the engine play at it, in the car too; music's own starts at
+  1× each time. The stretch sits behind the point where the engine counts what has played, so only what
   reckons a position from the clock has to know the speed.
 
 To try a change on a Linux computer without Rust, run "Fork desktop test build", then its program next to
