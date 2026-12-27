@@ -45,19 +45,15 @@ impl Loaded {
         self.0.1.notify_all();
     }
 
-    /// Where the next bytes loaded go.
-    pub fn writing(&self) -> u64 {
-        self.parts().writing
-    }
-
-    /// Where what is there from `at` on ends, which is `at` when nothing is.
-    pub fn end_from(&self, at: u64) -> u64 {
+    /// Where what is there from `at` on ends, which is `at` when nothing is, and where the next bytes loaded go. Both
+    /// at one moment: a piece that lands between two looks would put the download past the end it is at.
+    pub fn end_and_writing(&self, at: u64) -> (u64, u64) {
         let parts = self.parts();
         let mut end = at;
         while let Some(further) = parts.ranges.iter().filter(|range| range.contains(&end)).map(|range| range.end).max() {
             end = further;
         }
-        end
+        (end, parts.writing)
     }
 
     /// Waits until more is there, or for `most`.
@@ -134,6 +130,7 @@ mod tests {
     use super::super::stream_source::open_media_source;
     use super::*;
     use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     const WHOLE: usize = 1_000_000;
     const SENT: usize = 600_000;
@@ -221,6 +218,92 @@ mod tests {
             }
         });
         url
+    }
+
+    /// Sends a whole file as fast as it can, and counts how often it was asked. What part was asked for it only heeds
+    /// if it `ranges`.
+    fn fast(ranges: bool) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/song.mp3", listener.local_addr().unwrap());
+        let asks = Arc::new(AtomicUsize::new(0));
+        let count = asks.clone();
+        std::thread::spawn(move || {
+            for mut to in listener.incoming().flatten() {
+                count.fetch_add(1, Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    let mut asked = [0; 4096];
+                    let n = to.read(&mut asked).unwrap_or(0);
+                    let asked = String::from_utf8_lossy(&asked[..n]).to_ascii_lowercase();
+                    let from = asked.split("range: bytes=").nth(1).and_then(|rest| rest.split('-').next()?.parse().ok());
+                    let (from, head) = match from.filter(|_| ranges) {
+                        Some(from) => (from, format!("206 Partial Content\r\nContent-Range: bytes {from}-{}/{WHOLE}", WHOLE - 1)),
+                        None => (0, "200 OK".to_string()),
+                    };
+                    let accepts = if ranges { "Accept-Ranges: bytes\r\n" } else { "" };
+                    let much = WHOLE - from;
+                    let _ = to.write_all(
+                        format!("HTTP/1.1 {head}\r\nContent-Length: {much}\r\n{accepts}Connection: close\r\n\r\n").as_bytes(),
+                    );
+                    let _ = to.write_all(&(from..WHOLE).map(byte).collect::<Vec<_>>());
+                });
+            }
+        });
+        (url, asks)
+    }
+
+    /// The reader is as fast as the download here, so that pieces land while it looks.
+    #[test]
+    fn a_file_read_from_start_to_end_is_asked_for_once() {
+        for ranges in [true, false] {
+            for _ in 0..40 {
+                let (url, asks) = fast(ranges);
+                let mut source = open_media_source(&url).unwrap();
+                assert_reads(&mut source, 0, WHOLE);
+                assert_eq!(source.read(&mut [0; 10]).unwrap(), 0, "it is longer than it was");
+                assert_eq!(asks.load(Ordering::SeqCst), 1);
+            }
+        }
+    }
+
+    /// It would send the start of the file for any other place, so the download goes on until it is there.
+    #[test]
+    fn a_jump_on_a_server_that_cannot_give_a_part_waits_for_the_right_bytes() {
+        let (url, asks) = fast(false);
+        let mut source = open_media_source(&url).unwrap();
+        assert_reads(&mut source, 0, 1000);
+        for at in [WHOLE - 700, 400_000, WHOLE - 1, 5000] {
+            source.seek(SeekFrom::Start(at as u64)).unwrap();
+            assert_reads(&mut source, at, (WHOLE - at).min(100_000));
+        }
+        assert_eq!(asks.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn the_last_byte_of_a_file_is_there_before_the_whole_file_is() {
+        let began = std::time::Instant::now();
+        let mut source = open_media_source(&slow()).unwrap();
+        assert_reads(&mut source, 0, 1000);
+        source.seek(SeekFrom::Start(LONG as u64 - 1)).unwrap();
+        assert_reads(&mut source, LONG - 1, 1);
+        assert!(began.elapsed() < Duration::from_secs(3), "it took {:?}", began.elapsed());
+    }
+
+    /// What was loaded before a look elsewhere plays on as soon as more comes, and not once a lot has.
+    #[test]
+    fn a_place_come_back_to_does_not_load_ahead_again() {
+        let mut source = open_media_source(&slow()).unwrap();
+        assert_reads(&mut source, 0, 1000);
+        source.seek(SeekFrom::Start(LONG as u64 - 1400)).unwrap();
+        source.seek(SeekFrom::Start(1000)).unwrap();
+        let mut at = 1000;
+        let mut some = vec![0; 20_000];
+        let mut longest = Duration::ZERO;
+        while at < 600_000 {
+            let began = std::time::Instant::now();
+            at += source.read(&mut some).unwrap();
+            longest = longest.max(began.elapsed());
+        }
+        assert!(longest < Duration::from_millis(200), "it was silent for {longest:?}");
     }
 
     fn assert_reads(source: &mut dyn Read, at: usize, much: usize) {

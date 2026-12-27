@@ -1705,6 +1705,8 @@ pub struct HttpMediaSource {
     download_complete: Arc<AtomicBool>,
     seekable: Arc<AtomicBool>,
     progressive: bool,
+    /// Whether the server gives parts of the file.
+    ranges: bool,
     cursor_pos: u64,
     /// Whether what is read next is at a place that was not loaded yet, and is to load some way ahead first.
     jumped: bool,
@@ -1719,7 +1721,8 @@ const AHEAD: u64 = 256 * 1024;
 
 impl HttpMediaSource {
     /// Waits until what comes at the cursor is there, or never will be. A download that is busy elsewhere is turned to
-    /// it: an audiobook's chapter titles may stand at the end of its file, and are read between its sound.
+    /// it: an audiobook's chapter titles may stand at the end of its file, and are read between its sound. Not on a
+    /// server that has not said it gives parts: it may send the whole file, which would be taken for the part.
     fn load(&mut self) {
         let Some(reader) = self.reader.as_mut() else {
             return;
@@ -1727,14 +1730,17 @@ impl HttpMediaSource {
         let over = reader.cancellation_token();
         let enough = if std::mem::take(&mut self.jumped) { AHEAD } else { 1 };
         while !over.is_cancelled() {
-            let end = self.loaded.end_from(self.cursor_pos);
+            let (end, writing) = self.loaded.end_and_writing(self.cursor_pos);
             if end - self.cursor_pos >= enough || Some(end) == self.byte_len {
                 return;
             }
-            let writing = self.loaded.writing();
-            if writing <= end && end - writing <= AHEAD {
+            // The last byte alone comes in one piece, and `TurningStream` needs two.
+            let from = self.byte_len.map_or(end, |len| end.min(len.saturating_sub(2)));
+            let near = writing <= end && end - writing <= AHEAD;
+            let turns = self.ranges && !near && (from == end || self.loaded.end_and_writing(from).0 == from);
+            if !turns {
                 self.loaded.wait(Duration::from_millis(100));
-            } else if reader.seek(SeekFrom::Start(end)).is_err() {
+            } else if reader.seek(SeekFrom::Start(from)).is_err() {
                 return;
             }
         }
@@ -1792,6 +1798,9 @@ impl Seek for HttpMediaSource {
                 reader.seek(SeekFrom::Start(target))?;
             }
             self.jumped = true;
+        } else if target > 0 {
+            // A look elsewhere is over. The start still loads ahead: a demuxer looks at the end before it reads there.
+            self.jumped = false;
         }
         self.cursor_pos = target;
         Ok(target)
@@ -1960,7 +1969,7 @@ fn open_media_source_ex(
     let loaded = Loaded::default();
     let storage_loaded = loaded.clone();
     let (ua, extra_headers) = resolve_effective_headers(path_or_url, &parsed);
-    let reader = rt
+    let (reader, ranges) = rt
         .block_on(async move {
             let mut default_headers = HeaderMap::new();
             default_headers.insert(header::ACCEPT, HeaderValue::from_static("*/*"));
@@ -2028,10 +2037,13 @@ fn open_media_source_ex(
             let stream = HttpStream::new(client, parsed)
                 .await
                 .map_err(|e| format!("Failed to open HTTP stream: {}", e))?;
+            let ranges = stream.header("Accept-Ranges").is_some_and(|unit| !unit.eq_ignore_ascii_case("none"))
+                || stream.header("Content-Range").is_some();
             let stream = TurningStream { stream, turned: false, rest: None };
-            StreamDownload::from_stream(stream, stream_temp_storage(storage_loaded), settings)
+            let reader = StreamDownload::from_stream(stream, stream_temp_storage(storage_loaded), settings)
                 .await
-                .map_err(|e| format!("Failed to start stream download: {}", e))
+                .map_err(|e| format!("Failed to start stream download: {}", e))?;
+            Ok::<_, String>((reader, ranges))
         })
         .map_err(|e| format!("Failed to open HTTP stream '{}': {}", path_or_url, e))?;
 
@@ -2056,6 +2068,7 @@ fn open_media_source_ex(
             download_complete,
             seekable,
             progressive,
+            ranges,
             cursor_pos: 0,
             jumped: true,
             cache_target,
