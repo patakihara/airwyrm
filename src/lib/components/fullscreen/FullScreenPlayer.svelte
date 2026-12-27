@@ -37,7 +37,8 @@
   } from "$lib/stores/player";
   import { isMobile, isCompactLandscape, isWideMobile, registerBackHandler } from "$lib/stores/mobile";
   import { lyricsVisible, toggleLyrics } from "$lib/stores/lyrics";
-  import { goToArtistDetail, goToAlbumDetail, goToSettings } from "$lib/stores/view";
+  import { goToAlbumDetail, goToSettings } from "$lib/stores/view";
+  import { goToBy } from "$lib/auralis/by";
   import ArtistLinks from "$lib/components/ArtistLinks.svelte";
   import MarqueeText from "$lib/components/MarqueeText.svelte";
   import {
@@ -664,7 +665,7 @@
               chipClass="track-artist"
               on:select={(e) => {
                 toggleFullScreen();
-                goToArtistDetail(e.detail);
+                void goToBy(e.detail);
               }}
             />
             {#if $currentTrack?.album}
@@ -1035,7 +1036,7 @@
                 resetKey={$currentTrack?.id}
                 on:select={(e) => {
                   toggleFullScreen();
-                  goToArtistDetail(e.detail);
+                  void goToBy(e.detail);
                 }}
               />
 

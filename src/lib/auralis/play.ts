@@ -57,7 +57,7 @@ const playing = writable<Playing | null>(null);
 const main = writable<Playing | null>(null);
 
 /** The item `track` is a file of. A song of the library is none: only what `playItem` queued has a file's number. */
-function itemOf(track: Track | null): string | null {
+export function itemOf(track: Track | null): string | null {
     if (track?.source_type !== AURALIS) return null;
     const [key, file] = track.external_id?.split('#') ?? [];
     return file === undefined ? null : key;

@@ -48,7 +48,8 @@
     import { customArtworks } from "$lib/stores/customArtwork";
     import { uiSlotManager } from "$lib/plugins/ui-slots";
     import { pluginDrawerOpen } from "$lib/stores/plugin-drawer";
-    import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
+    import { goToAlbumDetail } from "$lib/stores/view";
+    import { goToBy } from "$lib/auralis/by";
     import { isMobile } from "$lib/stores/mobile";
     import { albums } from "$lib/stores/library";
     import type { Album } from "$lib/api/tauri";
@@ -523,7 +524,7 @@
                             marquee
                             marqueeTrigger="always"
                             resetKey={$currentTrack.id}
-                            on:select={(e) => goToArtistDetail(e.detail)}
+                            on:select={(e) => goToBy(e.detail)}
                         />
                     </div>
                 {/key}

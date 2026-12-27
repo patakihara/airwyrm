@@ -34,9 +34,9 @@
   import { initConsoleCapture } from "$lib/services/console-capture";
   import { loadLikedTracks } from "$lib/stores/liked";
   import { updateTrackCoverPath } from "$lib/stores/library";
+  import { goToBy } from "$lib/auralis/by";
   import {
     goBack,
-    goToArtistDetail,
     navigationHistory,
     currentView,
     cacheLastViewForNextLaunch,
@@ -262,7 +262,7 @@
 
     // tray artist click => focus window + navigate to artist detail
     listen<string>("tray://go-to-artist", ({ payload: artist }) => {
-      if (artist) goToArtistDetail(artist);
+      if (artist) void goToBy(artist);
     })
       .then((unlisten) => {
         unlistenGoToArtist = unlisten;
