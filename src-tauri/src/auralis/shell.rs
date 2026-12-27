@@ -705,7 +705,7 @@ impl<O: Outside> Shell<O> {
     /// can. That one then has the engine until the next tap, also when the server is back meanwhile.
     fn gives_up(&mut self) {
         let chosen = std::mem::take(&mut self.early).into_iter().map(|(_, tap)| tap).rfind(|tap| {
-            matches!(tap, Tap::PlayList { .. } | Tap::PlayNow { .. } | Tap::PlayItem { .. })
+            matches!(tap, Tap::PlayList { .. } | Tap::PlayNow { .. } | Tap::PlayItem { .. } | Tap::PlayListen { .. })
         });
         if let Some(track) = chosen.and_then(|tap| self.outside.give_up(tap)) {
             // Or what is pressed next would still come here.

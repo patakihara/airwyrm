@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::line::{Added, Both, Chapter, Command, Entry, Group, How, Item, Late, Media, More, Named, Of, OfKind};
+use super::line::{Added, Both, Chapter, Command, Entry, Group, How, Item, Late, Listen, Media, More, Named, Of, OfKind};
 use super::line::{Origin, OriginKind, Played, Position, QueueType, Repeat, Session, Skip, SkipKind, Speed, Style, Told, Track};
 use super::line::Whole;
 use super::plays::Play;
@@ -186,6 +186,12 @@ pub enum Tap {
         from: Option<f64>,
         #[serde(default)]
         of: Option<Of>,
+    },
+    /// Goes on with an earlier listen of a book or a show, or starts a book again.
+    PlayListen {
+        #[serde(rename = "ref")]
+        media: Media,
+        listen: Listen,
     },
     /// Queues a book, with its `chapters`, or an episode.
     QueueItem {
@@ -557,12 +563,13 @@ struct Asked {
     chosen: Option<Chosen>,
 }
 
-/// A downloaded book or episode that a person chose, from there or from where they are in it.
+/// A book or episode that a person chose, from there or from where they are in it: a downloaded one, or a `listen`.
 #[derive(Clone, Debug, PartialEq)]
 struct Chosen {
     media: Media,
     from: Option<f64>,
     of: Option<Of>,
+    listen: Option<Listen>,
     /// The command that told the server of it.
     told: Option<String>,
 }
@@ -871,7 +878,7 @@ impl Change {
             ..Block::loose(Kind::Song, entries_of(songs, &id))
         };
         self.to = rules::added(&self.to, how, &id, block, world.now(), world);
-        self.told.push((id, Told::Add { refs, how, start, from: None, of: None, shuffle: None }, None));
+        self.told.push((id, Told::Add { refs, how, start, from: None, of: None, shuffle: None, listen: None }, None));
     }
 
     /// Plays the album or playlist `from`, whose songs are all `songs`, from the one at `at` on. `kept` is whether it is
@@ -894,7 +901,7 @@ impl Change {
         let Named { item_id, media, .. } = all[at].item.named.clone();
         let of = Some(of(&from, Some(at)));
         let refs = vec![Added { media, item_id: Some(item_id) }];
-        let told = Told::Add { refs, how, start: None, from: None, of, shuffle };
+        let told = Told::Add { refs, how, start: None, from: None, of, shuffle, listen: None };
         let entries = held.into_iter().map(|at| all[at].clone()).collect();
         let block = Block { start: Start::Tapped(0), ..Block::whole(Kind::Album, from, entries, mixed) };
         self.to = rules::added(&self.to, how, &id, block, world.now(), world);
@@ -908,7 +915,7 @@ impl Change {
     /// could say another. The server may keep it shuffled, and then answers so.
     fn add_whole(&mut self, from: Origin, songs: Vec<Song>, how: How, world: &mut dyn World) {
         let id = world.new_id();
-        let told = Told::Add { refs: vec![], how, start: None, from: None, of: Some(of(&from, None)), shuffle: None };
+        let told = Told::Add { refs: vec![], how, start: None, from: None, of: Some(of(&from, None)), shuffle: None, listen: None };
         let entries = entries_of(songs, &id).into_iter().take(MOST_QUEUED).collect();
         let block = Block::whole(Kind::Album, from, entries, false);
         self.to = rules::added(&self.to, how, &id, block, world.now(), world);
@@ -1149,6 +1156,7 @@ impl Player {
             Tap::PlayNext { songs, page } => self.add(songs, page, How::Next, world),
             Tap::AddToQueue { songs, page } => self.add(songs, page, How::End, world),
             Tap::PlayItem { media, from, of } => self.play_item(media, from, of, world),
+            Tap::PlayListen { media, listen } => self.play_listen(media, listen, world),
             Tap::QueueItem { item, chapters, how } => self.queue_item(item, chapters, how, world),
             Tap::Next => {
                 if self.goes_on_somehow(world) {
@@ -1578,7 +1586,7 @@ impl Player {
             // Only something played lets Autoplay's picks follow again. That a song started does not.
             let Named { item_id, media, .. } = entry.item.named;
             let refs = vec![Added { media, item_id: Some(item_id) }];
-            Told::Add { refs, how: How::Now, start: Some(0), from: None, of: None, shuffle: None }
+            Told::Add { refs, how: How::Now, start: Some(0), from: None, of: None, shuffle: None, listen: None }
         } else {
             Told::Started(entry.item.named)
         };
@@ -3339,7 +3347,7 @@ mod tests {
             };
             let refs = vec![Added { media: playing.media, item_id: Some(playing.item_id) }];
             let shuffle = None;
-            assert_eq!(bench.told[1], Told::Add { refs, how: How::Now, start: None, from: None, of: Some(of), shuffle });
+            assert_eq!(bench.told[1], Told::Add { refs, how: How::Now, start: None, from: None, of: Some(of), shuffle, listen: None });
         }
     }
 

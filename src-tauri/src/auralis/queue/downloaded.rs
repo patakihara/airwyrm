@@ -32,10 +32,13 @@ impl Player {
         let Some(asked) = &mut self.asked else { return };
         let plays = asked.plays;
         let Some(chosen) = asked.chosen.take_if(|chosen| chosen.told.is_none()) else { return };
-        let id = self.asks_for_item(chosen.media.clone(), chosen.from, chosen.of.clone(), world);
-        if let Some(asked) = &mut self.asked {
-            (asked.plays, asked.chosen) = (plays, Some(Chosen { told: Some(id), ..chosen }));
+        let id = self.asks_for_item(chosen.clone(), world);
+        let Some(asked) = &mut self.asked else { return };
+        asked.plays = plays;
+        if chosen.listen.is_some() {
+            return;
         }
+        asked.chosen = Some(Chosen { told: Some(id), ..chosen });
         self.effects.push(Effect::Wake { after: PLACE_TAKES, turn: self.turn });
     }
 
@@ -43,10 +46,14 @@ impl Player {
     pub(super) fn plays_chosen(&mut self, world: &mut dyn World) {
         let Some(asked) = &mut self.asked else { return };
         let plays = asked.plays;
-        let Some(Chosen { media, from, of, told }) = asked.chosen.take() else { return };
+        let Some(chosen) = asked.chosen.take() else { return };
+        if chosen.listen.is_some() {
+            return self.gives_up(Notice::Unreached, world);
+        }
+        let Chosen { media, from, of, told, .. } = chosen;
         let Some(Downloaded { whole, place, .. }) = world.downloaded(&media) else {
             if told.is_none() {
-                self.asks_for_item(media, from, of, world);
+                self.asks_for_item(Chosen { media, from, of, listen: None, told }, world);
             } else {
                 self.effects.push(Effect::Wake { after: Duration::from_millis(ANSWER_WITHIN as u64), turn: self.turn });
             }
@@ -72,7 +79,7 @@ impl Player {
         if !is_told {
             // Only a place that the person chose is told. Else the server goes by the newest it knows, and says it.
             let refs = vec![Added { media, item_id: None }];
-            let told = Told::Add { refs, how: How::Now, start: None, from: from.map(|_| ms), of, shuffle: None };
+            let told = Told::Add { refs, how: How::Now, start: None, from: from.map(|_| ms), of, shuffle: None, listen: None };
             self.log_as(vec![(id, told, None)], world);
         }
         self.whole = Some(whole);

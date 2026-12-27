@@ -694,7 +694,7 @@ const auralis: QueueOwner = {
     previousTrack: () => (isBook() ? auralis.skip(-30) : tap({ type: 'back' })),
     skip: (by) => tap({ type: 'skip', by }),
     takesItem: () => get(queueOwned) || waiting !== null || lent,
-    async playItem(key, { at, of } = {}) {
+    async playItem(key, { at, of, listen } = {}) {
         if (!get(queueOwned)) {
             setOwnAside();
             takeBack(false);
@@ -702,7 +702,9 @@ const auralis: QueueOwner = {
         playHere();
         const [source, ...id] = key.split(':');
         opening.set(key);
-        await tap({ type: 'playItem', ref: { source, id: id.join(':') } as MediaRef, ...(at !== undefined && { from: at }), ...(of && { of }) });
+        const ref = { source, id: id.join(':') } as MediaRef;
+        if (listen) return tap({ type: 'playListen', ref, listen });
+        await tap({ type: 'playItem', ref, ...(at !== undefined && { from: at }), ...(of && { of }) });
     },
     async queueItem({ ref, title, sub, duration, art, chapters }, how) {
         await tap({ type: 'queueItem', item: { ref, title, sub, duration, art }, chapters, how });
@@ -806,7 +808,9 @@ const LATER: Asked = {
     skip: (seconds) => () => auralis.skip(seconds),
     playItem: (key, from) => async () => {
         const { playItem } = await import('./play');
-        await goOn(() => playItem(key, from));
+        // Audion's own queue knows no listens, but plays from the place of one.
+        const listen = from?.listen;
+        await goOn(() => (listen ? playItem(refKey(listen.ref), { at: from.at }) : playItem(key, from)));
     },
     queueItem: (...given) => async () => void (await (await import('./play')).queueItem(...given)),
     dismissPlayer: () => dismissPlayer,

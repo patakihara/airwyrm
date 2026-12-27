@@ -454,19 +454,41 @@ impl Player {
             return self.play(world);
         }
         if world.downloaded(&media).is_some() {
-            return self.chooses(Chosen { media, from, of, told: None }, world);
+            return self.chooses(Chosen { media, from, of, listen: None, told: None }, world);
         }
-        self.asks_for_item(media, from, of, world);
+        self.asks_for_item(Chosen { media, from, of, listen: None, told: None }, world);
     }
 
-    /// Has the server play the book or episode `media`, and say from where. Answers with the command's id.
-    pub(super) fn asks_for_item(&mut self, media: Media, from: Option<f64>, of: Option<Of>, world: &mut dyn World) -> String {
+    /// Plays the book or show `media` in another listen of it than the latest, from that one's place. Only the server can
+    /// do that, and it is told only once it is there: told late, it would take the person from where they went on since.
+    pub(super) fn play_listen(&mut self, media: Media, listen: Listen, world: &mut dyn World) {
+        if self.session.is_none() {
+            return;
+        }
+        let plays = (listen.media == media).then(|| media.clone());
+        self.ask(Wanted::Item(plays), true, world);
+        if let Some(asked) = &mut self.asked {
+            asked.chosen = Some(Chosen { media, from: None, of: None, listen: Some(listen), told: None });
+        }
+        self.turn += 1;
+        self.effects.push(Effect::ReadSession { after: Duration::ZERO });
+        self.effects.push(Effect::Wake { after: Duration::from_millis(ANSWER_WITHIN as u64), turn: self.turn });
+    }
+
+    /// Has the server play what was `chosen`, and say from where. Answers with the command's id.
+    pub(super) fn asks_for_item(&mut self, chosen: Chosen, world: &mut dyn World) -> String {
+        let Chosen { media, from, of, listen, .. } = chosen;
         self.say_position(!self.playing, world);
-        let is_show = of.as_ref().is_some_and(|of| of.media.as_ref() == Some(&media));
+        // The server picks the episode of a show.
+        let is_show = match &listen {
+            Some(listen) => listen.media != media,
+            None => of.as_ref().is_some_and(|of| of.media.as_ref() == Some(&media)),
+        };
         let refs = vec![Added { media: media.clone(), item_id: None }];
         let from = from.map(|from| (from * 1000.0).round() as u64);
         let id = world.new_id();
-        let told = Told::Add { refs, how: How::Now, start: None, from, of, shuffle: None };
+        let listen = listen.map(|listen| listen.id);
+        let told = Told::Add { refs, how: How::Now, start: None, from, of, shuffle: None, listen };
         self.log_as(vec![(id.clone(), told, None)], world);
         self.changes += 1;
         self.ask(Wanted::Item((!is_show).then_some(media)), true, world);
@@ -496,7 +518,7 @@ impl Player {
         let whole = self.whole_of(&media).and_then(|whole| block_of(whole, &id));
         let chapters = whole.into_iter().flat_map(|block| block.things).flat_map(|thing| thing.entries).collect();
         let refs = vec![Added { media, item_id: None }];
-        let told = Told::Add { refs, how: How::Now, start: None, from, of, shuffle: None };
+        let told = Told::Add { refs, how: How::Now, start: None, from, of, shuffle: None, listen: None };
         self.log_as(vec![(id, told, None)], world);
         if let Some(session) = self.session.as_ref().filter(|session| session.queues.spoken.cleared) {
             let to = rules::played_on(session, chapters);
@@ -515,7 +537,7 @@ impl Player {
         let whole = Whole { media, title, by: sub, art, youtube: None, tracks: vec![], chapters, speed: None };
         let block = block_or_episode(whole, duration, &id);
         let to = rules::added(session, how, &id, block, world.now(), world);
-        let told = Told::Add { refs, how, start: None, from: None, of: None, shuffle: None };
+        let told = Told::Add { refs, how, start: None, from: None, of: None, shuffle: None, listen: None };
         self.log_as(vec![(id, told, None)], world);
         self.hold(to);
     }

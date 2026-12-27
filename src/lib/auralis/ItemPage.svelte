@@ -10,11 +10,11 @@
   import { activeBackend, isPlaying, togglePlay } from '$lib/stores/player';
   import { contextMenu } from '$lib/stores/ui';
   import { goBack, goToDownloads, goToItem } from '$lib/stores/view';
-  import { artUrl, item, markPlayed, refKey, session, showPage, startSignIn, type Episode, type EpisodeSort, type FoundShow, type Item, type ShowPage } from './api';
+  import { artUrl, item, markPlayed, refKey, session, showPage, startSignIn, type Episode, type EpisodeSort, type FoundShow, type Item, type Listen, type ShowPage } from './api';
   import { askFor, made, outside as rowsOf, rowWords } from './found';
   import { asked, watchRequests } from './requests';
   import { clock, day, length, words } from './format';
-  import { chapterAt, itemTime, opening, playItem, playingKey, seekItem, stepByTime } from './play';
+  import { chapterAt, itemTime, opening, playItem, playingKey, playListen, seekItem, stepByTime } from './play';
   import { queueOwned } from './owner';
   import { itemMenu, loadNext, playCard } from './spoken';
   import { coverOf, downloaded, downloadOf, followDownloads } from './downloads';
@@ -183,6 +183,25 @@
   }
   onDestroy(() => clearTimeout(later));
 
+  // Another listen is the latest then, and the one before it is among the earlier ones.
+  let picked = false;
+  async function toListen(listen?: Listen) {
+    await playListen(it!.ref, listen);
+    picked = true;
+  }
+  $: if (picked && $opening === null) {
+    picked = false;
+    clearTimeout(later);
+    later = setTimeout(() => void load(key), 1500);
+  }
+
+  function bookMenu(ev: MouseEvent) {
+    ev.stopPropagation();
+    const { left: x, bottom: y } = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    contextMenu.set({ visible: true, x, y, items: itemMenu({ ...it!, again: () => void toListen() }, $_) });
+  }
+  $: startsAgain = it?.kind === 'book' && it.progress !== null && it.listens !== undefined && $session.owns_queue;
+
   function onScroll() {
     const edge = bar.getBoundingClientRect().bottom;
     scrolled = !!title && title.getBoundingClientRect().top < edge;
@@ -254,6 +273,9 @@
                   <button class="round" aria-label={$_('auralis.timeBack')} on:click={() => stepByTime(-1)}><Icon name="time-back" size={22} /></button>
                   <button class="round" aria-label={$_('auralis.timeForward')} on:click={() => stepByTime(1)}><Icon name="time-forward" size={22} /></button>
                 {/if}
+                {#if startsAgain}
+                  <button class="round" aria-label={$_('playlist.moreOptions')} on:click={bookMenu}><Icon name="more-vertical" size={22} /></button>
+                {/if}
               </div>
               <button class="fab" disabled={$opening !== null} on:click={toggle} aria-label={playWord} title={playWord}>
                 <Icon name={running ? 'pause' : 'play'} size={24} />
@@ -264,6 +286,9 @@
               {#if here}
                 <button class="round" aria-label={$_('auralis.timeBack')} on:click={() => stepByTime(-1)}><Icon name="time-back" size={22} /></button>
                 <button class="round" aria-label={$_('auralis.timeForward')} on:click={() => stepByTime(1)}><Icon name="time-forward" size={22} /></button>
+              {/if}
+              {#if startsAgain}
+                <button class="round" aria-label={$_('playlist.moreOptions')} on:click={bookMenu}><Icon name="more-vertical" size={22} /></button>
               {/if}
             {/if}
           </div>
@@ -280,6 +305,22 @@
             <button class="link small" on:click={() => (more = !more)}>{$_(more ? 'auralis.showLess' : 'auralis.showMore')}</button>
           {/if}
         </div>
+      {/if}
+      {#if it.listens?.length && $session.owns_queue}
+        <h2>{$_('auralis.earlierListens')}</h2>
+        <ol class="listens">
+          {#each it.listens as listen (listen.id)}
+            <li>
+              <button class="row" disabled={$opening !== null} on:click={() => toListen(listen)}>
+                <span class="no"><Icon name="clock" size={18} /></span>
+                <span class="name">
+                  <span class="truncate">{listen.title ?? it.title}</span>
+                  <small>{$_('auralis.listenAt', { values: { time: clock(listen.position), day: day(listen.heardAt) } })}</small>
+                </span>
+              </button>
+            </li>
+          {/each}
+        </ol>
       {/if}
       {#if outside}
         {#if page?.episodes.length}
@@ -447,6 +488,7 @@
   .small { min-height: 40px; color: var(--text-primary); font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); }
   h2 { margin: var(--spacing-md) var(--spacing-lg) var(--spacing-xs); color: var(--text-primary); font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); }
   ol { margin: 0; padding: 0 var(--spacing-md) var(--spacing-lg); list-style: none; }
+  :global(html.layout-mobile) ol.listens, ol.listens { padding-bottom: 0; }
   li { display: flex; align-items: center; border-radius: var(--radius-sm); }
   li:hover { background: var(--bg-elevated); }
   .row { display: flex; flex: 1; align-items: center; gap: var(--spacing-md); min-width: 0; min-height: 56px; padding: var(--spacing-xs) var(--spacing-sm); border: none; background: none; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; }

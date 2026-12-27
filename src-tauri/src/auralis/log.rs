@@ -441,7 +441,7 @@ mod tests {
     fn add(id: &str, entry: &str) -> Command {
         let media = Media { source: "jellyfin".into(), id: "a".into() };
         let refs = vec![Added { media, item_id: Some(entry.into()) }];
-        command(id, 1, Told::Add { refs, how: How::Next, start: None, from: None, of: None, shuffle: None })
+        command(id, 1, Told::Add { refs, how: How::Next, start: None, from: None, of: None, shuffle: None, listen: None })
     }
 
     fn many(from: i64, to: i64) -> Vec<Command> {
@@ -504,7 +504,7 @@ mod tests {
         let clear = |id: &str, queue| command(id, 1, Told::Clear { queue });
         let of = |id: &str, kind, how| {
             let of = Some(Of { kind, media: None, list: Some("x".into()), at: None, sort: None, seed: None, unplayed: None });
-            command(id, 1, Told::Add { refs: vec![], how, start: None, from: None, of, shuffle: None })
+            command(id, 1, Told::Add { refs: vec![], how, start: None, from: None, of, shuffle: None, listen: None })
         };
         log.add([of("list", OfKind::List, How::End), of("show", OfKind::Show, How::End)]);
         log.add([add("add", "song"), position("song", 2, 9.0), position("book", 3, 9.0), skip(4)]);
@@ -803,7 +803,7 @@ mod tests {
         let shuffle = |id: &str, order| command(id, 1_000, Told::Shuffle { on: true, order });
         let order = || Some(vec!["b".to_string(), "a".to_string()]);
         let of = Some(Of { kind: OfKind::Album, media: None, list: None, at: None, sort: None, seed: None, unplayed: None });
-        let add = |shuffle| Told::Add { refs: vec![], how: How::Now, start: None, from: None, of: of.clone(), shuffle };
+        let add = |shuffle| Told::Add { refs: vec![], how: How::Now, start: None, from: None, of: of.clone(), shuffle, listen: None };
         let made = [
             Command { late: Some(Late::Shuffled(true)), ..command("add", 1_000, add(None)) },
             Command { late: Some(Late::All), ..shuffle("order", order()) },

@@ -12,7 +12,7 @@ import {
 } from '$lib/stores/player';
 import { spokenSpeed } from '$lib/stores/player/speed';
 import { addToast } from '$lib/stores/toast';
-import { artUrl, byline, followingOf, item, plan, refKey, reordered, type Card, type Chapter, type Item, type Plan } from './api';
+import { artUrl, byline, followingOf, item, plan, refKey, reordered, type Card, type Chapter, type Item, type Listen, type MediaRef, type Plan } from './api';
 import { putInOwn } from './own';
 import { opening, ownsQueue, queueOwned, queueOwner, whole, type How } from './owner';
 import { artPath, AURALIS, isQueuedEpisode, isSpokenKey, streamUrl, trackPath } from './paths';
@@ -102,6 +102,15 @@ interface From {
     still?: () => boolean;
     /** The show whose page it was tapped on. */
     of?: OfShow;
+    /** Which listen of it, when it is not the latest. */
+    listen?: Pick<Listen, 'id' | 'ref'>;
+}
+
+/** Goes on with an earlier listen of the book or podcast `title`, or starts a book again. The others keep their places. */
+export async function playListen(title: MediaRef, listen?: Listen): Promise<void> {
+    const { id, ref, position: at } = listen ?? { id: 'new', ref: title, position: 0 };
+    if (queueOwner?.takesItem()) await playItem(refKey(title), { at, listen: { id, ref } });
+    else await playItem(refKey(ref), { at });
 }
 
 /** Plays an item from where the person left it, or from `at` seconds in. Answers whether it did. */

@@ -485,6 +485,14 @@ pub struct Added {
     pub item_id: Option<String>,
 }
 
+/// A listen of a book or a show, by its id, or `new` for one that begins. `media` is the book, or the episode it is on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Listen {
+    pub id: String,
+    #[serde(rename = "ref")]
+    pub media: Media,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum How {
@@ -511,6 +519,9 @@ pub enum Told {
         /// Whether an album or a list goes in shuffled, and is kept so. None leaves it as it was kept.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         shuffle: Option<bool>,
+        /// Which listen of the one book or show in `refs` plays, when it is not the latest: one of its page's, or `new`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        listen: Option<String>,
     },
     Next,
     Back,

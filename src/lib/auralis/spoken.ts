@@ -111,8 +111,8 @@ export function downloadItems(card: Keepable, t: Translate): ContextMenuItem[] {
     return mine.state === 'failed' ? [keep, remove] : [remove];
 }
 
-/** What a book, a podcast or an episode offers on a long press or a right click. */
-export function itemMenu(card: Keepable & { progress?: number | null; show?: Card['ref'] | null; marks?: Marks | null }, t: Translate): ContextMenuItem[] {
+/** What a book, a podcast or an episode offers on a long press or a right click. With `again`, what a begun book does on its own page. */
+export function itemMenu(card: Keepable & { again?: () => void; progress?: number | null; show?: Card['ref'] | null; marks?: Marks | null }, t: Translate): ContextMenuItem[] {
     const key = refKey(card.ref);
     const play: ContextMenuItem = {
         label: card.progress && card.progress < 1 ? t('common.resume', { default: 'Resume' }) : t('common.play', { default: 'Play' }),
@@ -140,5 +140,6 @@ export function itemMenu(card: Keepable & { progress?: number | null; show?: Car
         ...(marks.finished ? [] : [{ label: t('auralis.markPlayed'), icon: 'check-circle', action: () => marks.set(true) } as ContextMenuItem]),
         ...(marks.played ? [{ label: t('auralis.markUnplayed'), icon: 'x', action: () => marks.set(false) } as ContextMenuItem] : []),
     ];
+    if (card.again) return [{ label: t('auralis.startAgain'), icon: 'rotate-ccw', action: card.again }, ...queue];
     return [play, ...queue, ...mark, ...downloadItems(card, t), { type: 'separator' }, page, ...show];
 }

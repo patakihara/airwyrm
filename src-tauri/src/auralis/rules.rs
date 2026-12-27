@@ -1815,7 +1815,7 @@ pub(super) mod tests {
 
     /// What the command adds, as a player knows it from its pages.
     fn block_of(id: &str, told: &Told, things: &[Value]) -> (How, Block) {
-        let Told::Add { refs, how, start, from, of, shuffle } = told else { unreachable!() };
+        let Told::Add { refs, how, start, from, of, shuffle, .. } = told else { unreachable!() };
         let entry = |thing: &Value, entry: &Value| {
             let queue: QueueType = serde_json::from_value(thing["queue"].clone()).unwrap();
             let named: Named = serde_json::from_value(json!({
@@ -1947,7 +1947,7 @@ pub(super) mod tests {
                 let goes_on = on.is_some_and(|current| current.named.chapter < named.chapter);
                 let Some(to) = named.chapter.filter(|_| goes_on) else { return jumped(s, &named.item_id, named.again) };
                 let refs = vec![Added { media: named.media.clone(), item_id: None }];
-                let add = Told::Add { refs, how: How::Now, start: None, from: None, of: None, shuffle: None };
+                let add = Told::Add { refs, how: How::Now, start: None, from: None, of: None, shuffle: None, listen: None };
                 let mut chapters = block_of(&command.id, &add, things).1.things.remove(0).entries;
                 chapters[to as usize].item.named = named.clone();
                 went_on(s, chapters, to as usize)

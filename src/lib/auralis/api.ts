@@ -43,6 +43,16 @@ export interface Episode {
 /** How a podcast's episodes come. Random is one order, which holds until it is asked for again. */
 export type EpisodeSort = 'newest' | 'oldest' | 'random';
 
+/** An earlier listen of a book or a podcast: `ref` is the book, or the episode it is on, `position` seconds in. */
+export interface Listen {
+    id: string;
+    ref: MediaRef;
+    /** Of the chapter or the episode. */
+    title: string | null;
+    position: number;
+    heardAt: number;
+}
+
 export interface Item extends Card {
     duration: number | null;
     chapters: Chapter[];
@@ -51,6 +61,8 @@ export interface Item extends Card {
     sort?: EpisodeSort;
     /** What a random one is made of. */
     seed?: number;
+    /** Of a book or a podcast, the one heard last first and without the latest. An older server leaves it out. */
+    listens?: Listen[];
     episode?: { show: MediaRef; description: string | null; publishedAt: number | null; finished: boolean; played?: boolean };
 }
 

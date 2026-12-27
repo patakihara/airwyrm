@@ -5,7 +5,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Track } from '$lib/api/tauri';
-import type { Chapter, EpisodeSort, MediaRef, Speed } from './api';
+import type { Chapter, EpisodeSort, Listen, MediaRef, Speed } from './api';
 
 export type QueueType = 'music' | 'spoken';
 export type Repeat = 'off' | 'queue' | 'one';
@@ -133,6 +133,7 @@ export type Tap =
     | { type: 'playNext' | 'addToQueue'; songs: Song[]; page?: Page }
     /** With `of` the show itself, the server picks the episode. */
     | { type: 'playItem'; ref: MediaRef; from?: number; of?: OfShow }
+    | { type: 'playListen'; ref: MediaRef; listen: Pick<Listen, 'id' | 'ref'> }
     | { type: 'queueItem'; item: Song; chapters: Chapter[]; how: 'next' | 'end' }
     | { type: 'next' | 'back' | 'clear' | 'play' | 'pause' | 'stop' }
     | { type: 'jump'; id: string; again?: number }

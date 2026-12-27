@@ -5,7 +5,7 @@
 import { get, writable } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
 import { activeBackend, type PlaybackContext } from '$lib/stores/player/stores';
-import type { Item } from './api';
+import type { Item, Listen } from './api';
 import type { OfShow, QueueType, Snapshot, Whole } from './player';
 
 /** Play next, or Play last. */
@@ -26,8 +26,8 @@ export interface QueueOwner {
     seek(position: number, previous?: number): Promise<void>;
     /** By so many seconds, through all of a book. */
     skip(seconds: number): Promise<void>;
-    /** Plays a book, an episode, or what comes next of a show, from `at` seconds or from where the person is. */
-    playItem(key: string, from?: { at?: number; of?: OfShow }): Promise<void>;
+    /** Plays a book, an episode, or what comes next of a show, from `at` seconds or from where the person is. A `listen` has its own place. */
+    playItem(key: string, from?: { at?: number; of?: OfShow; listen?: Pick<Listen, 'id' | 'ref'> }): Promise<void>;
     /** Whether it has the queue, or takes it back to play a book or an episode. */
     takesItem(): boolean;
     /** Play next or Play last, for a book or an episode. */
