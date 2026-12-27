@@ -288,7 +288,11 @@ async function handItOver(tells = true): Promise<void | (() => void)> {
     updateMediaSessionPlaybackState(state());
     if (!isMusic) {
         const at = has.position;
-        return book && from.playing ? async () => void (await (await import('./play')).playItem(refKey(book.ref), { at })) : undefined;
+        if (!book || !from.playing) return;
+        return async () => {
+            const { playItem } = await import('./play');
+            await goOn(() => playItem(refKey(book.ref), { at }));
+        };
     }
     if (has.sounds || !has.playing || !track) return;
     const { ended, position } = has;
@@ -652,7 +656,7 @@ const auralis: QueueOwner = {
         if (first.spoken && first.external_id) return void auralis.playItem(first.external_id.split('#')[0]);
         const alone = !context && asked === undefined && isAmongFinds() ? songsOf([tracks[startIndex]]) : null;
         const songs = alone ?? songsOf(tracks);
-        if (!songs) return void lend(() => playTracks(tracks, startIndex, context, startTime, asked));
+        if (!songs) return void lend(() => goOn(() => playTracks(tracks, startIndex, context, startTime, asked)));
         dropOwnAside();
         playHere();
         const again = asked === undefined && startTime === 0 && isPaused(songs[alone ? 0 : startIndex], context);
