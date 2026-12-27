@@ -4,10 +4,14 @@
   import Icon from "$lib/components/Icon.svelte";
   import { tracks as libraryTracks } from "$lib/stores/library";
   import { session, signIn, signInError, signInWanted, signOut } from "$lib/auralis/api";
+  import { downloadOnAnyNetwork, downloads, followDownloads } from "$lib/auralis/downloads";
   import { setLearns } from "$lib/auralis/queue";
   import SettingRow from "./SettingRow.svelte";
   import SettingToggle from "./SettingToggle.svelte";
   import { syncError, syncing, syncLibrary } from "$lib/auralis/library";
+
+  // Only Android says whether a network is metered.
+  const isAndroid = /android/i.test(navigator.userAgent);
 
   let card: HTMLElement;
   let server = $session.server;
@@ -35,6 +39,7 @@
   }
 
   onMount(() => {
+    followDownloads();
     if (!$signInWanted) return;
     signInWanted.set(false);
     requestAnimationFrame(() => card?.scrollIntoView({ block: "center" }));
@@ -83,6 +88,15 @@
             on:change={(e) => setLearns(e.detail)}
           />
         </SettingRow>
+        {#if isAndroid}
+          <SettingRow id="setting-auralis-wifi" label={$_("auralis.wifiOnly")} description={$_("auralis.wifiOnlyDesc")}>
+            <SettingToggle
+              checked={!$downloads.anyNetwork}
+              label={$_("auralis.toggleWifiOnly")}
+              on:change={(e) => downloadOnAnyNetwork(!e.detail)}
+            />
+          </SettingRow>
+        {/if}
       {:else}
         <form on:submit|preventDefault={submit}>
           <label class="setting-title" for="auralis-server">{$_("auralis.server")}</label>

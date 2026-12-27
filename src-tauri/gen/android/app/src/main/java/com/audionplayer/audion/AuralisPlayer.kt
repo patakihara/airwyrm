@@ -29,6 +29,10 @@ object AuralisPlayer {
 
     private external fun register()
     private external fun online()
+    private external fun network(metered: Boolean)
+
+    /** Has downloads go on. False when they can't. */
+    external fun resume(): Boolean
 
     /** What to show, which counts on from when it was said. */
     class Sign(json: JSONObject) {
@@ -84,10 +88,13 @@ object AuralisPlayer {
 
             override fun onAvailable(network: Network) {
                 works = false
+                // until it is known to cost nothing
+                network(true)
                 online()
             }
 
             override fun onCapabilitiesChanged(network: Network, can: NetworkCapabilities) {
+                network(!can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
                 val now = can.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 if (now && !works) online()
                 works = now
@@ -101,6 +108,7 @@ object AuralisPlayer {
         main.post {
             val said = JSONObject(json)
             when (said.getString("type")) {
+                "downloads" -> AuralisDownloads.hear(app, said)
                 "show" -> show(Sign(said.getJSONObject("sign")))
                 "children" -> menu?.notifyChildrenChanged(said.getString("id"))
                 "hide" -> {

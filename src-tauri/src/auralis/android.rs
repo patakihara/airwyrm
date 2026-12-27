@@ -40,6 +40,22 @@ pub extern "system" fn Java_com_audionplayer_audion_AuralisPlayer_online(_env: J
     super::online();
 }
 
+/// Whether the network used from now on may cost by what goes over it.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_audionplayer_audion_AuralisPlayer_network(
+    _env: JNIEnv,
+    _player: JObject,
+    metered: jboolean,
+) {
+    super::offline::is_metered(metered != 0);
+}
+
+/// Has downloads go on. False when they can't.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_audionplayer_audion_AuralisPlayer_resume(_env: JNIEnv, _player: JObject) -> jboolean {
+    super::offline::resume().into()
+}
+
 pub(super) fn tell(what: &str) {
     let Some((vm, player)) = PLAYER.get() else { return };
     let told = vm.attach_current_thread().and_then(|mut env| {

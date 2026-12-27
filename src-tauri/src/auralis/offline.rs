@@ -11,19 +11,20 @@ use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use reqwest::{Method, StatusCode, header};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Notify;
 
 use super::files::{file_of, read_kept, write_private};
 use super::line::{Media, Position, Skip, Track, Whole};
 use super::queue::{Downloaded, Noted};
-use super::{Auralis, auralis, is_page, media_base, outside, shell};
+use super::{AURALIS, Auralis, auralis, is_page, media_base, outside, shell};
 use crate::commands::metadata::{DownloadAudioInput, tag_audio};
 
 /// How long the server's length of a file may differ from that of the one kept, in seconds.
@@ -38,6 +39,10 @@ const MOST_TRIES: u32 = 8;
 const TELL_EVERY: Duration = Duration::from_millis(500);
 /// How often what is kept is compared with what the server has.
 const REFRESH_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// Whether what is fetched may cost by its size, as over a phone's own network. Android says so, which it may do before
+/// anything here has started, and until it has, it may.
+static METERED: AtomicBool = AtomicBool::new(cfg!(target_os = "android"));
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -121,6 +126,9 @@ struct List {
     /// Whether nothing is to be fetched now.
     #[serde(default)]
     held: bool,
+    /// Whether that is done over a metered network too.
+    #[serde(default)]
+    any_network: bool,
     #[serde(skip)]
     person: Option<String>,
     /// What is being fetched, and how many bytes there are of its current file.
@@ -159,10 +167,14 @@ struct SongDone {
     error: Option<String>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Listed {
     items: Vec<Shown>,
     held: bool,
+    any_network: bool,
+    /// Whether nothing is fetched before there is another network than now.
+    waits_for_wifi: bool,
 }
 
 /// Why an item is left.
@@ -182,6 +194,8 @@ pub(super) struct Shelf {
     wake: Notify,
     online: Notify,
     told: Mutex<Option<Instant>>,
+    /// What Android was last told.
+    said: Mutex<Value>,
 }
 
 fn part_name(n: usize) -> String {
@@ -215,6 +229,27 @@ fn is_same_file(one: &Track, other: &Track) -> bool {
 
 fn track_url(media: &Media, n: usize) -> String {
     format!("/api/media/{}/tracks/{n}", media.key())
+}
+
+impl List {
+    fn waits_for_wifi(&self) -> bool {
+        !self.any_network && METERED.load(Relaxed)
+    }
+
+    fn may_fetch(&self) -> bool {
+        !self.held && !self.waits_for_wifi()
+    }
+
+    /// For Android, which keeps the app running while `left` is not 0.
+    fn sign(&self) -> Value {
+        let waiting = || self.items.iter().filter(|item| item.step == Step::Waiting);
+        let loading = self.loading.as_ref().and_then(|(media, bytes)| {
+            let item = waiting().find(|item| item.media == *media)?;
+            Some(json!({ "title": item.title, "percent": (item.progress(*bytes) * 100.0) as u32 }))
+        });
+        let left = if self.held { 0 } else { waiting().count() };
+        json!({ "type": "downloads", "left": left, "anyNetwork": self.any_network, "loading": loading })
+    }
 }
 
 impl Item {
@@ -283,6 +318,7 @@ impl Shelf {
             wake: Notify::new(),
             online: Notify::new(),
             told: Mutex::default(),
+            said: Mutex::default(),
         }
     }
 
@@ -342,6 +378,18 @@ impl Shelf {
             *told = Some(Instant::now());
             drop(told);
             me.emit("auralis-downloads", self.shown(me));
+            self.say(me);
+        }
+    }
+
+    /// Tells Android what is left to fetch, where that has changed.
+    fn say(&self, me: &Auralis) {
+        // Held meanwhile, so that what is said last is what is so.
+        let mut said = self.said.lock().unwrap();
+        let sign = self.with(me, |list, _| list.sign()).unwrap_or_else(|| List::default().sign());
+        if *said != sign {
+            *said = sign.clone();
+            outside::tell(sign);
         }
     }
 
@@ -368,9 +416,14 @@ impl Shelf {
                     added_at: item.added_at,
                 }
             });
-            Listed { items: items.collect(), held: list.held }
+            Listed {
+                items: items.collect(),
+                held: list.held,
+                any_network: list.any_network,
+                waits_for_wifi: list.waits_for_wifi(),
+            }
         });
-        listed.unwrap_or(Listed { items: vec![], held: false })
+        listed.unwrap_or_default()
     }
 
     /// Changes the item with this folder and keeps that. False when it is not there any more. Another person's item of the
@@ -516,6 +569,23 @@ impl Shelf {
         self.tell(me, true);
     }
 
+    fn use_any_network(&self, me: &Auralis, on: bool) {
+        let _ = self.with(me, |list, _| {
+            list.any_network = on;
+            self.save(list);
+        });
+        self.wake.notify_one();
+        self.tell(me, true);
+    }
+
+    /// Android has the app run for this again: what rests is tried now, and it is told anew what there is.
+    fn goes_on_now(&self, me: &Auralis) {
+        self.list.lock().unwrap().rests.values_mut().for_each(|(_, until)| *until = Instant::now());
+        self.wake.notify_one();
+        *self.said.lock().unwrap() = Value::Null;
+        self.tell(me, true);
+    }
+
     /// The network is there again.
     pub(super) fn is_online(&self) {
         self.list.lock().unwrap().rests.clear();
@@ -534,7 +604,7 @@ impl Shelf {
     /// What to fetch now, or how long until something is.
     fn next(&self, me: &Auralis) -> Result<Item, Option<Duration>> {
         let next = self.with(me, |list, _| {
-            if list.held {
+            if !list.may_fetch() {
                 return Err(None);
             }
             let now = Instant::now();
@@ -551,7 +621,7 @@ impl Shelf {
     /// Whether `item` is still to be fetched, with `bytes` of its current file here.
     fn goes_on(&self, me: &Auralis, item: &Item, bytes: u64) -> bool {
         let goes_on = self.with(me, |list, _| {
-            let is_wanted = !list.held && list.items.iter().any(|one| one.folder == item.folder);
+            let is_wanted = list.may_fetch() && list.items.iter().any(|one| one.folder == item.folder);
             list.loading = is_wanted.then(|| (item.media.clone(), bytes));
             is_wanted
         });
@@ -795,6 +865,8 @@ impl Shelf {
 /// Fetches what is asked for, for as long as the app runs.
 pub(super) async fn run(me: &'static Auralis) {
     let mut tries = 0;
+    // What is left from before.
+    me.shelf.tell(me, true);
     loop {
         let rest = match me.shelf.next(me) {
             Ok(item) => match me.shelf.fetch(me, item.clone()).await {
@@ -922,6 +994,25 @@ fn on_the_way(e: reqwest::Error) -> Stop {
     Stop::Away
 }
 
+/// Android's word on the network that is used from now on.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(super) fn is_metered(metered: bool) {
+    if METERED.swap(metered, Relaxed) == metered {
+        return;
+    }
+    let Some(me) = AURALIS.get() else { return };
+    me.shelf.wake.notify_one();
+    me.shelf.tell(me, true);
+}
+
+/// Android runs the app to fetch what is left. False when nothing here can.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(super) fn resume() -> bool {
+    let Some(me) = AURALIS.get() else { return false };
+    me.shelf.goes_on_now(me);
+    true
+}
+
 #[tauri::command]
 pub fn auralis_download(items: Vec<Wish>) -> Result<(), String> {
     let me = auralis()?;
@@ -946,5 +1037,13 @@ pub fn auralis_download_remove(items: Vec<Media>) -> Result<(), String> {
 pub fn auralis_downloads_hold(on: bool) -> Result<(), String> {
     let me = auralis()?;
     me.shelf.hold(me, on);
+    Ok(())
+}
+
+/// Has things be fetched over a metered network too, or not.
+#[tauri::command]
+pub fn auralis_downloads_any_network(on: bool) -> Result<(), String> {
+    let me = auralis()?;
+    me.shelf.use_any_network(me, on);
     Ok(())
 }
