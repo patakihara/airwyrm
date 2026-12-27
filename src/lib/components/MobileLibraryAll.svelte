@@ -27,7 +27,7 @@
         goToPlaylistDetail,
         goToSettings,
     } from "$lib/stores/view";
-    import { goToAudiobooks, goToPodcasts, goToRequests } from "$lib/stores/view";
+    import { goToAudiobooks, goToDownloads, goToPodcasts, goToRequests } from "$lib/stores/view";
     import { session, startSignIn } from "$lib/auralis/api";
     import { requests, waiting } from "$lib/auralis/requests";
     import { books, podcasts } from "$lib/auralis/spoken";
@@ -390,6 +390,14 @@
                 <Icon name="chevron-right" size={18} className="row-chevron" />
             </button>
             {/if}
+            <button type="button" class="collection-row" on:click={goToDownloads}>
+                <span class="row-thumb" aria-hidden="true"><Icon name="smartphone" size={20} /></span>
+                <span class="row-meta">
+                    <span class="row-title">{$_("auralis.downloads.title")}</span>
+                    <span class="row-sub">{$_("auralis.downloads.about")}</span>
+                </span>
+                <Icon name="chevron-right" size={18} className="row-chevron" />
+            </button>
         </section>
     {/if}
 </div>

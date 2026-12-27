@@ -32,6 +32,9 @@
     {#if toast.count && toast.count > 1}
         <span class="count-badge" aria-label="{toast.count} occurrences">×{toast.count}</span>
     {/if}
+    {#if toast.action}
+        <button class="action-btn" on:click={() => { toast.action?.run(); close(); }}>{toast.action.label}</button>
+    {/if}
     <button class="close-btn" on:click={close} aria-label="Dismiss">
         <Icon name="x" size={16} />
     </button>
@@ -117,6 +120,19 @@
         background-color: color-mix(in srgb, currentColor 18%, transparent);
         color: inherit;
         font-variant-numeric: tabular-nums;
+    }
+
+    .action-btn {
+        flex-shrink: 0;
+        min-height: 36px;
+        padding: 0 10px;
+        border: none;
+        border-radius: var(--radius-full);
+        background: color-mix(in srgb, currentColor 14%, transparent);
+        color: inherit;
+        font-size: var(--font-size-sm);
+        font-weight: var(--font-weight-semibold);
+        cursor: pointer;
     }
 
     /* ── Close button ── */

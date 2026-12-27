@@ -67,6 +67,7 @@
             viewType === "audiobooks" ||
             viewType === "podcasts" ||
             viewType === "requests" ||
+            viewType === "downloads" ||
             viewType === "item" ||
             viewType === "subsonic" ||
             viewType === "subsonic-album" ||

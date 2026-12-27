@@ -9,7 +9,7 @@
   import { isMobile } from '$lib/stores/mobile';
   import { activeBackend, isPlaying, togglePlay } from '$lib/stores/player';
   import { contextMenu } from '$lib/stores/ui';
-  import { goBack, goToItem } from '$lib/stores/view';
+  import { goBack, goToDownloads, goToItem } from '$lib/stores/view';
   import { artUrl, item, markPlayed, refKey, session, showPage, startSignIn, type Episode, type EpisodeSort, type FoundShow, type Item, type ShowPage } from './api';
   import { askFor, made, outside as rowsOf, rowWords } from './found';
   import { asked, watchRequests } from './requests';
@@ -17,7 +17,10 @@
   import { chapterAt, itemTime, opening, playItem, playingKey, seekItem, stepByTime } from './play';
   import { queueOwned } from './owner';
   import { itemMenu, loadNext, playCard } from './spoken';
+  import { coverOf, downloaded, downloadOf, followDownloads } from './downloads';
+  import Also from './Also.svelte';
   import Cover from './Cover.svelte';
+  import DownloadButton from './DownloadButton.svelte';
   import EpisodeBar from './EpisodeBar.svelte';
   import EpisodeTools from './EpisodeTools.svelte';
   import { choiceOf, underWay, wasPlayed } from './episodes';
@@ -86,9 +89,22 @@
       if (wanted === key) it = answer;
     } catch (e) {
       if (again) throw e;
+      const kept = await fromHere(wanted).catch(() => null);
+      if (wanted === key && !it && kept) it = kept;
       if (wanted === key && !it) error = e instanceof Error ? e.message : String(e);
     }
   }
+
+  /** The item as it is on this device, for when the server can't say. */
+  async function fromHere(wanted: string): Promise<Item | null> {
+    await followDownloads();
+    const mine = $downloadOf.get(wanted);
+    const kept = mine && !mine.isSong && (await downloaded(mine.ref));
+    if (!mine || !kept) return null;
+    const { ref, title, sub, art, heard } = mine;
+    return { ref, title, sub, art, kind: mine.kind ?? 'episode', progress: heard, episodes: [], ...kept, youtube: kept.youtube ?? undefined };
+  }
+  $: mine = $downloadOf.get(key);
 
   $: if ($session.signed_in) void (outside ? look() : load(key));
 
@@ -138,7 +154,7 @@
 
   function episodeMenu(e: Episode, x: number, y: number) {
     const marks = e.played === undefined ? null : { finished: e.finished, played: e.played, set: (played: boolean) => void mark(e, played) };
-    contextMenu.set({ visible: true, x, y, items: itemMenu({ ref: e.ref, kind: 'episode', progress: underWay(e), marks }, $_) });
+    contextMenu.set({ visible: true, x, y, items: itemMenu({ ref: e.ref, kind: 'episode', title: e.title, sub: it?.title ?? null, art: it?.art ?? null, progress: underWay(e), marks }, $_) });
   }
 
   async function mark({ ref }: Episode, played: boolean) {
@@ -192,7 +208,7 @@
     actionLabel={$_('auralis.signIn')} onAction={startSignIn} />
 {:else if error && !outside}
   <EmptyState icon="cloud-off" title={$_('auralis.notLoaded')} description={error}
-    actionLabel={$_('auralis.tryAgain')} onAction={() => load(key)} />
+    actionLabel={$_('auralis.tryAgain')} onAction={() => load(key)} secondaryLabel={$_('auralis.downloads.title')} onSecondary={goToDownloads} />
 {:else}
   <div class="page item-page" on:scroll={onScroll}>
     <div class="top" class:visible={scrolled} bind:this={bar}>
@@ -204,7 +220,7 @@
     </div>
 
     <header class:light style="--hero: {accent || 'var(--bg-surface)'}">
-      <div class="art">{#if it}<Cover art={it.art} kind={it.kind} size={64} progress={show ? null : it.progress} />{/if}</div>
+      <div class="art">{#if it}<Cover art={it.art} file={coverOf(mine)} kind={it.kind} size={64} progress={show ? null : it.progress} />{/if}</div>
       <div class="info">
         {#if it}
           <span class="kind">{kindName}</span>
@@ -233,6 +249,7 @@
               {/if}
             {:else if $isMobile}
               <div class="left">
+                {#if !show && $session.owns_queue}<DownloadButton {it} />{/if}
                 {#if here}
                   <button class="round" aria-label={$_('auralis.timeBack')} on:click={() => stepByTime(-1)}><Icon name="time-back" size={22} /></button>
                   <button class="round" aria-label={$_('auralis.timeForward')} on:click={() => stepByTime(1)}><Icon name="time-forward" size={22} /></button>
@@ -243,6 +260,7 @@
               </button>
             {:else}
               <button class="btn-primary play" disabled={$opening !== null} on:click={toggle}><Icon name={running ? 'pause' : 'play'} size={24} />{playWord}</button>
+              {#if !show && $session.owns_queue}<DownloadButton {it} />{/if}
               {#if here}
                 <button class="round" aria-label={$_('auralis.timeBack')} on:click={() => stepByTime(-1)}><Icon name="time-back" size={22} /></button>
                 <button class="round" aria-label={$_('auralis.timeForward')} on:click={() => stepByTime(1)}><Icon name="time-forward" size={22} /></button>
@@ -254,6 +272,7 @@
     </header>
 
     {#if it}
+      {#if mine?.also}<Also item={mine} />{/if}
       {#if about}
         <div class="about">
           <p class:short={!more}>{about}</p>
@@ -294,6 +313,7 @@
                   <span class="truncate">{e.title}</span>
                   <small>
                     {#if wasPlayed(e)}<span class="check" role="img" aria-label={$_('auralis.played')}><Icon name="check-circle" size={14} /></span>{/if}
+                    {#if $downloadOf.get(episode)?.state === 'done'}<span class="check" role="img" aria-label={$_('auralis.downloads.isHere')}><Icon name="downloaded" size={14} /></span>{/if}
                     <span class="truncate">
                       {[day(e.publishedAt), length(e.duration),
                         !now && underWay(e) && e.duration ? $_('auralis.left', { values: { time: length(e.duration * (1 - underWay(e)!)) } }) : '']

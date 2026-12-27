@@ -22,6 +22,8 @@ use super::{AURALIS, Auralis, outside, refusal};
 pub const CONTINUE: &str = "cat:home:continue";
 pub const PODCASTS: &str = "cat:podcasts";
 pub const BOOKS: &str = "cat:books";
+/// The books and episodes on this phone, which play with no connection.
+pub const DOWNLOADS: &str = "cat:home:downloads";
 const SHOW: &str = "show:";
 
 /// How long a car waits for a list that was never shown on this phone, and for a search.
@@ -81,6 +83,9 @@ pub fn is_signed_in() -> bool {
 /// What is in `node`, as `AudionLibraryBridge.kt` reads it. None when that is none of these lists. May wait for the
 /// network.
 pub fn children(node: &str) -> Option<String> {
+    if node == DOWNLOADS {
+        return Some(shown(downloads()));
+    }
     let shelf = Shelf::of(node)?;
     let Some(who) = who() else { return Some("[]".into()) };
     let mut rows = with_copies(&who, |copies| copies.rows.get(node).cloned());
@@ -118,6 +123,24 @@ pub fn search(query: &str) -> String {
         found.recv_timeout(WAITS).ok()
     });
     shown(found.unwrap_or_else(|| with_copies(&who, |copies| copies.search(&query))))
+}
+
+/// What is on this phone, last added first. None of it needs the network, nor do the covers.
+fn downloads() -> Vec<Row> {
+    let Some(me) = AURALIS.get() else { return vec![] };
+    let dir = dir();
+    let row = |item: super::offline::Shown| {
+        let key = item.media.key();
+        let art = item.art.unwrap_or_else(|| key.clone());
+        if let Some((dir, cover)) = dir.as_deref().zip(item.cover) {
+            let file = cover_file(dir, &art);
+            if !file.exists() {
+                let _ = std::fs::create_dir_all(covers(dir)).and_then(|()| std::fs::copy(cover, file));
+            }
+        }
+        Row { id: key, title: item.title, sub: item.sub, art: Some(art), progress: item.heard, ..Row::default() }
+    };
+    me.shelf.whole_ones(me).into_iter().rev().take(MOST).map(row).collect()
 }
 
 /// Has the car ask again for what is in `node`, if it shows that.

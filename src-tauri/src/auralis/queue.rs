@@ -99,6 +99,8 @@ pub enum Noted<'a> {
     Skips(&'a [Skip]),
     /// Where the person is in it, in seconds.
     Place(f64),
+    /// What is heard of it from here on counts, though nobody could say whether the person got on in it elsewhere.
+    Apart,
     Speed(&'a Speed),
 }
 
@@ -2354,6 +2356,9 @@ impl Player {
         let (item_id, ms) = (now.entry.id().to_string(), (now.position * 1000.0).round() as u64);
         let listened = std::mem::take(&mut now.untold);
         if now.entry.queue == QueueType::Spoken {
+            if self.away {
+                world.notes(&now.named().media, Noted::Apart);
+            }
             world.notes(&now.named().media, Noted::Place(now.position));
         }
         session.queues.of_mut(session.active).position = Some(Position { ms, taken_at: world.now() });

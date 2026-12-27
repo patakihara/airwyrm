@@ -26,6 +26,7 @@
     setupAutoSave,
   } from "$lib/stores/persist";
   import { initAuralisQueue } from "$lib/auralis/queue";
+  import { initOffline } from "$lib/auralis/offline";
   import { playTrack, playFromQueue, queue, openAssociatedFile, dispatchSmtcEvent } from "$lib/stores/player";
   import { theme } from "$lib/stores/theme";
   import { isMiniPlayer, withViewTransition, isStatsWrappedOpen, appBootTransitionActive } from "$lib/stores/ui";
@@ -69,6 +70,7 @@
     }
 
     if (isTauri()) await initAuralisQueue();
+    void initOffline();
 
     // Initialize persisted state (volume, lyrics visibility, etc.)
     initializeFromPersistedState(pendingJumpListTrackId);

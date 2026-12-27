@@ -8,9 +8,13 @@
   import Cover from './Cover.svelte';
 
   export let art: string | null;
+  /** The cover's address where it is on this device. */
+  export let file: string | null = null;
   export let kind: string;
   export let title: string;
   export let meta: string;
+  /** How much of it has been heard, from 0 to 1. */
+  export let progress: number | null = null;
   export let status = '';
   export let failed = false;
   /** Whether a tap on the row does something. */
@@ -54,7 +58,7 @@
   }}
   use:longpress={{ onLongPress: ({ clientX, clientY }) => showMenu(clientX, clientY) }}
 >
-  <div class="art"><Cover {art} {kind} size={16} /></div>
+  <div class="art"><Cover {art} {file} {kind} {progress} size={16} /></div>
   <div class="info">
     <span class="title truncate">{title}</span>
     <span class="meta truncate">{meta}</span>

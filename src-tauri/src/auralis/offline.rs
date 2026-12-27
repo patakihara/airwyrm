@@ -24,7 +24,7 @@ use tokio::sync::Notify;
 use super::files::{file_of, read_kept, write_private};
 use super::line::{Media, Position, Skip, Track, Whole};
 use super::queue::{Downloaded, Noted};
-use super::{AURALIS, Auralis, auralis, is_page, media_base, outside, shell};
+use super::{AURALIS, Auralis, auralis, car, is_page, media_base, outside, shell};
 use crate::commands::metadata::{DownloadAudioInput, tag_audio};
 use crate::scanner::walker::UNFINISHED;
 
@@ -41,6 +41,12 @@ const LONGEST_ASKED: Duration = Duration::from_secs(60 * 60);
 const TURN: Duration = Duration::from_secs(1);
 /// How often one is tried while the server is there and only this fails.
 const MOST_TRIES: u32 = 8;
+/// Two places further apart than this are two, in milliseconds.
+const APART: u64 = 60_000;
+/// By so much the server may date what it was told from here later than it was.
+const DATED_LATER: i64 = 30_000;
+/// How long to wait for where the person got to elsewhere, with what was heard here still to be told.
+const PLACE_TAKES: Duration = Duration::from_secs(5);
 const TELL_EVERY: Duration = Duration::from_millis(500);
 /// How often what is kept is compared with what the server has.
 const REFRESH_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -83,8 +89,41 @@ pub struct Wish {
     title: String,
     sub: Option<String>,
     art: Option<String>,
+    /// `book` or `episode`.
+    kind: Option<String>,
     /// Only of a song.
     song: Option<Tagged>,
+}
+
+/// Something heard here while nobody could say whether the person got on in it elsewhere.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct Apart {
+    /// Where they were before, as far as was known here.
+    was: Position,
+    here: Position,
+}
+
+/// The place that did not count, as the person was at another later.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Also {
+    ms: u64,
+    /// Whether it was this device where they were there.
+    here: bool,
+}
+
+impl Apart {
+    /// The place to offer, now that the server has the person at `theirs`.
+    fn other(&self, theirs: Position) -> Option<Also> {
+        let Apart { was, here } = self;
+        let is_moved = theirs.taken_at > was.taken_at + DATED_LATER && theirs.ms.abs_diff(was.ms) > APART;
+        // At its start, it is finished or as good as new, and there is no place to go to.
+        let are_places = here.taken_at > was.taken_at && here.ms.min(theirs.ms) >= APART;
+        if !is_moved || !are_places || theirs.ms.abs_diff(here.ms) <= APART {
+            return None;
+        }
+        let is_here_last = here.taken_at >= theirs.taken_at;
+        Some(if is_here_last { Also { ms: theirs.ms, here: false } } else { Also { ms: here.ms, here: true } })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -106,6 +145,12 @@ struct Item {
     skips: Vec<Skip>,
     #[serde(default)]
     place: Option<Position>,
+    #[serde(default)]
+    apart: Option<Apart>,
+    #[serde(default)]
+    also: Option<Also>,
+    #[serde(default)]
+    kind: Option<String>,
     #[serde(default)]
     files: Vec<Part>,
     #[serde(default)]
@@ -150,13 +195,19 @@ struct List {
 #[serde(rename_all = "camelCase")]
 pub struct Shown {
     #[serde(rename = "ref")]
-    media: Media,
-    title: String,
-    sub: Option<String>,
-    art: Option<String>,
+    pub(super) media: Media,
+    pub(super) title: String,
+    pub(super) sub: Option<String>,
+    pub(super) art: Option<String>,
     is_song: bool,
+    kind: Option<String>,
+    /// The file of its cover.
+    pub(super) cover: Option<String>,
+    /// How much of it was heard, from 0 to 1.
+    pub(super) heard: Option<f64>,
+    also: Option<Also>,
     /// `waiting`, `loading`, `done` or `failed`.
-    state: &'static str,
+    pub(super) state: &'static str,
     /// From 0 to 1.
     progress: f64,
     /// On this device by now.
@@ -208,6 +259,13 @@ pub(super) struct Shelf {
     told: Mutex<Option<Instant>>,
     /// What Android was last told.
     said: Mutex<Value>,
+}
+
+/// Where a song's file is made, in the folder it goes to.
+fn copy_of(item: &Item, song: &Tagged) -> PathBuf {
+    let path = Path::new(&song.path);
+    let end = path.extension().and_then(|end| end.to_str()).unwrap_or("m4a");
+    path.with_file_name(format!("{}{UNFINISHED}.{end}", item.folder))
 }
 
 fn part_name(n: usize) -> String {
@@ -302,6 +360,12 @@ impl Item {
             self.place = Some(place);
         }
         is_newer
+    }
+
+    /// How much of it was heard, from 0 to 1.
+    fn heard(&self) -> Option<f64> {
+        let length = self.whole.as_ref().map(Whole::length).filter(|length| *length > 0.0)?;
+        Some((self.place?.ms as f64 / 1000.0 / length).min(1.0))
     }
 
     /// How much of it is here, from 0 to 1, with `loaded` bytes of its current file.
@@ -460,7 +524,7 @@ impl Shelf {
     }
 
     fn shown(&self, me: &Auralis) -> Listed {
-        let listed = self.with(me, |list, _| {
+        let listed = self.with(me, |list, person| {
             let items = list.items.iter().map(|item| {
                 let loaded = list.loading.as_ref().filter(|(media, _)| *media == item.media).map(|(_, bytes)| *bytes);
                 let whole: u64 = item.files.iter().filter(|part| part.name.is_some()).filter_map(|part| part.size).sum();
@@ -470,6 +534,10 @@ impl Shelf {
                     sub: item.sub.clone(),
                     art: item.art.clone(),
                     is_song: item.song.is_some(),
+                    kind: item.kind.clone(),
+                    cover: item.has_cover.then(|| self.folder(person, item).join("cover").to_string_lossy().into_owned()),
+                    heard: item.heard(),
+                    also: item.also,
                     state: match item.step {
                         Step::Done => "done",
                         Step::Failed => "failed",
@@ -564,10 +632,52 @@ impl Shelf {
             Noted::Place(at) => {
                 let length = item.whole.as_ref().map_or(f64::MAX, Whole::length);
                 let at = if at >= length - OVER { 0.0 } else { at };
-                item.is_at(Position { ms: (at * 1000.0).round() as u64, taken_at: shell::now() })
+                let place = Position { ms: (at * 1000.0).round() as u64, taken_at: shell::now() };
+                if let Some(apart) = &mut item.apart {
+                    apart.here = place;
+                }
+                if place.ms == 0 {
+                    // Finished, there is no other place to go to.
+                    item.also = None;
+                }
+                item.is_at(place)
+            }
+            Noted::Apart => {
+                let is_new = item.apart.is_none();
+                let was = item.place.unwrap_or(Position { ms: 0, taken_at: 0 });
+                item.apart.get_or_insert(Apart { was, here: was });
+                is_new
             }
             Noted::Speed(_) => false,
         });
+    }
+
+    /// Asks where the person got to elsewhere in what was heard here apart from the server, which then hears of that. The
+    /// place that does not count is kept, to be offered.
+    pub(super) async fn looks_elsewhere(&self, me: &Auralis) {
+        let apart = self.with(me, |list, _| {
+            let apart = list.items.iter().filter(|item| item.apart.is_some());
+            apart.map(|item| (item.folder.clone(), item.media.clone())).collect::<Vec<_>>()
+        });
+        for (folder, media) in apart.unwrap_or_default() {
+            let theirs = match tokio::time::timeout(PLACE_TAKES, ask(me, &media)).await {
+                Ok(Ok(answer)) => Position::deserialize(&answer["place"]).ok(),
+                Ok(Err(Stop::Away)) => return,
+                // What was heard waits no longer for this.
+                Ok(Err(_)) | Err(_) => None,
+            };
+            self.change(me, &folder, |item| {
+                let Some(apart) = item.apart.take() else { return false };
+                item.also = theirs.and_then(|theirs| apart.other(theirs)).or(item.also.take());
+                true
+            });
+            self.tell(me, true);
+        }
+    }
+
+    /// Whole books and episodes on this device, for a car.
+    pub(super) fn whole_ones(&self, me: &Auralis) -> Vec<Shown> {
+        self.shown(me).items.into_iter().filter(|item| item.state == "done").collect()
     }
 
     // ── What a person asks ──────────────────────────────────────────────────
@@ -575,7 +685,7 @@ impl Shelf {
     fn add(&self, me: &Auralis, wishes: Vec<Wish>) -> Result<(), String> {
         let added = self.with(me, |list, _| {
             for wish in wishes {
-                let Wish { media, title, sub, art, song } = wish;
+                let Wish { media, title, sub, art, kind, song } = wish;
                 if let Some(item) = list.items.iter_mut().find(|item| item.media == media) {
                     list.rests.remove(&item.folder);
                     if item.step == Step::Failed {
@@ -593,6 +703,9 @@ impl Shelf {
                     whole: None,
                     skips: vec![],
                     place: None,
+                    apart: None,
+                    also: None,
+                    kind,
                     has_cover: false,
                     media,
                     title,
@@ -623,14 +736,20 @@ impl Shelf {
             list.items = kept;
             self.save(list);
             let folders: Vec<PathBuf> = gone.iter().map(|item| self.folder(person, item)).collect();
-            (folders, songs_of(gone.iter()))
+            let copies: Vec<PathBuf> = gone.iter().filter_map(|item| Some(copy_of(item, item.song.as_ref()?))).collect();
+            (folders, copies, songs_of(gone.iter()))
         });
-        let (folders, songs) = gone.unwrap_or_default();
+        let (folders, copies, songs) = gone.unwrap_or_default();
         for folder in folders {
             // One in use on Windows goes the next time the list is read.
             let _ = std::fs::remove_dir_all(folder);
         }
+        for copy in copies {
+            // The app may have ended while it was made.
+            let _ = std::fs::remove_file(copy);
+        }
         self.tell(me, true);
+        car::tell_changed(car::DOWNLOADS);
         songs
     }
 
@@ -653,11 +772,12 @@ impl Shelf {
     }
 
     /// Android has the app run for this again: what rests is tried now, unless the server said when, and it is told anew
-    /// what there is.
-    fn goes_on_now(&self, me: &Auralis) {
+    /// what there is. Once the person `opened` the app, no failure from before counts.
+    fn goes_on_now(&self, me: &Auralis, opened: bool) {
         let _ = self.with(me, |list, _| {
             let List { rests, asked, .. } = list;
-            for (folder, (_, until)) in rests {
+            for (folder, (failed, until)) in rests {
+                *failed = if opened { 0 } else { *failed };
                 let left = asked.get(folder).and_then(|until| until.duration_since(SystemTime::now()).ok());
                 *until = Instant::now() + left.unwrap_or_default().min(LONGEST_ASKED);
             }
@@ -729,6 +849,7 @@ impl Shelf {
             (item.step, item.error) = (Step::Done, None);
             true
         });
+        car::tell_changed(car::DOWNLOADS);
         Ok(())
     }
 
@@ -921,8 +1042,7 @@ impl Shelf {
         }
         // That folder may be on another disk. Under its own name it is there whole or not at all, as a look through the
         // folder would take half of it for the song.
-        let end = path.extension().and_then(|end| end.to_str()).unwrap_or("m4a");
-        let copy = path.with_file_name(format!("{}{UNFINISHED}.{end}", item.folder));
+        let copy = copy_of(item, song);
         let copied = match tokio::fs::copy(part, &copy).await {
             Ok(_) => tokio::fs::rename(&copy, &path).await,
             Err(e) => Err(e),
@@ -1165,9 +1285,9 @@ pub(super) fn is_metered(metered: bool) {
 
 /// Android runs the app to fetch what is left. False when nothing here can.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(super) fn resume() -> bool {
+pub(super) fn resume(opened: bool) -> bool {
     let Some(me) = AURALIS.get() else { return false };
-    me.shelf.goes_on_now(me);
+    me.shelf.goes_on_now(me, opened);
     true
 }
 
@@ -1187,6 +1307,25 @@ pub fn auralis_downloads() -> Result<Listed, String> {
 pub fn auralis_download_remove(items: Vec<Media>) -> Result<(), String> {
     let me = auralis()?;
     me.shelf.remove(me, &items);
+    Ok(())
+}
+
+/// What is kept of a book or an episode, for its page to show while the server can't be asked. None when it is not all here.
+#[tauri::command]
+pub fn auralis_downloaded(item: Media) -> Result<Option<Value>, String> {
+    let me = auralis()?;
+    let kept = me.shelf.downloaded(me, &item);
+    Ok(kept.map(|Downloaded { whole, .. }| {
+        json!({ "youtube": whole.youtube, "chapters": whole.chapters, "duration": whole.length() })
+    }))
+}
+
+/// The person has seen that they were at another place in it too.
+#[tauri::command]
+pub fn auralis_download_also_seen(item: Media) -> Result<(), String> {
+    let me = auralis()?;
+    me.shelf.change_where(me, |one| one.media == item, |one| one.also.take().is_some());
+    me.shelf.tell(me, true);
     Ok(())
 }
 

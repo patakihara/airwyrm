@@ -93,9 +93,8 @@ impl Player {
 
     /// Where the current book or episode is now is where the person is in it, and counts as that from here on.
     pub(super) fn stays_here(&mut self, world: &mut dyn World) {
-        if self.unsure.take().is_none() {
-            return;
-        }
+        let Some(unsure) = self.unsure.take() else { return };
+        world.notes(&unsure.media, Noted::Apart);
         // The server may have gone to another chapter of the book, where it knows the person to be.
         let Some(named) = self.now.as_ref().map(|now| now.named().clone()).filter(|now| now.chapter.is_some()) else { return };
         self.log(vec![Told::Started(named)], world);

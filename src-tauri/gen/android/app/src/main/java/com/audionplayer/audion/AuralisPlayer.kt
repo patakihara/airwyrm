@@ -31,8 +31,8 @@ object AuralisPlayer {
     private external fun online()
     private external fun network(metered: Boolean)
 
-    /** Has downloads go on. False when they can't. */
-    external fun resume(): Boolean
+    /** Has downloads go on, `opened` when the person opened the app. False when they can't. */
+    external fun resume(opened: Boolean): Boolean
 
     /** What to show, which counts on from when it was said. */
     class Sign(json: JSONObject) {

@@ -81,6 +81,11 @@ pub(crate) trait Listens: Server {
     fn listener(&self) -> Listener;
     /// Whose the sign-in is, asked of the server unless that is known. None when it does not say.
     fn find_person(&self) -> impl Future<Output = Result<Option<String>, String>> + Send;
+    /// Asks where the person got to elsewhere in what was heard here with no word of that. What was heard here is told
+    /// next, and then nobody knows any more.
+    fn look_elsewhere(&self) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
+    }
 }
 
 #[derive(Default, Serialize)]

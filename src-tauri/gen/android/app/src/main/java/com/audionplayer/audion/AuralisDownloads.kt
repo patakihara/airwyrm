@@ -60,7 +60,7 @@ object AuralisDownloads {
     /** The person opened the app: what waits is tried now, however long Android was to leave it after failures. */
     fun opened() {
         isOpened = true
-        AuralisPlayer.resume()
+        AuralisPlayer.resume(opened = true)
     }
 
     fun hear(context: Context, said: JSONObject) {
@@ -83,7 +83,7 @@ object AuralisDownloads {
         run = Run(service, params)
         // Android ends the app if this one is not shown within seconds
         show()
-        if (!AuralisPlayer.resume()) {
+        if (!AuralisPlayer.resume(opened = false)) {
             run = null
             return false
         }

@@ -308,6 +308,10 @@ impl Listens for Auralis {
         self.shelf.looks_again(self);
         Ok(person)
     }
+
+    async fn look_elsewhere(&self) {
+        self.shelf.looks_elsewhere(self).await;
+    }
 }
 
 /// Whose session the server answered with. None when it has no word of that, as one of an older version.

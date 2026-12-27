@@ -28,6 +28,7 @@
         goToAudiobooks,
         goToPodcasts,
         goToRequests,
+        goToDownloads,
         goToDiscover,
         goToSubsonic,
     } from "$lib/stores/view";
@@ -917,6 +918,17 @@
                     </button>
                 </li>
                 {/if}
+                <li>
+                    <button
+                        class="nav-item"
+                        class:active={isActive("downloads")}
+                        title={$_('auralis.downloads.title')}
+                        on:click={() => navigateAndClose(goToDownloads)}
+                    >
+                        <Icon name="smartphone" size={24} />
+                        <span>{$_('auralis.downloads.title')}</span>
+                    </button>
+                </li>
             </ul>
         </section>
 

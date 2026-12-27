@@ -23,6 +23,7 @@ export type ViewType =
     | 'audiobooks'
     | 'podcasts'
     | 'requests'
+    | 'downloads'
     | 'item'
     | 'subsonic'
     | 'subsonic-album'
@@ -82,6 +83,7 @@ const KNOWN_VIEW_TYPES: ReadonlySet<ViewType> = new Set<ViewType>([
     'audiobooks',
     'podcasts',
     'requests',
+    'downloads',
     'item',
     'subsonic',
     'subsonic-album',
@@ -294,6 +296,10 @@ export function goToPodcasts(): void {
 
 export function goToRequests(): void {
     currentView.set({ type: 'requests' });
+}
+
+export function goToDownloads(): void {
+    currentView.set({ type: 'downloads' });
 }
 
 export function goToItem(itemKey: string): void {

@@ -11,7 +11,7 @@
   import { AS_IT_IS, byText, inOrder, setSort, sorts } from '$lib/stores/librarySort';
   import { getScroll, saveScroll } from '$lib/stores/scrollMemory';
   import { contextMenu } from '$lib/stores/ui';
-  import { goToDiscover, goToItem } from '$lib/stores/view';
+  import { goToDiscover, goToDownloads, goToItem } from '$lib/stores/view';
   import { refKey, session, startSignIn, type Card } from './api';
   import { playingKey } from './play';
   import { books, itemMenu, loadSpoken, playCard, podcasts, spokenError, type Spoken } from './spoken';
@@ -43,7 +43,7 @@
     actionLabel={$_('auralis.signIn')} onAction={startSignIn} />
 {:else if !cards && $spokenError}
   <EmptyState icon="cloud-off" title={$_('auralis.notLoaded')} description={$spokenError}
-    actionLabel={$_('auralis.tryAgain')} onAction={() => loadSpoken(which)} />
+    actionLabel={$_('auralis.tryAgain')} onAction={() => loadSpoken(which)} secondaryLabel={$_('auralis.downloads.title')} onSecondary={goToDownloads} />
 {:else}
   {#if cards?.length}
     <LibraryHeader count={$counted(cards.length, which === 'books' ? 'auralis.audiobooks' : 'auralis.podcasts')} {choices} {sort} onSort={(sort) => setSort(which, sort)} />

@@ -50,10 +50,14 @@ pub extern "system" fn Java_com_audionplayer_audion_AuralisPlayer_network(
     super::offline::is_metered(metered != 0);
 }
 
-/// Has downloads go on. False when they can't.
+/// Has downloads go on, `opened` when the person opened the app. False when they can't.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_audionplayer_audion_AuralisPlayer_resume(_env: JNIEnv, _player: JObject) -> jboolean {
-    super::offline::resume().into()
+pub extern "system" fn Java_com_audionplayer_audion_AuralisPlayer_resume(
+    _env: JNIEnv,
+    _player: JObject,
+    opened: jboolean,
+) -> jboolean {
+    super::offline::resume(opened != 0).into()
 }
 
 pub(super) fn tell(what: &str) {

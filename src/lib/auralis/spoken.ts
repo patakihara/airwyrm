@@ -7,6 +7,7 @@ import { goToItem } from '$lib/stores/view';
 import type { ContextMenuItem } from '$lib/stores/ui';
 import { addToast } from '$lib/stores/toast';
 import { item, library, refKey, session, upNext, type Card } from './api';
+import { download, downloadOf, removeDownloads } from './downloads';
 import { tellSorts, underWay as begunOf, wasPlayed } from './episodes';
 import { queueOwned, queueOwner } from './owner';
 import { playItem } from './play';
@@ -84,8 +85,34 @@ export interface Marks { finished: boolean; played: boolean; set: (played: boole
 
 type Translate = (key: string, options?: { default?: string; values?: Record<string, string | number> }) => string;
 
+/** A book or an episode, with what is known of it while it is not on this device yet. */
+type Keepable = Pick<Card, 'ref' | 'kind'> & Partial<Pick<Card, 'title' | 'sub' | 'art'>>;
+
+/** Keeps a book or an episode on this device. */
+export async function keepHere({ ref, kind, title, sub, art }: Keepable): Promise<void> {
+    try {
+        await download({ ref, kind: kind === 'book' ? 'book' : 'episode', title, sub, art });
+    } catch (e) {
+        addToast(e instanceof Error ? e.message : String(e), 'error');
+    }
+}
+
+/** What can be done about having it on this device. Audion's own queue can't play it from there, so with that nothing. */
+export function downloadItems(card: Keepable, t: Translate): ContextMenuItem[] {
+    if ((card.kind !== 'book' && card.kind !== 'episode') || !get(session).owns_queue) return [];
+    const mine = get(downloadOf).get(refKey(card.ref));
+    const keep: ContextMenuItem = { label: t(mine ? 'auralis.tryAgain' : 'auralis.downloads.download'), icon: 'download', action: () => void keepHere(card) };
+    if (!mine) return [keep];
+    const remove: ContextMenuItem = {
+        label: t(mine.state === 'done' ? 'auralis.downloads.remove' : 'auralis.downloads.stop'),
+        icon: 'trash',
+        action: () => void removeDownloads([card.ref]),
+    };
+    return mine.state === 'failed' ? [keep, remove] : [remove];
+}
+
 /** What a book, a podcast or an episode offers on a long press or a right click. */
-export function itemMenu(card: Pick<Card, 'ref' | 'kind'> & { progress?: number | null; show?: Card['ref'] | null; marks?: Marks | null }, t: Translate): ContextMenuItem[] {
+export function itemMenu(card: Keepable & { progress?: number | null; show?: Card['ref'] | null; marks?: Marks | null }, t: Translate): ContextMenuItem[] {
     const key = refKey(card.ref);
     const play: ContextMenuItem = {
         label: card.progress && card.progress < 1 ? t('common.resume', { default: 'Resume' }) : t('common.play', { default: 'Play' }),
@@ -113,5 +140,5 @@ export function itemMenu(card: Pick<Card, 'ref' | 'kind'> & { progress?: number 
         ...(marks.finished ? [] : [{ label: t('auralis.markPlayed'), icon: 'check-circle', action: () => marks.set(true) } as ContextMenuItem]),
         ...(marks.played ? [{ label: t('auralis.markUnplayed'), icon: 'x', action: () => marks.set(false) } as ContextMenuItem] : []),
     ];
-    return [play, ...queue, ...mark, { type: 'separator' }, page, ...show];
+    return [play, ...queue, ...mark, ...downloadItems(card, t), { type: 'separator' }, page, ...show];
 }

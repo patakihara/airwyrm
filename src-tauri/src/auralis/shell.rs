@@ -1013,6 +1013,7 @@ impl Talk {
 
     async fn send(&mut self, server: &impl Listens) {
         let Some((visit, log)) = self.to.clone() else { return };
+        self.patiently(server.look_elsewhere()).await;
         let asked = self.changes.load(Ordering::Acquire);
         let sent = self.patiently(log::send(server, &log, now)).await;
         self.rests = None;

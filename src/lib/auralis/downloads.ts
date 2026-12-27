@@ -4,11 +4,11 @@
  */
 import { _ } from 'svelte-i18n';
 import { derived, get, writable } from 'svelte/store';
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { isTauri, type Track } from '$lib/api/tauri';
 import { addToast } from '$lib/stores/toast';
-import type { MediaRef } from './api';
+import type { Chapter, MediaRef } from './api';
 
 export interface Download {
     ref: MediaRef;
@@ -17,6 +17,13 @@ export interface Download {
     art: string | null;
     /** A song is listed only until the library has its file. */
     isSong: boolean;
+    kind: 'book' | 'episode' | null;
+    /** The file of its cover. */
+    cover: string | null;
+    /** How much of it was heard, from 0 to 1. */
+    heard: number | null;
+    /** Another place that the person got to in it, `here` or on another device, while the two could not tell each other. */
+    also: { ms: number; here: boolean } | null;
     state: 'waiting' | 'loading' | 'done' | 'failed';
     /** From 0 to 1. */
     progress: number;
@@ -70,13 +77,27 @@ async function ask(items: object[]): Promise<void> {
 }
 
 /** Keeps a book or an episode on this device. */
-export async function download(item: { ref: MediaRef; title: string; sub: string | null; art: string | null }): Promise<void> {
+export async function download(item: { ref: MediaRef; kind: 'book' | 'episode'; title?: string; sub?: string | null; art?: string | null }): Promise<void> {
     await followDownloads();
-    const { ref, title, sub, art } = item;
-    await ask([{ ref, title, sub, art }]);
+    const { ref, kind, title = '', sub = null, art = null } = item;
+    await ask([{ ref, kind, title, sub, art }]);
 }
 
 export const removeDownloads = (items: MediaRef[]) => invoke<void>('auralis_download_remove', { items });
+
+/** What is kept of a book or an episode, for its page. Null when it is not all here. */
+export const downloaded = (item: MediaRef) =>
+    invoke<{ youtube: boolean | null; chapters: Chapter[]; duration: number } | null>('auralis_downloaded', { item });
+
+/** The person knows of the other place in it. */
+export const alsoSeen = (item: MediaRef) => invoke<void>('auralis_download_also_seen', { item });
+
+/** An address an `<img>` can load its cover from with no connection. */
+export const coverOf = (item: Download | undefined) => (item?.cover ? convertFileSrc(item.cover) : null);
+
+export function sizeOf(bytes: number): string {
+    return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.ceil(bytes / 1e6)} MB`;
+}
 
 /** Has nothing be fetched for now, or goes on. */
 export const holdDownloads = (on: boolean) => invoke<void>('auralis_downloads_hold', { on });

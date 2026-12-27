@@ -13,6 +13,7 @@
         goToAudiobooks,
         goToPodcasts,
         goToRequests,
+        goToDownloads,
         goToSettings,
         goBack,
         navigationHistory,
@@ -65,6 +66,7 @@
     import { waiting } from "$lib/auralis/requests";
     import ItemPage from "$lib/auralis/ItemPage.svelte";
     import Requests from "$lib/auralis/Requests.svelte";
+    import Downloads from "$lib/auralis/Downloads.svelte";
     import SpokenGrid from "$lib/auralis/SpokenGrid.svelte";
     import SubsonicAlbumDetail from "./SubsonicAlbumDetail.svelte";
     import SubsonicArtistDetail from "./SubsonicArtistDetail.svelte";
@@ -177,7 +179,7 @@
 
     // Discover shows what the library has among the rest of what it finds.
     $: isSearching = $searchQuery.length > 0 && $currentView.type !== "discover";
-    $: isLibraryView = ["library-all", "tracks", "albums", "artists", "playlists", "audiobooks", "podcasts", "requests"].includes(
+    $: isLibraryView = ["library-all", "tracks", "albums", "artists", "playlists", "audiobooks", "podcasts", "requests", "downloads"].includes(
         $currentView.type,
     );
 
@@ -194,6 +196,7 @@
         ] : []),
         ...(HEARTS ? [{ type: "liked-songs", label: $_("library.likedShort", { default: "Liked" }), open: goToLikedSongs }] : []),
         ...($session.signed_in ? [{ type: "requests", label: $_("auralis.requests"), open: goToRequests }] : []),
+        { type: "downloads", label: $_("auralis.downloads.title"), open: goToDownloads },
     ];
     $: openedTab = libraryTabs.findIndex(({ type }) => type === $currentView.type);
     let tabStrip: HTMLElement | undefined;
@@ -241,6 +244,7 @@
             case "audiobooks":
             case "podcasts":
             case "requests":
+            case "downloads":
                 return $_("sidebar.library");
             case "discover":
                 return $_("sidebar.discover");
@@ -1240,6 +1244,15 @@
                         </header>
                         <div class="view-content">
                             <Requests />
+                        </div>
+                    </div>
+                {:else if $currentView.type === "downloads"}
+                    <div class="view-container">
+                        <header class="view-header">
+                            <h1>{$_("auralis.downloads.title")}</h1>
+                        </header>
+                        <div class="view-content">
+                            <Downloads />
                         </div>
                     </div>
                 {:else if $currentView.type === "item"}

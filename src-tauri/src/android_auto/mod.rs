@@ -12,7 +12,7 @@
 //                               signed in to auralis: home, podcasts, books, library (auto shows 4 at most)
 //   cat:home                 => home sections (favorites / top artists / top albums),
 //                               signed in to auralis with what to continue and recents before them
-//   cat:home:continue, cat:podcasts, cat:books, show:<ref>
+//   cat:home:continue, cat:home:downloads, cat:podcasts, cat:books, show:<ref>
 //                            => auralis's own, see auralis::car, which answers before this module is asked
 //   cat:home:favorites       => liked tracks                         (leaves: track:<id>)
 //   cat:home:top_artists     => this month's most-played artists     (leaves: artist:<name>)
@@ -76,7 +76,7 @@ fn root_children(has_auralis: bool) -> Vec<BrowseNode> {
 fn home_children(has_auralis: bool) -> Vec<BrowseNode> {
     let mut sections = vec![];
     if has_auralis {
-        sections.extend([category(car::CONTINUE, "Continue Listening"), category("cat:recents", "Recents")]);
+        sections.extend([category(car::CONTINUE, "Continue Listening"), category("cat:recents", "Recents"), category(car::DOWNLOADS, "Downloads")]);
     }
     sections.extend([
         category("cat:home:top_artists", "Top Artists"),

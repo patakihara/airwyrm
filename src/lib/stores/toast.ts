@@ -8,7 +8,11 @@ export interface Toast {
     message: string;
     duration: number;
     count?: number;
+    /** What can be done about it. */
+    action?: ToastAction;
 }
+
+export interface ToastAction { label: string; run: () => void }
 
 const MAX_TOASTS = 3;
 const MAX_TOAST_MESSAGE_LENGTH = 160;
@@ -49,7 +53,7 @@ function createToastStore() {
 
     return {
         subscribe,
-        add: (message: string, type: ToastType = 'info', duration: number = 3000) => {
+        add: (message: string, type: ToastType = 'info', duration: number = 3000, action?: ToastAction) => {
             const safeMessage = normalizeToastMessage(message);
             if (!safeMessage) return;
             let targetId: number | null = null;
@@ -60,14 +64,14 @@ function createToastStore() {
                     targetId = existing.id;
                     return toasts.map(t =>
                         t.id === existing.id
-                            ? { ...t, duration, count: (t.count ?? 1) + 1 }
+                            ? { ...t, duration, action, count: (t.count ?? 1) + 1 }
                             : t,
                     );
                 }
 
                 const id = ++counter;
                 targetId = id;
-                const next = [...toasts, { id, type, message: safeMessage, duration, count: 1 }];
+                const next = [...toasts, { id, type, message: safeMessage, duration, action, count: 1 }];
                 if (next.length > MAX_TOASTS) {
                     const evicted = next.slice(0, next.length - MAX_TOASTS);
                     evicted.forEach(t => clearTimer(t.id));
@@ -89,6 +93,6 @@ function createToastStore() {
 
 export const toasts = createToastStore();
 
-export function addToast(message: string, type: ToastType = 'info', duration: number = 3000) {
-    toasts.add(message, type, duration);
+export function addToast(message: string, type: ToastType = 'info', duration: number = 3000, action?: ToastAction) {
+    toasts.add(message, type, duration, action);
 }

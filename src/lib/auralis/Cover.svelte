@@ -7,9 +7,11 @@
   export let size = 32;
   /** How much of it has been heard, from 0 to 1. */
   export let progress: number | null = null;
+  /** Its address where it is on this device. */
+  export let file: string | null = null;
 
   let failed = false;
-  $: src = artUrl(art);
+  $: src = file ?? artUrl(art);
   $: if (src) failed = false;
 </script>
 
