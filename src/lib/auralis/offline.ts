@@ -67,7 +67,7 @@ export async function initOffline(): Promise<void> {
         const isHere = () => get(downloads).items.some(({ state }) => state === 'done') || get(tracks).some((track) => track.local_src && track.external_id);
         // The songs may be read later than the server is found to be away.
         while (!isHere() && Date.now() - start < STARTS) await new Promise((done) => setTimeout(done, 100));
-        if (Date.now() - start > STARTS) return;
+        if (Date.now() - start > STARTS || get(books) || get(podcasts)) return;
         if (get(searchQuery) || get(mobileSearchOpen)) return;
         const isFirst = !get(navigationHistory).canGoBack && ['home', 'library-all', 'audiobooks', 'podcasts'].includes(get(currentView).type);
         if (isFirst) goToDownloads();
