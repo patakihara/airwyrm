@@ -158,6 +158,15 @@ impl Log {
         self.save();
     }
 
+    /// Takes the command `id` out again, unless it may have been sent. Whether it did.
+    pub fn take_back(&mut self, id: &str) -> bool {
+        let is_unsent = self.commands[self.sent..].iter().any(|command| command.id == id);
+        if is_unsent {
+            self.let_go(&HashSet::from([id]));
+        }
+        is_unsent
+    }
+
     /// Drops what is not told for good of the queue of music, by the ids of what is in the one of books and podcasts.
     pub fn forget_music(&mut self, is_spoken: impl Fn(&str) -> bool) {
         let stays = |command: &Command| match &command.told {

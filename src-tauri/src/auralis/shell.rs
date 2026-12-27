@@ -28,7 +28,7 @@ use serde_json::json;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::files::{file_of, read_kept, write_private};
-use super::line::{Media, Of, OfKind, Session, Skip, Speed, Whole};
+use super::line::{Media, Of, OfKind, Outcome, Session, Skip, Speed, Whole};
 use super::log::{self, Log, Next, SESSION};
 use super::plays::{Listens, Play};
 use super::queue::{Adopted, Effect, Event, Handed, Kept, Page, Planned, Player, Snapshot, Song, Tap, World};
@@ -820,6 +820,11 @@ impl<O: Outside> Shell<O> {
                         words.push(Word::Logged);
                     }
                 }
+                Effect::TakeBack(id) => {
+                    if self.open.as_ref().is_some_and(|open| log::locked(&open.log).take_back(&id)) {
+                        self.player.took_back_pick();
+                    }
+                }
                 Effect::Heard { play, over } => {
                     // Nothing goes out for who left, nor of a song from when that was turned off.
                     let who = self.outside.who();
@@ -1029,6 +1034,11 @@ impl Talk {
         }
         if let Some(answer) = sent.taken {
             server.has_told();
+            let dropped: Vec<String> =
+                answer.results.iter().filter(|one| one.outcome == Outcome::Dropped).map(|one| one.id.clone()).collect();
+            if !dropped.is_empty() {
+                let _ = self.say.send(Message::Answered { visit, event: Event::Dropped(dropped) });
+            }
             self.answer(visit, &log, answer.session, asked);
         }
     }

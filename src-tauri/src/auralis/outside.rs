@@ -280,6 +280,7 @@ fn commands(effect: Effect) -> Vec<AudioCommand> {
         Effect::Loop(on) => vec![AudioCommand::SetRepeatOne(on)],
         Effect::Speed(speed) => vec![AudioCommand::SetSpeed(speed as f32)],
         Effect::Log(_)
+        | Effect::TakeBack(_)
         | Effect::Heard { .. }
         | Effect::Plan(_)
         | Effect::ReadSession { .. }

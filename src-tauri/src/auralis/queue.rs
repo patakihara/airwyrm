@@ -105,6 +105,8 @@ pub enum Noted<'a> {
     Moved(Option<Position>),
     /// The server has the person there.
     Known(Position),
+    /// Another listen of it plays from here on. The places of the one before are not to be offered in it.
+    Picked,
     Speed(&'a Speed),
 }
 
@@ -258,6 +260,8 @@ pub enum Event {
     BrokeOff { path: String, at: f64, speed: f64 },
     /// Where the engine is in `path`, in seconds, and for how many seconds it was heard since the last of these.
     Position { path: String, at: f64, listened: f64 },
+    /// The server will not do these commands, by their ids. Said before the answer that this came with.
+    Dropped(Vec<String>),
     /// The server's answer to commands, or to a question for the session.
     Answer {
         /// None when it could not be read.
@@ -327,6 +331,8 @@ pub enum Effect {
     Plan(Media),
     /// Read the session after this long, in the place of any such read still to come.
     ReadSession { after: Duration },
+    /// Has this command not told after all, if it still waits here, and says `took_back_pick` then.
+    TakeBack(String),
     /// Say `Woken` after this long.
     Wake { after: Duration, turn: u64 },
     /// Show this. None when there is no session, and so nothing of this queue to show.
@@ -561,6 +567,16 @@ struct Asked {
     looks: u32,
     /// What was chosen, until it plays.
     chosen: Option<Chosen>,
+    /// Whether it is for the player's `picked`.
+    picks: bool,
+}
+
+/// A listen that the server was told to play, and has not answered for.
+struct Picked {
+    /// The command's.
+    id: String,
+    /// The book or episode it plays.
+    media: Media,
 }
 
 /// A book or episode that a person chose, from there or from where they are in it: a downloaded one, or a `listen`.
@@ -640,6 +656,7 @@ pub struct Player {
     /// Counts the waits, so that the end of one given up is known.
     turn: u64,
     asked: Option<Asked>,
+    picked: Option<Picked>,
     /// The page that the current episode was played on, while the server was not told.
     page: Option<(Media, Option<Of>)>,
     /// The player's `changes` that the server last answered with all of.
@@ -961,6 +978,7 @@ impl Player {
                     answered = true;
                 }
             }
+            Event::Dropped(ids) => self.is_dropped(&ids, world),
             Event::Woken { turn } => {
                 if turn == self.turn && !self.lent {
                     self.has_waited(world);
@@ -1985,6 +2003,9 @@ impl Player {
             _ => true,
         };
         let awaited = awaited && current.as_ref().is_some_and(is_wanted);
+        if self.comes_to_pick(current.as_ref(), awaited, world) {
+            return;
+        }
         if !awaited && self.waits_for_item() {
             self.gives_up(Notice::Gone, world);
         }
@@ -2058,7 +2079,7 @@ impl Player {
     /// Has the server say what this device cannot know.
     fn ask(&mut self, what: Wanted, plays: bool, world: &dyn World) {
         let reads = what == Wanted::Next;
-        self.asked = Some(Asked { what, plays, since: world.now(), looks: 0, chosen: None });
+        self.asked = Some(Asked { what, plays, since: world.now(), looks: 0, chosen: None, picks: false });
         if reads {
             self.effects.push(Effect::ReadSession { after: Duration::ZERO });
         }
@@ -2415,6 +2436,15 @@ impl Player {
     /// All that one event has to log goes as one.
     fn log_as(&mut self, told: Vec<New>, world: &dyn World) {
         let at = world.now();
+        // The server goes to what was picked, which would lose its place to one of the listen left.
+        let is_left = |told: &Told| {
+            let picked = self.picked.as_ref();
+            matches!(told, Told::Started(named) if picked.is_some_and(|picked| picked.media == named.media))
+        };
+        let told: Vec<New> = told.into_iter().filter(|(_, told, _)| !is_left(told)).collect();
+        if told.is_empty() {
+            return;
+        }
         let commands = told.into_iter().map(|(id, told, late)| Command { id, at, told, late });
         match self.effects.iter_mut().find_map(|e| if let Effect::Log(all) = e { Some(all) } else { None }) {
             Some(all) => all.extend(commands),
@@ -2550,6 +2580,7 @@ mod tests {
                     Effect::Plan(media) => format!("plan {}", media.key()),
                     Effect::ReadSession { after } => format!("read in {}", after.as_secs()),
                     Effect::Wake { after, .. } => format!("wake in {}", after.as_secs()),
+                    Effect::TakeBack(_) => continue,
                     Effect::Log(commands) => {
                         self.late.extend(commands.iter().map(|command| command.late));
                         self.told.extend(commands.into_iter().map(|command| command.told));

@@ -475,6 +475,50 @@ impl Player {
         self.effects.push(Effect::Wake { after: Duration::from_millis(ANSWER_WITHIN as u64), turn: self.turn });
     }
 
+    /// The server has gone to the listen that was picked, and this goes there too: when it is still waited for, and also
+    /// once that was given up, as what is on is not in the server's queue any more. Whether it did.
+    pub(super) fn comes_to_pick(&mut self, current: Option<&Entry>, awaited: bool, world: &mut dyn World) -> bool {
+        let picked = self.picked.take();
+        let plays = match &self.asked {
+            _ if !self.waits_for_item() => None,
+            Some(asked) if asked.picks => Some(asked.plays),
+            _ => return false,
+        };
+        let Some((picked, current)) = picked.zip(current).filter(|_| !self.lent) else { return false };
+        let is_there = picked.media == current.item.named.media;
+        let is_elsewhere = self.now.as_ref().is_some_and(|now| now.is_spoken() && now.entry.id() != current.id());
+        let awaited = awaited && plays.is_some();
+        if !(awaited || is_there && (plays.is_some() || is_elsewhere)) {
+            return false;
+        }
+        self.unsure = None;
+        self.over();
+        if awaited && self.now.as_ref().is_some_and(|now| now.is_spoken()) {
+            self.remember_left();
+        }
+        world.notes(&current.item.named.media, Noted::Picked);
+        self.put(Some(current.clone()));
+        (self.asked, self.moved) = (None, true);
+        self.playing = plays.unwrap_or(self.playing);
+        self.begin(world);
+        true
+    }
+
+    /// The server will not do the commands `ids`. Of a listen that was picked, that is said.
+    pub(super) fn is_dropped(&mut self, ids: &[String], world: &mut dyn World) {
+        if self.picked.take_if(|picked| ids.contains(&picked.id)).is_some()
+            && self.waits_for_item()
+            && self.asked.as_ref().is_some_and(|asked| asked.picks)
+        {
+            self.gives_up(Notice::Gone, world);
+        }
+    }
+
+    /// The server never hears of the listen that was picked.
+    pub fn took_back_pick(&mut self) {
+        self.picked = None;
+    }
+
     /// Has the server play what was `chosen`, and say from where. Answers with the command's id.
     pub(super) fn asks_for_item(&mut self, chosen: Chosen, world: &mut dyn World) -> String {
         let Chosen { media, from, of, listen, .. } = chosen;
@@ -562,7 +606,10 @@ impl Player {
 
     pub(super) fn gives_up(&mut self, notice: Notice, world: &mut dyn World) {
         if let Some(asked) = &mut self.asked {
-            (asked.what, asked.plays) = (Wanted::Nothing, false);
+            (asked.what, asked.plays, asked.chosen) = (Wanted::Nothing, false, None);
+            if let Some(picked) = self.picked.as_ref().filter(|_| std::mem::take(&mut asked.picks)) {
+                self.effects.push(Effect::TakeBack(picked.id.clone()));
+            }
         }
         // What played meanwhile had come to its end.
         if self.now.as_ref().is_some_and(|now| now.stage == Stage::Ended) && self.go_on(world) {
@@ -621,7 +668,10 @@ impl Player {
     }
 
     pub(super) fn has_waited(&mut self, world: &mut dyn World) {
-        self.plays_chosen(world);
+        let is_listen = |chosen: &Chosen| chosen.listen.is_some();
+        if !self.asked.as_ref().and_then(|asked| asked.chosen.as_ref()).is_some_and(is_listen) {
+            self.plays_chosen(world);
+        }
         let since = self.asked.as_ref().filter(|_| self.waits_for_item()).map(|asked| asked.since);
         if since.is_some_and(|since| world.now() - since >= ANSWER_WITHIN) {
             self.gives_up(Notice::Unreached, world);

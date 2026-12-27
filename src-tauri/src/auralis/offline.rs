@@ -634,7 +634,7 @@ impl Shelf {
             });
             return;
         }
-        let is_moved = matches!(what, Noted::Moved(_));
+        let is_moved = matches!(what, Noted::Moved(_) | Noted::Picked);
         self.change_where(me, |item| item.media == *media, |item| match what {
             Noted::Whole(whole) => item.renew(whole.clone()),
             Noted::Skips(skips) => std::mem::replace(&mut item.skips, skips.to_vec()) != skips,
@@ -666,6 +666,7 @@ impl Shelf {
                 None => false,
             },
             Noted::Known(theirs) => item.is_at(theirs),
+            Noted::Picked => item.also.take().is_some() | item.apart.take().is_some(),
             Noted::Speed(_) => false,
         });
         if is_moved {

@@ -35,7 +35,9 @@ impl Player {
         let id = self.asks_for_item(chosen.clone(), world);
         let Some(asked) = &mut self.asked else { return };
         asked.plays = plays;
-        if chosen.listen.is_some() {
+        if let Some(listen) = &chosen.listen {
+            asked.picks = true;
+            self.picked = Some(Picked { id, media: listen.media.clone() });
             return;
         }
         asked.chosen = Some(Chosen { told: Some(id), ..chosen });
