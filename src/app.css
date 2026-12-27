@@ -680,6 +680,15 @@ html.layout-mobile ::-webkit-scrollbar {
   width: 4px;
 }
 
+/* A header in colour reaches the screen's right edge */
+html.layout-mobile :is(.artist-detail, .album-detail, .playlist-detail, .item-page) {
+  scrollbar-width: none;
+}
+
+html.layout-mobile :is(.artist-detail, .album-detail, .playlist-detail, .item-page)::-webkit-scrollbar {
+  display: none;
+}
+
 /* Cards: no hover lift on touch */
 html.layout-mobile .card:hover {
   transform: none;
