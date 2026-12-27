@@ -584,6 +584,25 @@ fn after_a_restart_the_server_is_asked_where_the_person_is() {
 }
 
 #[test]
+fn a_page_played_on_is_told_with_the_place_heard_elsewhere_since() {
+    let mut bench = Bench::reads(1, 50.0, vec![]);
+    bench.taps(Tap::Pause);
+    let mut again = restarted(&bench, 1000);
+    let media = Media { source: "abs".into(), id: "book".into() };
+    let of = Of {
+        kind: OfKind::Show, media: None, list: None, at: None, sort: Some("random".into()), seed: Some(7), unplayed: None,
+    };
+    again.taps(Tap::PlayItem { media, from: None, of: Some(of) });
+    let from = |bench: &Bench| bench.told.iter().find_map(|told| match told {
+        Told::Add { from, .. } => *from,
+        _ => None,
+    });
+    assert_eq!(from(&again), None);
+    again.answers(elsewhere(80.0, again.world.now));
+    assert_eq!(from(&again), Some(80_000));
+}
+
+#[test]
 fn a_place_the_server_has_not_heard_of_is_not_lost() {
     let mut bench = Bench::reads(1, 50.0, vec![]);
     bench.taps(Tap::Pause);

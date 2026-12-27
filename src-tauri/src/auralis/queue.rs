@@ -567,6 +567,8 @@ pub struct Player {
     /// Counts the waits, so that the end of one given up is known.
     turn: u64,
     asked: Option<Asked>,
+    /// The page that the current episode was played on, while the server was not told.
+    page: Option<(Media, Of)>,
     /// The player's `changes` that the server last answered with all of.
     settled: Option<u64>,
     /// The book or episode last planned, and its record.
@@ -897,6 +899,7 @@ impl Player {
             }
             Event::Unlearned => self.unlearn(world),
         }
+        self.says_page(world);
         if was_away {
             self.tries_at_once(world);
         }

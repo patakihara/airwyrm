@@ -77,13 +77,15 @@
   let shown: Episode[] = [];
   let sort: EpisodeSort = 'newest';
 
-  async function load(wanted: string) {
+  /** Reads the item `wanted`. Read `again`, what is shown stays when that fails, so the caller hears of it. */
+  async function load(wanted: string, again = false) {
     error = '';
     if (it && refKey(it.ref) !== wanted) it = null;
     try {
       const answer = await item(wanted);
       if (wanted === key) it = answer;
     } catch (e) {
+      if (again) throw e;
       if (wanted === key && !it) error = e instanceof Error ? e.message : String(e);
     }
   }
@@ -276,7 +278,7 @@
           <div class="about"><p role="status">{$_('discover.searching')}</p></div>
         {/if}
       {:else if show}
-        <EpisodeTools show={key} episodes={it.episodes} given={it.sort} reload={() => load(key)} bind:shown bind:sort />
+        <EpisodeTools show={key} episodes={it.episodes} given={it.sort} reload={() => load(key, true)} bind:shown bind:sort />
         <ol>
           {#each shown as e (refKey(e.ref))}
             {@const episode = refKey(e.ref)}

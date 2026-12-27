@@ -409,12 +409,7 @@ impl Player {
             if let Some(from) = from {
                 self.seek_to(from, world);
             }
-            if of.as_ref().is_some_and(|of| of.sort.is_some()) {
-                self.say_position(!self.playing, world);
-                let refs = vec![Added { media, item_id: None }];
-                let from = self.now.as_ref().filter(|now| now.entry.queue == QueueType::Spoken).map(|now| (now.position * 1000.0).round() as u64);
-                self.log(vec![Told::Add { refs, how: How::Now, start: None, from, of, shuffle: None }], world);
-            }
+            self.page = of.filter(|of| of.sort.is_some()).map(|of| (media, of));
             return self.play(world);
         }
         self.say_position(!self.playing, world);
@@ -426,6 +421,20 @@ impl Player {
         self.ask(Wanted::Item((!is_show).then_some(media)), true, world);
         self.turn += 1;
         self.effects.push(Effect::Wake { after: Duration::from_millis(ANSWER_WITHIN as u64), turn: self.turn });
+    }
+
+    /// Tells the server which page the current episode was played on, once it is known where in it that is: the place
+    /// told counts as the newest there is.
+    pub(super) fn says_page(&mut self, world: &mut dyn World) {
+        if self.page.is_none() || self.now.as_ref().is_some_and(|now| now.stage == Stage::Asking) {
+            return;
+        }
+        let Some((media, of)) = self.page.take() else { return };
+        let Some(now) = self.now.as_ref().filter(|now| self.playing && now.named().media == media) else { return };
+        let from = Some((now.position * 1000.0).round() as u64);
+        self.say_position(false, world);
+        let refs = vec![Added { media, item_id: None }];
+        self.log(vec![Told::Add { refs, how: How::Now, start: None, from, of: Some(of), shuffle: None }], world);
     }
 
     /// Queues a book, with its chapters, or an episode. With nothing there to follow, it plays.
