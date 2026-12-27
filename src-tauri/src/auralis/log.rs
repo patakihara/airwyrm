@@ -168,6 +168,7 @@ impl Log {
                 Some(of) => matches!(of.kind, OfKind::Book | OfKind::Show),
                 None => !refs.iter().any(|added| is_song(&added.media.key())),
             },
+            Told::Speed(_) => true,
             Told::Clear { queue } | Told::Switch { queue } => *queue == QueueType::Spoken,
             Told::Next | Told::Back | Told::Shuffle { .. } | Told::Repeat { .. } => false,
         };

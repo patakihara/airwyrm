@@ -17,7 +17,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::line::{Added, Both, Chapter, Command, Entry, Group, How, Item, Late, Media, More, Named, Of, OfKind};
-use super::line::{Origin, OriginKind, Played, Position, QueueType, Repeat, Session, Skip, SkipKind, Style, Told, Track};
+use super::line::{Origin, OriginKind, Played, Position, QueueType, Repeat, Session, Skip, SkipKind, Speed, Style, Told, Track};
 use super::line::Whole;
 use super::plays::Play;
 use super::remote::Sign;
@@ -235,6 +235,8 @@ pub enum Event {
     Skips { media: Media, skips: Vec<Skip> },
     /// The time a `Wake` asked for has passed.
     Woken { turn: u64 },
+    /// The person chose how fast a book or a show plays, whichever queue it plays in.
+    PlayAt(Speed),
     /// Audion's queue does not come to play after all, and this one goes on.
     Kept,
     /// Audion's queue plays from here on. With `sounds`, what the engine plays goes on. With `clear`, none of the music
@@ -259,8 +261,11 @@ pub enum Planned {
 /// What to do, in this order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
-    /// Play this from this second, in the place of all the engine holds.
-    Play { sound: Sound, from: f64 },
+    /// Play this from this second, in the place of all the engine holds. `speed` is that kept for a
+    /// book or a show, once the server has said it.
+    Play { sound: Sound, from: f64, speed: Option<f64> },
+    /// Play the book or the episode that plays now this fast.
+    Speed(f64),
     /// Have this ready to follow without a gap, in the place of what was.
     Load(Sound),
     /// Have nothing ready any more.
@@ -318,6 +323,8 @@ pub struct Snapshot {
     pub whole: Option<Shown>,
     /// Where a chapter ends.
     pub ends: Option<f64>,
+    /// How fast the current book or episode plays, whether or not it is the one that plays now.
+    pub speed: Option<Speed>,
     /// Stays until the next tap, or until a song has ended well.
     pub notice: Option<Notice>,
 }
@@ -560,6 +567,8 @@ pub struct Player {
     stops_after: bool,
     /// Whether the engine was told to play its song over and over.
     looping: bool,
+    /// The `Speed` that the engine was last told of. None once it plays what has none.
+    pace: Option<f64>,
     /// How many songs in a row failed.
     failed: usize,
     /// Whether the last tap was Back, so that a song that fails is stepped over that way.
@@ -852,6 +861,11 @@ impl Change {
     }
 }
 
+/// How fast `entry` plays. None for music, and where the server has not said.
+fn pace_of(entry: &Entry) -> Option<f64> {
+    entry.speed.as_ref().map(|speed| speed.rate)
+}
+
 impl Player {
     /// Takes in what happened, and says what to do about it.
     pub fn handle(&mut self, event: Event, world: &mut dyn World) -> Vec<Effect> {
@@ -892,6 +906,7 @@ impl Player {
             }
             Event::Planned { media, plan } => self.is_planned(media, plan),
             Event::Skips { media, skips } => self.has_skips(media, skips),
+            Event::PlayAt(speed) => self.play_at(speed, world),
             Event::Kept => self.goes_on(world),
             Event::LetGo { sounds, clear } => self.let_go(sounds, clear, world),
             Event::Overheard { song, path, at, listened, playing } => {
@@ -904,6 +919,7 @@ impl Player {
             self.tries_at_once(world);
         }
         if !self.lent {
+            self.keep_pace();
             self.load_next(world);
         }
         if self.changes != changes {
@@ -990,6 +1006,10 @@ impl Player {
                 Some(Shown { title, by, length: self.whole.as_ref()?.length(), chapters })
             }),
             ends: self.now.as_ref().and_then(|now| now.entry.end_at),
+            speed: match self.now.as_ref().filter(|now| now.entry.queue == QueueType::Spoken) {
+                Some(now) => now.entry.speed.clone(),
+                None => session.current_entry(QueueType::Spoken).and_then(|entry| entry.speed),
+            },
             notice: self.notice.clone(),
         })
     }
@@ -2135,7 +2155,8 @@ impl Player {
         now.stage = Stage::Opening;
         now.sound = Some(sound.clone());
         let from = (at - sound.begins()).max(0.0);
-        self.effects.push(Effect::Play { sound, from });
+        self.pace = pace_of(&entry);
+        self.effects.push(Effect::Play { sound, from, speed: self.pace });
     }
 
     /// Has the engine load what follows, as long as the current item is to end in it.
@@ -2165,6 +2186,32 @@ impl Player {
                 self.loaded = Some(Loaded { named, sound });
             }
         }
+    }
+
+    /// Keeps the person's speed for a book or a show, whichever queue plays it.
+    fn play_at(&mut self, speed: Speed, world: &mut dyn World) {
+        if let Some(whole) = &mut self.whole {
+            rules::set_speed(&mut whole.speed, &speed);
+        }
+        let now = self.now.iter_mut().map(|now| &mut now.entry);
+        now.chain(&mut self.heard).for_each(|entry| rules::set_speed(&mut entry.speed, &speed));
+        if let Some(session) = &self.session {
+            let to = rules::at_speed(session, &speed);
+            self.hold(to);
+        }
+        self.log(vec![Told::Speed(speed)], world);
+    }
+
+    /// Has the engine play at the current item's speed. That may have been chosen on another device, or be another
+    /// show's, as one episode goes on into the next.
+    fn keep_pace(&mut self) {
+        let Some(now) = self.now.as_ref().filter(|now| now.in_engine()) else { return };
+        let pace = pace_of(&now.entry);
+        if pace == self.pace {
+            return;
+        }
+        self.pace = pace;
+        self.effects.extend(pace.map(Effect::Speed));
     }
 
     /// Whether the current song plays over and over. The engine does that by itself.
@@ -2360,7 +2407,11 @@ mod tests {
             for effect in self.player.handle(event, &mut self.world) {
                 let name = |sound: &Sound| sound.path.rsplit('/').next().unwrap().to_string();
                 done.push(match effect {
-                    Effect::Play { sound, from } => format!("play {} from {from}", name(&sound)),
+                    Effect::Play { sound, from, speed } => {
+                        let speed = speed.filter(|speed| *speed != 1.0).map(|speed| format!(" at {speed}x"));
+                        format!("play {} from {from}{}", name(&sound), speed.unwrap_or_default())
+                    }
+                    Effect::Speed(speed) => format!("at {speed}x"),
                     Effect::Load(sound) => format!("load {}", name(&sound)),
                     Effect::Unload => "unload".into(),
                     Effect::Pause => "pause".into(),
@@ -3713,7 +3764,7 @@ mod tests {
                     },
                 },
                 "shuffle": false, "repeat": "queue", "stopsAfterThis": false,
-                "playing": true, "loading": true, "position": 0.0, "whole": null, "ends": null,
+                "playing": true, "loading": true, "position": 0.0, "whole": null, "ends": null, "speed": null,
                 "notice": { "kind": "skipped", "title": "b", "inARow": 1 },
             })
         );
