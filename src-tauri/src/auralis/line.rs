@@ -436,7 +436,7 @@ pub struct Of {
     /// Where the song was, as the page showed the thing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<usize>,
-    /// How the page of a show is sorted: `newest` or `oldest` first.
+    /// How the page of a show is sorted: `newest` or `oldest` first, or `random`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort: Option<String>,
     /// Whether that page shows only what was not played yet.

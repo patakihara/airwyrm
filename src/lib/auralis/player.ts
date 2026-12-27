@@ -5,7 +5,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Track } from '$lib/api/tauri';
-import type { Chapter, MediaRef } from './api';
+import type { Chapter, EpisodeSort, MediaRef } from './api';
 
 export type QueueType = 'music' | 'spoken';
 export type Repeat = 'off' | 'queue' | 'one';
@@ -89,7 +89,7 @@ export interface Whole {
 export interface OfShow {
     kind: 'show';
     ref: MediaRef;
-    sort?: 'newest' | 'oldest';
+    sort?: EpisodeSort;
     unplayed?: boolean;
 }
 

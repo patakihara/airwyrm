@@ -10,7 +10,7 @@
   import { isPlaying, togglePlay } from '$lib/stores/player';
   import { contextMenu } from '$lib/stores/ui';
   import { goBack, goToItem } from '$lib/stores/view';
-  import { artUrl, item, markPlayed, refKey, session, showPage, startSignIn, type Episode, type FoundShow, type Item, type ShowPage } from './api';
+  import { artUrl, item, markPlayed, refKey, session, showPage, startSignIn, type Episode, type EpisodeSort, type FoundShow, type Item, type ShowPage } from './api';
   import { askFor, made, outside as rowsOf, rowWords } from './found';
   import { asked, watchRequests } from './requests';
   import { clock, day, length, words } from './format';
@@ -19,7 +19,7 @@
   import Cover from './Cover.svelte';
   import EpisodeBar from './EpisodeBar.svelte';
   import EpisodeTools from './EpisodeTools.svelte';
-  import { choiceOf, ownSort, underWay, wasPlayed } from './episodes';
+  import { choiceOf, underWay, wasPlayed } from './episodes';
   import { addToast } from '$lib/stores/toast';
 
   export let key: string;
@@ -74,6 +74,7 @@
   let actions: HTMLElement;
   let more = false;
   let shown: Episode[] = [];
+  let sort: EpisodeSort = 'newest';
 
   async function load(wanted: string) {
     error = '';
@@ -110,8 +111,7 @@
 
   /** The podcast as its page has it now: an episode tapped there plays on in that order. */
   function thisShow() {
-    const { sort, filter } = choiceOf(key);
-    return { kind: 'show' as const, ref: it!.ref, sort: sort ?? ownSort(it!.episodes), unplayed: filter === 'incomplete' };
+    return { kind: 'show' as const, ref: it!.ref, sort, unplayed: choiceOf(key).filter === 'incomplete' };
   }
 
   function toChapter(start: number) {
@@ -268,7 +268,7 @@
           <div class="about"><p role="status">{$_('discover.searching')}</p></div>
         {/if}
       {:else if show}
-        <EpisodeTools show={key} episodes={it.episodes} bind:shown />
+        <EpisodeTools show={key} episodes={it.episodes} given={it.sort} reload={() => load(key)} bind:shown bind:sort />
         <ol>
           {#each shown as e (refKey(e.ref))}
             {@const episode = refKey(e.ref)}

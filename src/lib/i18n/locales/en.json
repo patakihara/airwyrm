@@ -1508,9 +1508,10 @@
       "incomplete": "Incomplete",
       "inProgress": "In Progress",
       "complete": "Complete",
-      "sort": "Sort by date",
+      "sort": "Sort",
       "newest": "Newest first",
       "oldest": "Oldest first",
+      "random": "Random",
       "none": "No episodes match"
     },
     "notLoaded": "This couldn’t be loaded",

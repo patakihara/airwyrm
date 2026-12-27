@@ -2,14 +2,21 @@
   /** Finds, filters and sorts a podcast's episodes, above its list. */
   import { _ } from 'svelte-i18n';
   import Icon from '$lib/components/Icon.svelte';
-  import type { Episode } from './api';
-  import { choiceOf, choose as keep, FILTERS, listed, ownSort, type Choice } from './episodes';
+  import { addToast } from '$lib/stores/toast';
+  import { contextMenu } from '$lib/stores/ui';
+  import type { Episode, EpisodeSort } from './api';
+  import { choiceOf, choose as keep, FILTERS, listed, ownSort, shuffle, SORTS, type Choice } from './episodes';
 
   /** The podcast's key, which its choice is kept under. */
   export let show: string;
   export let episodes: Episode[];
-  /** What the list draws. */
+  /** The order they come in, as Auralis says. */
+  export let given: EpisodeSort | undefined;
+  /** Reads the podcast again. */
+  export let reload: () => Promise<void>;
+  /** What the list draws, and in what order. */
   export let shown: Episode[] = [];
+  export let sort: EpisodeSort = 'newest';
 
   let wanted = '';
   let choice: Choice = choiceOf(show);
@@ -27,7 +34,32 @@
     keep(show, choice);
   }
 
-  $: sort = choice.sort ?? ownSort(episodes);
+  $: sort = choice.sort ?? given ?? ownSort(episodes);
+
+  /** Counts the orders picked: only the last one stands. */
+  let picks = 0;
+  async function pick(wanted: EpisodeSort) {
+    const mine = ++picks;
+    if (wanted !== 'random') return choose({ sort: wanted });
+    const at = show;
+    try {
+      await shuffle(at);
+      if (mine === picks && at === show) await reload();
+      if (mine === picks && at === show) choice = { ...choice, sort: null };
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : String(e), 'error');
+    }
+  }
+
+  function openSorts(e: MouseEvent) {
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const items = SORTS.map((one) => ({
+      label: $_(`auralis.episodes.${one}`),
+      icon: one !== sort ? undefined : one === 'random' ? 'shuffle' : 'check',
+      action: () => void pick(one),
+    }));
+    contextMenu.set({ visible: true, x: box.right - 160, y: box.bottom + 6, items });
+  }
 </script>
 
 <div class="tools">
@@ -44,7 +76,7 @@
       <button type="button" aria-pressed={choice.filter === filter} on:click={() => choose({ filter })}>{$_(`auralis.episodes.${filter}`)}</button>
     {/each}
   </div>
-  <button type="button" class="sort" title={$_('auralis.episodes.sort')} on:click={() => choose({ sort: sort === 'newest' ? 'oldest' : 'newest' })}>
+  <button type="button" class="sort" title={$_('auralis.episodes.sort')} aria-haspopup="menu" on:click|stopPropagation={openSorts}>
     <Icon name="arrow-up-down" size={16} />
     <span>{$_(`auralis.episodes.${sort}`)}</span>
   </button>

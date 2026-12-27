@@ -40,10 +40,15 @@ export interface Episode {
     played?: boolean;
 }
 
+/** How a podcast's episodes come. Random is one order, which holds until it is asked for again. */
+export type EpisodeSort = 'newest' | 'oldest' | 'random';
+
 export interface Item extends Card {
     duration: number | null;
     chapters: Chapter[];
     episodes: Episode[];
+    /** The order a podcast's come in. */
+    sort?: EpisodeSort;
     episode?: { show: MediaRef; description: string | null; publishedAt: number | null; finished: boolean; played?: boolean };
 }
 
@@ -141,7 +146,7 @@ async function reorders<T>(change: Promise<T>): Promise<T> {
 }
 
 /** Has a podcast's episodes come in this order on every device, and follow each other in it; null for its own. */
-export const sortEpisodes = (show: string, sort: 'newest' | 'oldest' | null) =>
+export const sortEpisodes = (show: string, sort: EpisodeSort | null) =>
     reorders(send<unknown>('PUT', `/api/items/${encodeURIComponent(show)}/sort`, { sort }));
 
 export const item = (key: string) => read<Item>(`/api/items/${encodeURIComponent(key)}`);
