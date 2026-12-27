@@ -101,12 +101,12 @@ describe('the layers of the queue', () => {
         expect([leftBehind(s), besides(pausedOf(s), s)]).toEqual([0, null]);
     });
 
-    it('can be cleared where something of the queue that plays is seen', () => {
+    it('can be cleared where anything is seen to follow', () => {
         const waits = { frames: music({ waits: 2 }) };
         expect(isClearable(shown({ following: [user('a')], ...waits }))).toBe(true);
-        expect(isClearable(shown({ following: [spoken('e'), user('a')], ...waits }))).toBe(false);
-        expect(isClearable(shown({ following: [pick('p')] }))).toBe(false);
-        expect(isClearable(shown({ following: [spoken('e', { called: true })], frames: { spoken: frame({ waits: 1 }) } }))).toBe(false);
+        expect(isClearable(shown({ following: [spoken('e'), user('a')], ...waits }))).toBe(true);
+        expect(isClearable(shown({ following: [pick('p')] }))).toBe(true);
+        expect(isClearable(shown({ following: [], frames: { spoken: frame({ waits: 1 }) } }))).toBe(false);
     });
 });
 

@@ -112,8 +112,8 @@ function marked(rows: Placed[], groups: Frame['groups']): Placed[] {
     });
 }
 
-/** Whether Clear takes out something that is seen. It empties the queue that plays, and leaves the other as it is. */
-export const isClearable = (s: Snapshot) => !isCrossing(s) && s.frames[s.active].waits > 0;
+/** Whether Clear takes out something that is seen. After it nothing follows, and what waits in the other queue stays there. */
+export const isClearable = (s: Snapshot) => s.following.length > 0 || s.frames[s.active].waits > 0;
 
 /** How many of the queue that plays wait while the other goes on instead. */
 export const leftBehind = (s: Snapshot): number => (isCrossing(s) ? s.frames[s.active].waits : 0);
