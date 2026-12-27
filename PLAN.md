@@ -147,6 +147,11 @@ Steps 8 and 10 wait for a yes.
 To try a change on a Linux computer without Rust, run "Fork desktop test build", then its program next to
 `npm run dev`, against `pnpm --filter @auralis/server e2e:serve` in the Auralis repo.
 
+One test run or type check goes at a time on the laptop, across all sessions and the Auralis repo, with two
+workers (`scripts/one-at-a-time.mjs`). A run that prints `one-at-a-time: waiting` is queued: leave it, in the
+background if the command has a time limit, and don't start another. While working, name the test files that
+matter (`npx vitest run <files>`), and type-check with `npm run check`, so that it queues.
+
 ## Seeking and server addresses: what a trial plugin showed
 
 Before the fork, a small Audion plugin played books, podcasts and albums from public demo servers.
