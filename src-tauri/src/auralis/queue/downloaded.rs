@@ -110,6 +110,7 @@ impl Player {
         let is_newer = theirs.is_some_and(|theirs| theirs.taken_at > unsure.taken_at);
         let is_there = (start_of(current) - unsure.from).abs() <= 1.0;
         if is_newer && !is_there {
+            world.notes(&unsure.media, Noted::Moved(theirs));
             self.put(Some(current.clone()));
             (self.asked, self.moved) = (None, true);
             self.begin(world);

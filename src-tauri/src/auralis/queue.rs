@@ -101,6 +101,8 @@ pub enum Noted<'a> {
     Place(f64),
     /// What is heard of it from here on counts, though nobody could say whether the person got on in it elsewhere.
     Apart,
+    /// The server has the person somewhere newer, and it goes on there.
+    Moved(Option<Position>),
     Speed(&'a Speed),
 }
 

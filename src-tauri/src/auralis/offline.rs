@@ -634,6 +634,7 @@ impl Shelf {
             });
             return;
         }
+        let is_moved = matches!(what, Noted::Moved(_));
         self.change_where(me, |item| item.media == *media, |item| match what {
             Noted::Whole(whole) => item.renew(whole.clone()),
             Noted::Skips(skips) => std::mem::replace(&mut item.skips, skips.to_vec()) != skips,
@@ -656,8 +657,19 @@ impl Shelf {
                 item.apart.get_or_insert(Apart { was, here: was, missed: false });
                 is_new
             }
+            // Only the place that is left can be offered from here on.
+            Noted::Moved(theirs) => match item.apart.take() {
+                Some(apart) => {
+                    item.also = theirs.and_then(|theirs| apart.other(theirs)).or(item.also.take());
+                    true
+                }
+                None => false,
+            },
             Noted::Speed(_) => false,
         });
+        if is_moved {
+            self.tell(me, true);
+        }
     }
 
     /// Asks where the person got to elsewhere in what was heard here apart from the server, which then hears of that. The

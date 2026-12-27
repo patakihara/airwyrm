@@ -598,6 +598,7 @@ impl Player {
         let there = start_of(&now.entry);
         let differs = (there - now.position).abs() > 1.0;
         if (asks || !playing && now.stage != Stage::Ended) && is_newer && differs {
+            let media = now.named().media.clone();
             now.position = there;
             if now.in_engine() {
                 now.stage = Stage::Idle;
@@ -605,6 +606,7 @@ impl Player {
                 self.effects.push(Effect::Stop);
             }
             self.moved = true;
+            world.notes(&media, Noted::Moved(theirs));
         }
         if asks && playing && (differs && is_newer || !self.resumes_held()) {
             self.begin(world);
