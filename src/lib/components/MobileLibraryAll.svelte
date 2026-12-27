@@ -134,7 +134,8 @@
         return [...(cards ?? [])].sort((a, b) => at(a) - at(b)).slice(0, ROWS);
     };
     $: spoken = [
-        { title: "auralis.podcasts", cards: latest($podcasts, played), all: goToPodcasts },
+        { title: "auralis.podcasts", cards: latest($podcasts?.filter((card) => !card.youtube) ?? null, played), all: goToPodcasts },
+        { title: "auralis.youtubeChannels", cards: latest($podcasts?.filter((card) => card.youtube) ?? null, played), all: goToPodcasts },
         { title: "auralis.audiobooks", cards: latest($books, played), all: goToAudiobooks },
     ].filter(({ cards }) => cards.length > 0);
 
