@@ -83,6 +83,11 @@ class MainActivity : TauriActivity() {
     })
   }
 
+  override fun onResume() {
+    super.onResume()
+    AuralisDownloads.opened()
+  }
+
   override fun onPause() {
     super.onPause()
     // WryActivity.onPause() calls mWebView.onPause(), which suspends HTML5 <audio>

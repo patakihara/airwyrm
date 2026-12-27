@@ -19,6 +19,10 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     "mka", "webm",
 ];
 
+/// Ends the name, before its ending, of a file that is still being written. It has the ending of audio all the same, as
+/// Android lets an app put nothing else into a folder of music.
+pub const UNFINISHED: &str = ".airwyrm-part";
+
 pub struct ScanResult {
     pub audio_files: Vec<String>,
     pub total_scanned: usize,
@@ -62,6 +66,9 @@ pub fn scan_directory(path: &str) -> ScanResult {
 }
 
 pub fn is_supported_audio_file(path: &Path) -> bool {
+    if path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|stem| stem.ends_with(UNFINISHED)) {
+        return false;
+    }
     path.extension()
         .and_then(|ext| ext.to_str())
         .map(|ext| SUPPORTED_EXTENSIONS.contains(&ext.to_lowercase().as_str()))

@@ -26,6 +26,7 @@ use super::line::{Media, Position, Skip, Track, Whole};
 use super::queue::{Downloaded, Noted};
 use super::{AURALIS, Auralis, auralis, is_page, media_base, outside, shell};
 use crate::commands::metadata::{DownloadAudioInput, tag_audio};
+use crate::scanner::walker::UNFINISHED;
 
 /// How long the server's length of a file may differ from that of the one kept, in seconds.
 const LENGTH: f64 = 2.0;
@@ -140,6 +141,8 @@ struct List {
     rests: HashMap<String, (u32, Instant)>,
     /// Until when the server had each rest. By the clock, as `Instant` stands still while a phone sleeps.
     asked: HashMap<String, SystemTime>,
+    /// How many bytes the best try got of each file, by its item's folder and its number.
+    best: HashMap<(String, usize), u64>,
 }
 
 /// What the page shows of an item.
@@ -876,7 +879,7 @@ impl Shelf {
                 Some(Ok(chunk)) => chunk,
                 Some(Err(e)) => {
                     let _ = on_the_way(e);
-                    break Some(Stop::Broke { gained: bytes > from });
+                    break Some(Stop::Broke { gained: false });
                 }
                 None => break None,
             };
@@ -889,12 +892,25 @@ impl Shelf {
         file.flush().await.map_err(on_disk)?;
         file.sync_all().await.map_err(on_disk)?;
         match broke {
+            Some(Stop::Broke { .. }) => Err(Stop::Broke { gained: self.gains(me, item, n, from, bytes) }),
             Some(why) => Err(why),
             None if size.is_some_and(|size| size != bytes) || bytes == 0 => {
-                Err(Stop::Broke { gained: bytes > from })
+                Err(Stop::Broke { gained: self.gains(me, item, n, from, bytes) })
             }
             None => Ok(Part { size: Some(bytes), ..begun }),
         }
+    }
+
+    /// Whether a try that went from `from` to `bytes` got on: it went on from an earlier one, or got further than any. One
+    /// that starts over each time does not, or a file whose version nothing says would be fetched for ever.
+    fn gains(&self, me: &Auralis, item: &Item, n: usize, from: u64, bytes: u64) -> bool {
+        let gains = self.with(me, |list, _| {
+            let best = list.best.entry((item.folder.clone(), n)).or_default();
+            let gains = bytes > *best || from > 0 && bytes > from;
+            *best = bytes.max(*best);
+            gains
+        });
+        gains == Some(true)
     }
 
     /// The song's file goes to its folder, with its tags, and the library has it from there.
@@ -905,8 +921,8 @@ impl Shelf {
         }
         // That folder may be on another disk. Under its own name it is there whole or not at all, as a look through the
         // folder would take half of it for the song.
-        let mut copy = path.clone().into_os_string();
-        copy.push(".part");
+        let end = path.extension().and_then(|end| end.to_str()).unwrap_or("m4a");
+        let copy = path.with_file_name(format!("{}{UNFINISHED}.{end}", item.folder));
         let copied = match tokio::fs::copy(part, &copy).await {
             Ok(_) => tokio::fs::rename(&copy, &path).await,
             Err(e) => Err(e),

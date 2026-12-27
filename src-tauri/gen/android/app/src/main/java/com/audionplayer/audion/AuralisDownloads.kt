@@ -54,6 +54,15 @@ object AuralisDownloads {
     private var work: Work? = null
     private var run: Run? = null
 
+    /** Whether the person opened the app since the job was last asked for. */
+    private var isOpened = false
+
+    /** The person opened the app: what waits is tried now, however long Android was to leave it after failures. */
+    fun opened() {
+        isOpened = true
+        AuralisPlayer.resume()
+    }
+
     fun hear(context: Context, said: JSONObject) {
         val now = Work(said)
         // one that is done was fetched, also when that was too quick to be told
@@ -115,14 +124,20 @@ object AuralisDownloads {
         val old = jobs.getPendingJob(JOB)
         @Suppress("DEPRECATION")
         val fits = old != null && old.networkType == network
-        fun job() = JobInfo.Builder(JOB, ComponentName(context, DownloadJob::class.java)).setRequiredNetworkType(network)
+        // asked for again, one that runs would be stopped, and one that waits loses its wait
+        val isAnew = isOpened && run == null
+        isOpened = false
+        // kept when the phone restarts
+        fun job() = JobInfo.Builder(JOB, ComponentName(context, DownloadJob::class.java))
+            .setRequiredNetworkType(network)
+            .setPersisted(true)
         // One that a person asked for runs for as long as it takes, but starts only from the open app. Any other, and
         // each on an older Android, runs ten minutes at a time.
         if (Build.VERSION.SDK_INT >= 34) {
-            if (fits && old!!.isUserInitiated) return
+            if (fits && !isAnew && old!!.isUserInitiated) return
             if (isOpen() && jobs.schedule(job().setUserInitiated(true).build()) == JobScheduler.RESULT_SUCCESS) return
         }
-        if (!fits) jobs.schedule(job().build())
+        if (!fits || isAnew) jobs.schedule(job().build())
     }
 
     private fun isOpen(): Boolean {
