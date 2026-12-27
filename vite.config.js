@@ -40,8 +40,4 @@ export default defineConfig(async () => ({
     __APP_VERSION__: JSON.stringify(process.env.npm_package_version),
     __APP_BUILD_ID__: JSON.stringify(buildId),
   },
-  // Away from GitHub, tests take turns with every other test run and type check on the computer.
-  test: process.env.CI
-    ? {}
-    : { maxWorkers: 2, globalSetup: ["./scripts/one-at-a-time.mjs"] },
 }));
