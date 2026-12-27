@@ -2400,10 +2400,13 @@ mod tests {
         let folder = Folder::new();
         let mut bench = Bench::playing(&folder);
         let server = Fake::new();
-        *server.session.lock().unwrap() = serde_json::to_value(with_tale()).unwrap();
+        let mut tale = Entry { start_at: 30.0, ..spoken("tale") };
+        tale.item.named.media = Media { source: "abs".into(), id: "tale".into() };
+        let mut session = with_spoken(session(), Some(tale), vec![]);
+        session.active = super::super::line::QueueType::Spoken;
+        *server.session.lock().unwrap() = serde_json::to_value(session).unwrap();
         bench.sets_aside();
-        let tale = listed("tale").media.id;
-        let done = bench.presses(&format!("play abs:{tale} of abs:show"));
+        let done = bench.presses("play abs:tale of abs:show");
         assert_eq!(done, ["ours", "stop", "loop(false)", "tell the page"]);
         let told = Log::open(&folder.0, "kara").next_batch();
         let is_of_show = |of: &Of| of.kind == OfKind::Show && of.media.as_ref().is_some_and(|show| show.key() == "abs:show");
