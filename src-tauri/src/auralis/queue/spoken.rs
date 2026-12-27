@@ -344,7 +344,7 @@ impl Player {
         let id = world.new_id();
         let refs = vec![Added { media: song.media.clone(), item_id: None }];
         let Song { media, title, sub, duration, art } = song;
-        let whole = Whole { media, title, by: sub, art, youtube: None, tracks: vec![], chapters };
+        let whole = Whole { media, title, by: sub, art, youtube: None, tracks: vec![], chapters, speed: None };
         let block = block_of(&whole, &id).unwrap_or_else(|| {
             let Whole { media, title, by: sub, art, .. } = whole;
             let mut entries = entries_of(vec![Song { media, title, sub, duration, art }], &id);
