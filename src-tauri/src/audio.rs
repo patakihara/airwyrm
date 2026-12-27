@@ -7,6 +7,7 @@ pub mod engine;
 pub mod event_bridge;
 pub mod gated;
 pub mod gated_worker;
+pub mod loaded;
 pub mod mod_types;
 pub mod opus;
 pub mod output;

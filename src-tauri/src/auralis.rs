@@ -384,10 +384,11 @@ pub fn start(app: &AppHandle) {
     let (jobs, queue) = mpsc::unbounded_channel();
     let (plays, told) = mpsc::unbounded_channel();
     let way = shell::way();
+    let own_plays = own_queue_plays();
     let started = AURALIS.set(Auralis {
         queue: way.0.clone(),
-        // Audion's player is not to start anything before this one has looked.
-        queue_plays: RwLock::new(saved.owns_queue()),
+        // Audion's player is not to start anything before this one has looked. What it plays already is left alone.
+        queue_plays: RwLock::new(saved.owns_queue() && !own_plays),
         loudness: Mutex::default(),
         desk: remote::Desk::default(),
         manner: Mutex::default(),
@@ -409,9 +410,19 @@ pub fn start(app: &AppHandle) {
     tauri::async_runtime::spawn(serve(me, listener));
     tauri::async_runtime::spawn(report(me, queue));
     tauri::async_runtime::spawn(plays::keep(me, told, dir.clone()));
-    let (player, talk) = shell::new(outside::Here::new(me), dir, way);
+    let (player, talk) = shell::new(outside::Here::new(me), dir, way, own_plays);
     std::thread::spawn(move || player.run());
     tauri::async_runtime::spawn(talk.run(me));
+}
+
+/// Whether the engine has a song of Audion's own queue already, as when a car started one before the app was opened. One
+/// that does not answer is at work on it.
+fn own_queue_plays() -> bool {
+    #[cfg(target_os = "android")]
+    let engine = crate::android_auto::jni_bridge::get_playback_and_player().map(|(engine, _)| engine);
+    #[cfg(not(target_os = "android"))]
+    let engine: Option<crate::audio::PlaybackStateSync> = None;
+    engine.is_some_and(|engine| engine.place().map_or(true, |place| place.is_some()))
 }
 
 // ── Signing in ──────────────────────────────────────────────────────────────

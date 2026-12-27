@@ -133,6 +133,8 @@ Steps 8 and 10 wait for a yes.
     what is to come, without a stop in the sound, until a list without such a song is played. When it runs out, Autoplay
     goes on with Auralis's picks. While a book or an episode plays, such a song can't be queued, and the page says so.
   - **Everything, while Learn from What I Play is off.**
+  - **What plays, when Auralis's player broke twice in a row.** One fault costs only what was asked for then. The next tap
+    on Auralis's queue has its player again, begun anew.
   - **Everything, when the server is too old to have a queue.** It answers 404 for the session. Home and Settings then say
     that it needs an update, and songs are not told. It is asked again at each start and on a return after ten minutes.
 - **What Audion's queue was playing when this version was installed goes to Auralis's by itself,** paused where it was, if
@@ -179,6 +181,9 @@ Steps 8 and 10 wait for a yes.
   with no network, when an error or another's page comes in the place of its answer, and when it takes over 15 seconds.
 - **A song that is not on the phone is passed over and stays queued,** in its order. One that the network broke off plays
   again, from its start, right after the one that took its place. One that is tapped is tried even so.
+- **Before the first answer there is no queue to play from,** as right after signing in. A song or a list that is tapped then
+  plays from Audion's queue once the server turns out to be away, after 10 seconds at most, as far as it is on the phone.
+  That one has the engine until the next tap, also when the server is back.
 - **With nothing left, a random download plays,** or a song of the cache. With Autoplay for music off, with Repeat all on, or
   with no such song it pauses and the page says why.
 - **A book or an episode plays as far as its file was loaded,** then stops with its place kept, and music does not take over.
@@ -203,6 +208,8 @@ Steps 8 and 10 wait for a yes.
   headset, a car, calls and unplugged headphones. `MediaNotificationService.kt` asks `AuralisPlayer.kt` first for each. A song
   tapped in a car plays with its album, from Audion's queue if Auralis cannot name all of it. On the desktop the page has
   the media controls.
+- **A song that a car started with the app closed is Audion's queue's,** and stays that once the app is opened: the page shows
+  it, and Auralis's queue waits until something of it, or a list, is tapped. With the app closed only what is on the phone plays.
 
 ### Downloads
 

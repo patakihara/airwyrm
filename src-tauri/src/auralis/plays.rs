@@ -239,25 +239,31 @@ impl Plays {
                 Err(e) => return tracing::warn!("[AURALIS] plays wait: {e}"),
             }
         }
+        let mut most = MOST_AT_ONCE;
         while !self.kept.waiting.is_empty() {
             // Someone else may have signed in since, of which this will hear.
             let who = server.listener();
             if !who.learns || who.person != self.person {
                 return;
             }
-            let part = self.kept.waiting.len().min(MOST_AT_ONCE);
+            let part = self.kept.waiting.len().min(most);
             let plays: Vec<Value> = self.kept.waiting[..part].iter().filter_map(Play::body).collect();
             match server.ask(Method::POST, "/api/plays", Some(json!({ "plays": plays }))).await {
                 Ok((200, answer)) if answer["ok"] == true => {}
-                // The same plays would be refused every time, and hold up the rest.
+                // One of them would be refused every time, and hold up the rest. Half as many show which it is.
+                Ok((400, answer)) if answer["error"].is_string() && part > 1 => {
+                    most = part / 2;
+                    continue;
+                }
                 Ok((400, answer)) if answer["error"].is_string() => {
-                    tracing::warn!("[AURALIS] {part} plays were refused")
+                    tracing::warn!("[AURALIS] a play was refused")
                 }
                 Ok((status, _)) => return tracing::warn!("[AURALIS] plays not taken: {status}"),
                 Err(e) => return tracing::warn!("[AURALIS] plays wait: {e}"),
             }
             self.kept.waiting.drain(..part);
             self.save();
+            most = (most * 2).min(MOST_AT_ONCE);
         }
     }
 }
@@ -318,6 +324,8 @@ mod tests {
         person: Result<Option<String>, String>,
         says: Mutex<Result<(u16, Value), String>>,
         told: Mutex<Vec<i64>>,
+        /// The plays, by when they began, that no batch may have.
+        refuses: Vec<i64>,
     }
 
     impl Fake {
@@ -327,6 +335,7 @@ mod tests {
                 person: Ok(Some("kara".into())),
                 says: Mutex::new(Ok((200, json!({ "ok": true })))),
                 told: Mutex::default(),
+                refuses: vec![],
             }
         }
 
@@ -347,7 +356,11 @@ mod tests {
             body: Option<Value>,
         ) -> impl Future<Output = Result<(u16, Value), String>> + Send {
             assert_eq!(path, "/api/plays");
-            let says = self.says.lock().unwrap().clone();
+            let mut says = self.says.lock().unwrap().clone();
+            let has = |at: &i64| body.as_ref().unwrap()["plays"].as_array().unwrap().iter().any(|play| play["at"] == *at);
+            if self.refuses.iter().any(has) {
+                says = Ok((400, json!({ "error": "bad_request" })));
+            }
             if matches!(&says, Ok((200, answer)) if answer["ok"] == true) {
                 let body = body.unwrap();
                 let plays = body["plays"].as_array().unwrap().iter();
@@ -570,6 +583,18 @@ mod tests {
         }
         server.says(Ok((400, json!({ "error": "bad_request" }))));
         plays.tell(&server).await;
+        assert_eq!(kept_in(&folder, "auralis-plays-kara.json"), [0; 0]);
+    }
+
+    #[tokio::test]
+    async fn a_play_the_server_refuses_takes_no_other_with_it() {
+        let folder = Folder::new();
+        let server = Fake { refuses: vec![7, 100, 205], ..Fake::new() };
+        let mut plays = open(&folder, &server);
+        plays.kept.waiting = (1..=300).map(play).collect();
+        plays.tell(&server).await;
+        let taken: Vec<i64> = (1..=300).filter(|at| ![7, 100, 205].contains(at)).collect();
+        assert_eq!(server.told(), taken);
         assert_eq!(kept_in(&folder, "auralis-plays-kara.json"), [0; 0]);
     }
 

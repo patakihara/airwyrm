@@ -199,6 +199,12 @@ export const onSnapshot = (show: (snapshot: Snapshot | null) => void) =>
 /** The player took the engine back by itself, as for a song tapped in a car. */
 export const onTaken = (then: () => void) => listen('auralis-queue-taken', then);
 
+/** The player broke, and let go of the engine. */
+export const onBroke = (then: () => void) => listen('auralis-queue-broke', then);
+
+/** The player cannot do this tap, as it has no session and no server to get one from. */
+export const onGivesUp = (then: (tap: Tap) => void) => listen<Tap>('auralis-queue-gives-up', ({ payload }) => then(payload));
+
 /** Whether another device is controlled from here, which is then shown outside the page too. */
 export const setElsewhere = (on: boolean) => invoke<void>('auralis_elsewhere', { on });
 
@@ -207,6 +213,23 @@ export const setOutOfSight = (on: boolean) => invoke<void>('auralis_out_of_sight
 
 /** The network is there again. On Android the app hears of that by itself. */
 export const sayOnline = () => invoke<void>('auralis_online');
+
+/** What Audion's own queue has the engine play or has paused, by the ids of its tracks. */
+export interface OwnPlays {
+    ids: number[];
+    index: number;
+    repeat: 'off' | 'all' | 'one';
+    shuffle: boolean;
+    shuffledIndices: number[];
+    shuffledIndex: number;
+    /** Those the library has. */
+    tracks: Track[];
+    position: number;
+    playing: boolean;
+}
+
+/** That, or null when it has nothing, or not the engine. */
+export const ownPlays = () => invoke<OwnPlays | null>('auralis_own_plays');
 
 /** The library's own tracks for these refs, those it has. */
 export const libraryTracks = (keys: string[]) => invoke<Track[]>('auralis_queue_tracks', { keys });

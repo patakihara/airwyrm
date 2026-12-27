@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -37,8 +38,8 @@ use super::remote::{Board, Press, Sign};
 const KEEP_CHANGE: Duration = Duration::from_secs(1);
 const KEEP_PLACE: Duration = Duration::from_secs(5);
 const KEEP_PLACE_UNSEEN: Duration = Duration::from_secs(60);
-/// For how long a tap made before there is a session waits for it. Nobody expects music to start after that.
-const TAP_WAITS: Duration = Duration::from_secs(30);
+/// For how long a tap made before there is a session waits for it, unless the server turns out to be away sooner.
+const TAP_WAITS: Duration = Duration::from_secs(10);
 /// For how long what the server is still to say counts as about to play. The player gives it no longer either.
 const HOPES: Duration = Duration::from_secs(30);
 /// The wait before the session is asked for again. It doubles with each try.
@@ -90,6 +91,10 @@ pub trait Outside: World + Send + 'static {
     fn reached(&self);
     /// Tells the page that this queue has the engine again, which it did not ask for.
     fn took_back(&self);
+    /// Tells the page that this queue broke and let go of the engine, so that Audion's goes on with what plays.
+    fn broke(&self);
+    /// Has the page do this tap without this queue, which has no session and no server to get one from.
+    fn give_up(&self, tap: Tap);
     /// Whoever is signed in hears this song, or it is over.
     fn heard(&self, play: Play, over: bool);
 }
@@ -110,6 +115,8 @@ pub enum Message {
     Reached,
     /// The server's session changed by something else asked of it.
     Changed,
+    /// The server does not answer, also not to who is there.
+    Unreached,
     /// Something else was shown outside the page.
     ShowAgain,
     /// Whether nobody sees the page.
@@ -175,7 +182,7 @@ pub struct Shell<O> {
     talk: mpsc::UnboundedSender<Word>,
     /// The player's `changes`, for the task to say with its answers.
     changes: Arc<AtomicU64>,
-    /// None until it was first looked.
+    /// None until it was first looked, unless Audion's queue plays then.
     owns: Option<bool>,
     aside: bool,
     passing: Option<Passing>,
@@ -188,6 +195,8 @@ pub struct Shell<O> {
     /// Whether there is a session, and so whether taps do anything.
     has_session: bool,
     early: Vec<(Instant, Tap)>,
+    /// Whether the server was not there when it was last asked for one.
+    lacks_server: bool,
     wake: Option<(Instant, u64)>,
     keep: Option<Instant>,
     online: Arc<Notify>,
@@ -210,6 +219,8 @@ pub struct Shell<O> {
     /// away.
     plays: bool,
     was_away: bool,
+    /// The last thing done ended in a fault.
+    faulted: bool,
 }
 
 /// Whose queue is open.
@@ -244,8 +255,14 @@ pub fn way() -> (Sender<Message>, Receiver<Message>) {
     channel::unbounded()
 }
 
-/// The two that run the player: `Shell` on a thread of its own, and `Talk` as a task.
-pub fn new<O: Outside>(outside: O, dir: PathBuf, (say, inbox): (Sender<Message>, Receiver<Message>)) -> (Shell<O>, Talk) {
+/// The two that run the player: `Shell` on a thread of its own, and `Talk` as a task. Audion's queue has the engine when
+/// it `plays_already`.
+pub fn new<O: Outside>(
+    outside: O,
+    dir: PathBuf,
+    (say, inbox): (Sender<Message>, Receiver<Message>),
+    plays_already: bool,
+) -> (Shell<O>, Talk) {
     let (talk, words) = mpsc::unbounded_channel();
     let changes = Arc::new(AtomicU64::new(0));
     let online = Arc::new(Notify::new());
@@ -256,7 +273,7 @@ pub fn new<O: Outside>(outside: O, dir: PathBuf, (say, inbox): (Sender<Message>,
         inbox,
         talk,
         changes: changes.clone(),
-        owns: None,
+        owns: plays_already.then_some(false),
         aside: false,
         passing: None,
         overheard: None,
@@ -265,6 +282,7 @@ pub fn new<O: Outside>(outside: O, dir: PathBuf, (say, inbox): (Sender<Message>,
         visits: 0,
         has_session: false,
         early: Vec::new(),
+        lacks_server: false,
         wake: None,
         keep: None,
         online: online.clone(),
@@ -278,6 +296,7 @@ pub fn new<O: Outside>(outside: O, dir: PathBuf, (say, inbox): (Sender<Message>,
         hopes: None,
         plays: false,
         was_away: false,
+        faulted: false,
     };
     let talk = Talk {
         words,
@@ -299,22 +318,57 @@ pub fn new<O: Outside>(outside: O, dir: PathBuf, (say, inbox): (Sender<Message>,
 
 impl<O: Outside> Shell<O> {
     pub fn run(mut self) {
-        self.look();
-        self.sign();
+        self.guarded(|shell| {
+            shell.look();
+            shell.sign();
+        });
         loop {
-            let hopes_end = self.hopes.map(|since| since + HOPES).filter(|at| *at > Instant::now());
-            let wakes = self.wake.map(|(at, _)| at);
-            let due = wakes.into_iter().chain(self.keep).chain(self.passes_until()).chain(hopes_end).min();
-            let message = match due {
+            let message = match self.due() {
                 Some(at) => self.inbox.recv_deadline(at),
                 None => self.inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match message {
-                Ok(message) => self.hear(message),
-                Err(RecvTimeoutError::Timeout) => self.pass(Instant::now()),
+                Ok(message) => self.guarded(|shell| shell.hear(message)),
+                Err(RecvTimeoutError::Timeout) => self.guarded(|shell| shell.pass(Instant::now())),
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
+    }
+
+    /// Does one thing. A fault in it is only that one's, but after two in a row what plays goes to Audion's queue.
+    fn guarded(&mut self, does: impl FnOnce(&mut Self)) {
+        // The panic itself is in the log already, by the app's hook.
+        let faulted = catch_unwind(AssertUnwindSafe(|| does(self))).is_err();
+        if faulted {
+            tracing::error!("[AURALIS] the player broke at something it was told");
+        }
+        if std::mem::replace(&mut self.faulted, faulted) && faulted {
+            self.faulted = false;
+            self.breaks();
+        }
+    }
+
+    /// Lets go of the engine and begins again from what was kept, aside until the next tap.
+    fn breaks(&mut self) {
+        tracing::error!("[AURALIS] the player broke again, so Audion's queue plays on");
+        (self.player, self.open, self.has_session) = (Player::default(), None, false);
+        (self.wake, self.keep, self.passing, self.hopes) = (None, None, None, None);
+        self.early.clear();
+        self.lies_aside();
+        self.outside.engine(Effect::Stop);
+        self.outside.engine(Effect::Loop(false));
+        self.outside.plays_here(false);
+        if catch_unwind(AssertUnwindSafe(|| self.look())).is_err() {
+            tracing::error!("[AURALIS] nor does it begin again from what was kept");
+        }
+        self.outside.broke();
+    }
+
+    /// When there is something to do next without a word of anyone.
+    fn due(&self) -> Option<Instant> {
+        let hopes_end = self.hopes.map(|since| since + HOPES).filter(|at| *at > Instant::now());
+        let wakes = self.wake.map(|(at, _)| at);
+        wakes.into_iter().chain(self.keep).chain(self.passes_until()).chain(self.waits_until()).chain(hopes_end).min()
     }
 
     fn hear(&mut self, message: Message) {
@@ -329,11 +383,16 @@ impl<O: Outside> Shell<O> {
             Message::Press(press) => self.pressed(press),
             Message::Speed(speed) => self.speed = speed,
             Message::Online => {
+                self.lacks_server = false;
                 self.tell(Word::Online);
                 // What is being asked now went out over the network that is gone.
                 self.online.notify_one();
             }
-            Message::Reached => self.tell(Word::Reached),
+            Message::Reached => {
+                self.lacks_server = false;
+                self.tell(Word::Reached);
+            }
+            Message::Unreached => self.unreached(),
             Message::Changed => self.tell(Word::Read { after: Duration::ZERO }),
             Message::ShowAgain => self.board.forget(),
             Message::OutOfSight(on) => self.is_unseen = on,
@@ -366,6 +425,9 @@ impl<O: Outside> Shell<O> {
                 let _ = reply.send(self.player.snapshot());
             }
             Message::Answered { visit, event } if self.is_open(visit) => {
+                if matches!(event, Event::Unreached) {
+                    self.unreached();
+                }
                 if self.open.as_ref().is_some_and(|open| open.learns) {
                     self.happens(event);
                 }
@@ -389,6 +451,9 @@ impl<O: Outside> Shell<O> {
         }
         if self.keep.is_some_and(|at| at <= now) {
             self.save();
+        }
+        if self.waits_until().is_some_and(|at| at <= now) {
+            self.gives_up();
         }
         if self.passes_until().is_some_and(|at| at <= now) {
             match self.passing {
@@ -465,7 +530,7 @@ impl<O: Outside> Shell<O> {
     /// Nothing more is told of what was played, but that the queue is empty now.
     fn unlearn(&mut self) {
         if let (Some(open), Some(kept)) = (&self.open, self.player.kept(&self.outside)) {
-            open.log.lock().unwrap().forget_music(|id| kept.has_spoken(id));
+            log::locked(&open.log).forget_music(|id| kept.has_spoken(id));
         }
         self.happens(Event::Unlearned);
     }
@@ -599,9 +664,35 @@ impl<O: Outside> Shell<O> {
             self.happens(Event::Tap(tap));
         } else {
             self.early.push((Instant::now(), tap));
+            if self.lacks_server {
+                self.gives_up();
+            }
         }
         if pauses || self.player.is_to_play() {
             self.is_held = false;
+        }
+    }
+
+    /// Until when a tap waits for a session.
+    fn waits_until(&self) -> Option<Instant> {
+        self.early.first().map(|(since, _)| *since + TAP_WAITS)
+    }
+
+    fn unreached(&mut self) {
+        self.lacks_server = !self.has_session;
+        if self.lacks_server {
+            self.gives_up();
+        }
+    }
+
+    /// There will be no session soon. The last tap that chose something to play is done without one, as Audion's queue
+    /// can. That one then has the engine until the next tap, also when the server is back meanwhile.
+    fn gives_up(&mut self) {
+        let chosen = std::mem::take(&mut self.early).into_iter().map(|(_, tap)| tap).rfind(|tap| {
+            matches!(tap, Tap::PlayList { .. } | Tap::PlayNow { .. } | Tap::PlayItem { .. })
+        });
+        if let Some(tap) = chosen {
+            self.outside.give_up(tap);
         }
     }
 
@@ -695,7 +786,7 @@ impl<O: Outside> Shell<O> {
             match effect {
                 Effect::Log(commands) => {
                     if let Some(open) = self.open.as_ref().filter(|open| tells_all || !self.is_private(open)) {
-                        open.log.lock().unwrap().add(commands);
+                        log::locked(&open.log).add(commands);
                         words.push(Word::Logged);
                     }
                 }
@@ -733,10 +824,8 @@ impl<O: Outside> Shell<O> {
             self.keep_within(KEEP_CHANGE);
         }
         if self.has_session {
-            for (since, tap) in std::mem::take(&mut self.early) {
-                if since.elapsed() <= TAP_WAITS {
-                    self.happens(Event::Tap(tap));
-                }
+            for (_, tap) in std::mem::take(&mut self.early) {
+                self.happens(Event::Tap(tap));
             }
         }
     }
@@ -830,7 +919,7 @@ impl Talk {
     fn tries_anew(&mut self) {
         self.answered();
         if let Some((_, log)) = &self.to {
-            log.lock().unwrap().try_anew();
+            log::locked(log).try_anew();
         }
     }
 
@@ -840,7 +929,7 @@ impl Talk {
     }
 
     fn logged(&self) -> bool {
-        self.to.as_ref().is_some_and(|(_, log)| !log.lock().unwrap().is_empty())
+        self.to.as_ref().is_some_and(|(_, log)| !log::locked(log).is_empty())
     }
 
     /// When the server is to be asked something next. None when there is nothing to ask, or when it is away and nobody
@@ -871,7 +960,10 @@ impl Talk {
                         let _ = self.say.send(Message::Look);
                     }
                 }
-                Err(e) => self.rest(&e),
+                Err(e) => {
+                    self.is_unreached();
+                    self.rest(&e);
+                }
             }
         } else if self.logged() {
             self.send(server).await;
@@ -927,9 +1019,10 @@ impl Talk {
     }
 
     fn is_unreached(&self) {
-        if let Some((visit, _)) = self.to {
-            let _ = self.say.send(Message::Answered { visit, event: Event::Unreached });
-        }
+        let _ = self.say.send(match self.to {
+            Some((visit, _)) => Message::Answered { visit, event: Event::Unreached },
+            None => Message::Unreached,
+        });
     }
 
     async fn read(&mut self, server: &impl Listens) {
@@ -954,14 +1047,14 @@ impl Talk {
         self.read = None;
         self.answered();
         let person = body["person"].as_str().unwrap_or_default();
-        if person != log.lock().unwrap().person() {
+        if person != log::locked(&log).person() {
             return self.is_other(visit, person.into());
         }
         self.answer(visit, &log, Session::deserialize(&body).ok(), asked);
     }
 
     fn answer(&mut self, visit: u64, log: &Mutex<Log>, session: Option<Session>, asked: u64) {
-        let all_told = log.lock().unwrap().is_empty();
+        let all_told = log::locked(log).is_empty();
         if session.is_none() {
             tracing::warn!("[AURALIS] the session could not be read");
         }
@@ -1009,6 +1102,7 @@ mod tests {
     use super::super::plays::Listener;
     use super::super::queue::{Notice, Song, Sound};
     use super::super::rules::Luck;
+    use super::super::line::Repeat;
     use super::*;
 
     /// The app, with what is done to it in the order it is done. The player's thread and the test share it.
@@ -1032,6 +1126,10 @@ mod tests {
         on_phone: Vec<String>,
         /// How often it was said that the server is there again.
         reached: usize,
+        /// How many of the next questions for a song's file end in a panic.
+        faults: usize,
+        /// The taps the page was given for Audion's queue.
+        given: Vec<Tap>,
         /// What the engine says before it answers that nothing follows, and whether it is changing to the next song.
         says: Vec<Event>,
         changes: bool,
@@ -1083,6 +1181,11 @@ mod tests {
             1
         }
         fn sound(&mut self, entry: &Entry) -> Option<Sound> {
+            let faults = self.0.lock().unwrap().faults;
+            if faults > 0 {
+                self.0.lock().unwrap().faults -= 1;
+                panic!("a fault of the test's");
+            }
             let streamed = !self.0.lock().unwrap().on_phone.contains(&entry.item.title);
             Some(Sound { path: path(&entry.item.title), gain: None, streamed, part: None })
         }
@@ -1151,6 +1254,12 @@ mod tests {
         fn took_back(&self) {
             self.does("tell the page".into());
         }
+        fn broke(&self) {
+            self.does("broke".into());
+        }
+        fn give_up(&self, tap: Tap) {
+            self.0.lock().unwrap().given.push(tap);
+        }
     }
 
     fn path(title: &str) -> String {
@@ -1172,9 +1281,13 @@ mod tests {
         }
 
         fn of(app: App, folder: &Folder) -> Bench {
+            Bench::taking_over(app, folder, false)
+        }
+
+        fn taking_over(app: App, folder: &Folder, own_plays: bool) -> Bench {
             let way = way();
             app.0.lock().unwrap().inbox = Some(way.0.clone());
-            let (shell, talk) = new(app.clone(), folder.0.clone(), way);
+            let (shell, talk) = new(app.clone(), folder.0.clone(), way, own_plays);
             let mut bench = Bench { app, shell, talk };
             bench.shell.look();
             bench
@@ -1446,12 +1559,67 @@ mod tests {
         assert_eq!(bench.taps(Tap::PlayNow { song: listed("z") }), ["ours"; 1]);
         bench.answers(session());
         assert_eq!(bench.app.done(), ["play z from 0"]);
-        // But not for long.
+    }
+
+    #[test]
+    fn a_song_tapped_before_there_is_a_session_is_the_phone_s_own_queue_s_to_play_with_no_server() {
+        let z = || Tap::PlayNow { song: listed("z") };
+        let given = |bench: &Bench| std::mem::take(&mut bench.app.0.lock().unwrap().given);
+        // Whose the sign-in is, is not known, or it is.
+        for person in [None, Some("kara")] {
+            let folder = Folder::new();
+            let app = App::default();
+            app.is(true, person);
+            let mut bench = Bench::of(app, &folder);
+            bench.taps(Tap::Play);
+            bench.taps(z());
+            bench.taps(Tap::Repeat { mode: Repeat::One });
+            assert_eq!(given(&bench), []);
+            let mut server = Fake { person: Err("away".into()), ..away() };
+            bench.asks(&server);
+            bench.hears_the_server();
+            assert_eq!(given(&bench), [z()], "{person:?}");
+            // The page has the engine let go before it plays that, and the next tap need not wait.
+            bench.sets_aside();
+            bench.shell.hear(Message::OutOfSight(false));
+            assert_eq!(bench.app.done(), [""; 0]);
+            // The server is back, and leaves what plays alone until this queue is asked for again.
+            (server.is_away, server.person) = (false, Ok(Some("kara".into())));
+            bench.app.is(true, Some("kara"));
+            bench.shell.hear(Message::Look);
+            bench.shell.hear(Message::Online);
+            (0..3).for_each(|_| bench.asks(&server));
+            bench.hears_the_server();
+            assert_eq!(bench.app.shown(), Some(("a".into(), false)));
+            assert!(bench.app.done().iter().all(|did| did == "not ours"));
+            assert_eq!(bench.taps(Tap::Play), ["ours", "stop", "loop(false)", "play a from 0"]);
+            assert_eq!(given(&bench), []);
+        }
+    }
+
+    #[test]
+    fn with_a_server_known_to_be_away_it_is_given_there_at_once_and_with_a_silent_one_before_long() {
+        let z = || Tap::PlayNow { song: listed("z") };
+        let given = |bench: &Bench| std::mem::take(&mut bench.app.0.lock().unwrap().given);
         let mut bench = Bench::new(&Folder::new());
-        bench.taps(Tap::Play);
-        bench.shell.early[0].0 -= TAP_WAITS;
-        bench.answers(session());
-        assert_eq!(bench.app.shown(), Some(("a".into(), false)));
+        bench.asks(&away());
+        bench.hears_the_server();
+        bench.taps(z());
+        assert_eq!(given(&bench), [z()]);
+        // It may be there again, so it is asked first.
+        bench.shell.hear(Message::Online);
+        bench.taps(z());
+        assert_eq!(given(&bench), []);
+        bench.shell.pass(Instant::now());
+        assert_eq!(given(&bench), []);
+        let until = bench.shell.due().unwrap();
+        assert!(until <= Instant::now() + TAP_WAITS);
+        bench.shell.pass(until);
+        assert_eq!(given(&bench), [z()]);
+        // What has nothing play is not for the other queue.
+        bench.taps(Tap::Next);
+        bench.shell.pass(Instant::now() + TAP_WAITS);
+        assert_eq!(given(&bench), []);
     }
 
     // ── Speaking with the server ────────────────────────────────────────────
@@ -1698,6 +1866,56 @@ mod tests {
         bench.app.is(true, Some("kara"));
         assert_eq!(bench.looks(), ["not ours"]);
         bench.answers(session());
+        assert_eq!(bench.taps(Tap::Play), ["ours", "stop", "loop(false)", "play a from 0"]);
+    }
+
+    #[test]
+    fn a_song_that_plays_before_this_starts_is_audion_s_until_a_tap() {
+        let folder = Folder::new();
+        let app = App::default();
+        app.is(true, Some("kara"));
+        let mut bench = Bench::taking_over(app, &folder, true);
+        assert_eq!(bench.app.done(), ["not ours"]);
+        bench.answers(session());
+        // The buttons and the engine's word are for the queue that plays, which is only heard and told of.
+        assert_eq!(bench.presses("pause"), [""; 0]);
+        assert_eq!(bench.presses("next"), [""; 0]);
+        bench.overhears("x", 1.0);
+        bench.shell.hear(Message::Overheard(None));
+        assert_eq!(bench.app.heard(), ["x for 1, playing", "x for 1, over"]);
+        assert_eq!((bench.app.done(), bench.signs()), (vec![], vec![]));
+        assert_eq!(bench.taps(Tap::Next), ["ours", "stop", "loop(false)", "play b from 0"]);
+    }
+
+    #[test]
+    fn a_fault_in_one_thing_done_leaves_the_rest_working() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.app.0.lock().unwrap().faults = 1;
+        bench.shell.guarded(|shell| shell.hear(Message::Tap(Tap::Next)));
+        bench.shell.guarded(|shell| shell.hear(Message::Tap(Tap::PlayNow { song: listed("z") })));
+        assert_eq!(bench.app.done().last().unwrap(), "play z from 0");
+        assert!(bench.app.0.lock().unwrap().here);
+        // One later is again the first.
+        bench.app.0.lock().unwrap().faults = 1;
+        bench.shell.guarded(|shell| shell.hear(Message::Tap(Tap::PlayNow { song: listed("y") })));
+        assert!(bench.app.0.lock().unwrap().here);
+    }
+
+    #[test]
+    fn a_second_fault_in_a_row_gives_what_plays_to_audion_s_queue_and_a_tap_has_this_one_start_anew() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        bench.app.0.lock().unwrap().faults = 2;
+        for title in ["y", "z"] {
+            bench.shell.guarded(|shell| shell.hear(Message::Tap(Tap::PlayNow { song: listed(title) })));
+        }
+        let done = bench.app.done();
+        assert_eq!(&done[done.len() - 5..], ["stop", "loop(false)", "not ours", "not ours", "broke"]);
+        // The page finds nothing to take over but what it shows.
+        assert!(bench.hands_over().try_recv().unwrap().is_none());
+        bench.answers(session());
+        assert_eq!(bench.app.done(), [""; 0]);
         assert_eq!(bench.taps(Tap::Play), ["ours", "stop", "loop(false)", "play a from 0"]);
     }
 

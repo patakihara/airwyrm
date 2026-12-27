@@ -36,9 +36,10 @@ pub struct TrackRef {
     pub is_streaming: bool,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum RepeatMode {
+    #[default]
     Off,
     All,
     One,
@@ -114,9 +115,23 @@ pub enum PlayerCommand {
     /// native engine auto-advanced (crossfade completed) or the track finished naturally
     NativeAdvanced,
     NativeFinished,
+    /// replies with the mirror, for a page that starts while something plays already
+    #[serde(skip)]
+    Mirror(Sender<QueueMirror>),
     /// HTML5 side equivalents, reported by player.ts since only it can observe them
     Html5CrossfadeCommitted,
     Html5Ended,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueMirror {
+    pub ids: Vec<i64>,
+    pub index: usize,
+    pub repeat: RepeatMode,
+    pub shuffle: bool,
+    pub shuffled_indices: Vec<usize>,
+    pub shuffled_index: usize,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -155,6 +170,17 @@ impl PlayerState {
             shuffled_index: 0,
             generation: 0,
             current_track_id: None,
+        }
+    }
+
+    fn mirror(&self) -> QueueMirror {
+        QueueMirror {
+            ids: self.tracks.iter().map(|track| track.id).collect(),
+            index: self.index,
+            repeat: self.repeat,
+            shuffle: self.shuffle,
+            shuffled_indices: self.shuffled_indices.clone(),
+            shuffled_index: self.shuffled_index,
         }
     }
 
@@ -272,6 +298,12 @@ impl PlayerStateSync {
         self.command_tx.send(cmd).map_err(|e| e.to_string())
     }
 
+    pub fn mirror(&self) -> Result<QueueMirror, String> {
+        let (reply, mirror) = crossbeam::channel::bounded(1);
+        self.send(PlayerCommand::Mirror(reply))?;
+        mirror.recv_timeout(std::time::Duration::from_secs(2)).map_err(|e| e.to_string())
+    }
+
     /// spawns the actor thread
     /// engine_events is the fan-out receiver fed by PlaybackStateSync's worker thread
     /// (see worker.rs's 'emit' closure)
@@ -337,6 +369,11 @@ impl PlayerStateSync {
                     None => {
                         state.generation += 1;
                         state.current_track_id = None;
+                        // with no page to say so, the notification would keep the phone awake for a song that is over
+                        #[cfg(target_os = "android")]
+                        if matches!(reason, AdvanceReason::NativeNaturalEnd) && event_bridge::get_app_handle().is_none() {
+                            crate::android_auto::jni_bridge::notify_playing_state(false);
+                        }
                         emit_directive(&PlayerDirective::QueueExhausted {
                             generation: state.generation,
                         });
@@ -429,6 +466,10 @@ impl PlayerStateSync {
                                 // a natural-end report should only reach us here for repeat-off/repeat-all "advance forward" is the correct response
                                 // repeat-one looping back to the same track is handled entirely inside the engine and never surfaces a TrackFinished at all
                                 do_advance(&mut state, true, AdvanceReason::NativeNaturalEnd, false);
+                            }
+
+                            PlayerCommand::Mirror(reply) => {
+                                let _ = reply.send(state.mirror());
                             }
 
                             PlayerCommand::Html5CrossfadeCommitted => {
@@ -571,6 +612,23 @@ mod tests {
         assert_eq!(s.shuffled_index, 0);
         assert_eq!(s.advance(false).unwrap().0, 1);
         assert_eq!(s.shuffled_index, 2);
+    }
+
+    #[test]
+    fn the_mirror_is_the_queue_as_it_plays() {
+        let mut s = PlayerState::new();
+        s.tracks = sample_tracks(3);
+        s.shuffle = true;
+        s.shuffled_indices = vec![2, 0, 1];
+        s.index = 2;
+        s.advance(true);
+        let json = serde_json::to_value(s.mirror()).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "ids": [1, 2, 3], "index": 0, "repeat": "off", "shuffle": true, "shuffledIndices": [2, 0, 1], "shuffledIndex": 1
+            })
+        );
     }
 
     #[test]

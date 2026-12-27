@@ -108,6 +108,17 @@ fn a_book_plays_from_where_the_person_is_in_it() {
 }
 
 #[test]
+fn a_seek_past_the_end_of_a_file_that_is_shorter_than_was_said_ends_it_even_as_it_opens() {
+    let mut bench = begun(on_chapter(3, 155.0, vec![]));
+    bench.taps(Tap::Play);
+    assert_eq!(bench.taps(Tap::Seek { to: 175.0 }), ["seek 75"]);
+    // The file has only 65 seconds.
+    bench.does(Event::Position { path: address("book@100"), at: 65.0, listened: 0.0 });
+    bench.does(Event::Finished);
+    assert_eq!(bench.state(), (false, false));
+}
+
+#[test]
 fn a_chapter_ends_in_the_middle_of_a_file_and_the_engine_hears_nothing_of_it() {
     let mut bench = Bench::reads(0, 38.0, vec![]);
     let begun = bench.shown.as_ref().unwrap().begun;

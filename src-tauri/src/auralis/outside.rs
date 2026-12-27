@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{Emitter, Manager, State};
 use tokio::sync::oneshot;
@@ -21,13 +21,16 @@ use super::rules::Luck;
 use super::shell::{self, Message, Outside, Who};
 use super::{Auralis, auralis, media_base};
 use crate::android_auto::{resolve_leaf, resolve_playback_context};
-use crate::audio::worker::AudioCommand;
-use crate::audio::{AudioEvent, PlaybackStateSync};
+use crate::audio::player::QueueMirror;
+use crate::audio::worker::{AudioCommand, Place};
+use crate::audio::{AudioEvent, PlaybackStateSync, PlayerStateSync};
 use crate::db::{Database, models::Track, queries};
 use crate::sync::SyncState;
 
 /// The engine answers at once, unless it is gone.
 const ENGINE_ANSWERS: Duration = Duration::from_secs(2);
+/// How long a song may wait for the audio cache to be told of it.
+const CACHE_TAKES: Duration = Duration::from_millis(100);
 
 /// How loudness is evened out, by the settings on the page. Whether it is at all, the engine knows.
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -351,11 +354,25 @@ impl Here {
     /// Has the audio cache keep a stream that is about to be opened, and notes that a file of it is in use.
     fn use_cache(&mut self, sound: &Sound) {
         let Some(Cached { url, id }) = self.cached.remove(&sound.path) else { return };
-        let (db, sync) = (self.me.app.state::<Database>(), self.me.app.try_state::<SyncState>());
-        if let Some(sync) = sync {
-            let _ = tauri::async_runtime::block_on(crate::audio::resolve_audio_path(&url, Some(id), &db, &sync));
-        }
+        let app = self.me.app.clone();
+        briefly(move || {
+            let (db, sync) = (app.state::<Database>(), app.try_state::<SyncState>());
+            if let Some(sync) = sync {
+                let _ = tauri::async_runtime::block_on(crate::audio::resolve_audio_path(&url, Some(id), &db, &sync));
+            }
+        });
     }
+}
+
+/// Does `work` beside the player's thread, which waits for it only for a moment: a sync of the library may have the
+/// database for long. A song that starts before the cache knows of it is not kept this time.
+fn briefly(work: impl FnOnce() + Send + 'static) {
+    let (done, is_done) = crossbeam::channel::bounded::<()>(1);
+    std::thread::spawn(move || {
+        work();
+        let _ = done.send(());
+    });
+    let _ = is_done.recv_timeout(CACHE_TAKES);
 }
 
 impl Luck for Here {
@@ -495,6 +512,14 @@ impl Outside for Here {
         let _ = self.me.app.emit("auralis-queue-taken", ());
     }
 
+    fn broke(&self) {
+        let _ = self.me.app.emit("auralis-queue-broke", ());
+    }
+
+    fn give_up(&self, tap: Tap) {
+        let _ = self.me.app.emit("auralis-queue-gives-up", tap);
+    }
+
     fn heard(&self, play: Play, over: bool) {
         let _ = self.me.plays.send(if over { Told::Over(play) } else { Told::Playing(play) });
     }
@@ -562,6 +587,36 @@ pub fn auralis_queue_speeds(spoken: f32, music: f32) -> Result<(), String> {
     let mut manner = auralis()?.manner.lock().unwrap();
     *manner = Manner { spoken, music, ..*manner };
     Ok(())
+}
+
+/// What Audion's own queue plays already as the page starts, or has paused: a car may have started it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnPlays {
+    #[serde(flatten)]
+    queue: QueueMirror,
+    /// The library's of them.
+    tracks: Vec<Track>,
+    position: f64,
+    playing: bool,
+}
+
+/// None when it has nothing, or not the engine.
+#[tauri::command]
+pub async fn auralis_own_plays(app: tauri::AppHandle) -> Result<Option<OwnPlays>, String> {
+    if super::queue_plays() {
+        return Ok(None);
+    }
+    let read = tauri::async_runtime::spawn_blocking(move || {
+        let Some(Place { position, playing }) = app.state::<PlaybackStateSync>().place()? else { return Ok(None) };
+        let queue = app.state::<PlayerStateSync>().mirror()?;
+        let db = app.state::<Database>();
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        let tracks: rusqlite::Result<Vec<_>> = queue.ids.iter().map(|id| queries::get_track_by_id(&conn, *id)).collect();
+        let tracks = tracks.map_err(|e| e.to_string())?.into_iter().flatten().collect();
+        Ok(Some(OwnPlays { queue, tracks, position, playing }))
+    });
+    read.await.map_err(|e| e.to_string())?
 }
 
 /// The library's tracks for the refs `keys`, those it has.
@@ -800,6 +855,21 @@ mod tests {
         let louder = Loudness { preamp: 5.0, ..plain };
         assert!((louder.gain(Measured { track_peak: Some(0.9), ..song }).unwrap() - 0.915).abs() < 0.01);
         assert_eq!(Loudness { prevent_clipping: false, ..louder }.gain(song), Some(6.0));
+    }
+
+    #[test]
+    fn a_song_is_noted_for_the_cache_before_it_starts_but_does_not_wait_for_a_database_in_use() {
+        let database = std::sync::Arc::new(std::sync::Mutex::new(0));
+        let note = || {
+            let database = database.clone();
+            briefly(move || *database.lock().unwrap() += 1);
+        };
+        note();
+        assert_eq!(*database.lock().unwrap(), 1);
+        let in_use = database.lock().unwrap();
+        // This returns at all.
+        note();
+        assert_eq!(*in_use, 1);
     }
 
     #[test]

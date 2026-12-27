@@ -22,6 +22,8 @@ const { rust, spies, network } = vi.hoisted(() => {
             did: [] as string[],
             tell: (_: { payload: unknown }) => {},
             takeBack: () => {},
+            broke: () => {},
+            givesUp: (_: { payload: unknown }) => {},
             direct: (_: { payload: unknown }) => {},
             /** Audion's own queue at its end asks the server what follows an episode. */
             follows: null as Promise<void> | null,
@@ -75,6 +77,8 @@ vi.mock('@tauri-apps/api/event', () => ({
         if (name === 'auralis-queue') rust.tell = heard;
         if (name === 'player://event') rust.direct = heard;
         if (name === 'auralis-queue-taken') rust.takeBack = heard as () => void;
+        if (name === 'auralis-queue-broke') rust.broke = heard as () => void;
+        if (name === 'auralis-queue-gives-up') rust.givesUp = heard;
         return () => {};
     }),
 }));
@@ -781,6 +785,65 @@ describe('whose queue it is', () => {
         await told(playing('s4', 4, { playing: false }));
         expect(get(sleepTimerMode)).toBeNull();
     });
+});
+
+describe('what Auralis’s player gives up, as it has no session and no server', () => {
+    const [s1, s2, s3] = ['s1', 's2', 's3'].map((id) => song(id, { local_src: `/music/${id}.mp3` }));
+    const givesUp = async (tap: Tap) => {
+        rust.givesUp({ payload: tap });
+        await settled();
+    };
+    const list = (ids: string[], from: number, more: object = {}) => ({ type: 'playList', songs: ids.map(wanted), from, ...more }) as Tap;
+    beforeEach(() => told(null));
+
+    it('plays from the phone’s own queue, as far as it is on this phone, and Auralis’s has it at the next tap', async () => {
+        rust.library = [s1, song('s4'), s2, s3];
+        await givesUp(list(['s1', 's4', 's2', 's3'], 2));
+        expect([get(queueOwned), titles(), get(player.queueIndex)]).toEqual([false, ['s1', 's2', 's3'], 1]);
+        expect(get(player.currentTrack)?.local_src).toBe('/music/s2.mp3');
+        expect(rust.asides).toEqual([true]);
+        expect([await taps(), localStorage.getItem('auralis_queue_owner')]).toEqual([[], 'own']);
+        // Once the server is there, what plays goes on.
+        await told(snapshot());
+        expect([get(queueOwned), get(player.currentTrack)?.title]).toEqual([false, 's2']);
+        player.playTracks([s3], 0);
+        expect([get(queueOwned), (await taps()).map((tap) => tap.type)]).toEqual([true, ['playList']]);
+    });
+
+    it('plays one song alone, and a list by chance as it was asked for', async () => {
+        rust.library = [s1, s2, s3];
+        await givesUp({ type: 'playNow', song: wanted('s2') });
+        expect([titles(), get(player.currentTrack)?.title]).toEqual([['s2'], 's2']);
+        player.playTracks([s3], 0);
+        await givesUp(list(['s1', 's2', 's3'], 1, { shuffle: true }));
+        expect([titles(), get(player.currentTrack)?.title, get(player.shuffle)]).toEqual([['s1', 's2', 's3'], 's2', true]);
+        expect([get(player.shuffledIndices)[0], [...get(player.shuffledIndices)].sort()]).toEqual([1, [0, 1, 2]]);
+    });
+
+    it.each([list(['s4', 's1'], 0), { type: 'playItem', ref: { source: 'abs', id: 'b1' } } as Tap])(
+        'says so when it is not on this phone: %o', async (tap) => {
+            rust.library = [s1, song('s4')];
+            opening.set('abs:b1');
+            await givesUp(tap);
+            expect(spies.addToast).toHaveBeenCalledExactlyOnceWith('Can’t reach Auralis to play that', 'error');
+            expect([get(queueOwned), rust.asides, get(opening)]).toEqual([true, [], null]);
+        });
+});
+
+it('what plays goes on from the phone’s own queue, where it was, when Auralis’s player broke', async () => {
+    Object.assign(rust, { handed: null, adopted: null });
+    await told(snapshot({ position: 40 }));
+    rust.broke();
+    await settled();
+    expect([get(queueOwned), titles(), get(player.queueIndex)]).toEqual([false, ['s1', 's2', 's3', 's4', 's5', 's6'], 2]);
+    expect(get(player.currentTrack)?.title).toBe('s3');
+    expect(vi.mocked(html5Play)).toHaveBeenCalledOnce();
+    expect(get(player.currentTime)).toBeGreaterThanOrEqual(40);
+    // It breaks with nobody there to hear of it twice.
+    rust.did = [];
+    rust.broke();
+    await settled();
+    expect(did()).toEqual([]);
 });
 
 describe('what waits in the queue not in use', () => {
