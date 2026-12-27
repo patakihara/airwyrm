@@ -200,6 +200,9 @@ Steps 8 and 10 wait for a yes.
   as one whole, an artist's songs and a selection as single songs. A message says where it went (`said.ts`).
 - **The queue page** (`layers.ts`, `Layers.svelte`) has a heading for each part that holds something, in the style the person
   chose. What is called over from the other queue at the end, and Autoplay's picks, come last and can't be moved.
+- **Clear leaves only what plays,** in a book its chapter. Nothing follows that, Autoplay, Repeat all and the other queue
+  included, and at its end the player stops without a word, until something is played or added. A seek in the book then goes
+  to the one chapter, as it does in a mix, where the next title still follows. An older server's Autoplay goes on after a Clear.
 - **Resume** brings back the queue not in use (`resume.ts`), from Home and from the end of the queue page, also music set
   aside in Audion's queue (`own.ts`).
 - **The queue's style and Autoplay,** one for music and one for podcasts and books, are in Settings under Playback and kept by

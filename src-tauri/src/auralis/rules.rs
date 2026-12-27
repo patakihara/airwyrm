@@ -297,6 +297,22 @@ impl Queue {
         Some(item)
     }
 
+    /// What it was paused on, waiting behind what was put next there, is its current item again.
+    fn resume_paused(&mut self) {
+        let waits = self.rest().find(|item| item.paused).filter(|_| self.current.is_none()).cloned();
+        if let Some(on) = waits {
+            self.retain(|item| item.id() != on.id());
+            self.start(on);
+        }
+    }
+
+    /// Something is played or added there: after a Clear it goes on as any other, without what kept it going.
+    fn goes_on_again(&mut self) {
+        if std::mem::take(&mut self.cleared) {
+            self.going = None;
+        }
+    }
+
     /// Whether it plays a mix's turn, which came by itself: nothing of its book is behind it.
     fn is_on_turn(&self) -> bool {
         let is_mix = self.going.as_ref().is_some_and(|going| going.kind == OriginKind::Playlist);
@@ -364,7 +380,7 @@ fn put_rest(q: &mut Queue, style: Style, left: &Item, rest: Vec<Item>) {
         return;
     }
     let is_youtube = style == Style::Youtube;
-    // Cleared, it plays from nothing till there is more of the book again.
+    // Emptied, it plays from nothing till there is more of the book again.
     let whole = q.group_of(left).cloned();
     if let Some(Group { id: group, from, .. }) = whole.filter(|_| q.context.is_none() && !is_youtube) {
         q.context = Some(Context { group, from, items: vec![] });
@@ -544,7 +560,7 @@ fn upcoming(s: &Session, picks: &[Entry], known: &HashMap<String, Entry>) -> Vec
             Went::Unknown => return follows,
             Went::Nowhere => {
                 let ends = on.active;
-                follows.extend(picks.iter().filter(|pick| pick.queue == ends && !repeats(s, ends)).cloned());
+                follows.extend(picks.iter().filter(|pick| pick.queue == ends && has_picks(s, ends)).cloned());
                 return follows;
             }
             Went::On { .. } => {}
@@ -564,9 +580,14 @@ fn upcoming(s: &Session, picks: &[Entry], known: &HashMap<String, Entry>) -> Vec
     }
 }
 
-/// Whether `queue` is music with all of it repeating.
+/// Whether `queue` is music with all of it repeating. After a Clear there is none to repeat.
 fn repeats(s: &Session, queue: QueueType) -> bool {
-    queue == QueueType::Music && s.repeat == Repeat::Queue
+    queue == QueueType::Music && s.repeat == Repeat::Queue && !s.queues.music.cleared
+}
+
+/// Whether `queue` goes on into Autoplay's picks.
+fn has_picks(s: &Session, queue: QueueType) -> bool {
+    !repeats(s, queue) && !s.queues.of(queue).cleared
 }
 
 /// The whole thing music plays from: what its current item came with, else its playing-from one.
@@ -677,7 +698,7 @@ fn play(s: &mut Session, queue: QueueType, picks: &mut Vec<Entry>) -> Went {
             Went::On { begun }
         }
         Err(()) => Went::Unknown,
-        Ok(None) if repeats(s, queue) => Went::Nowhere,
+        Ok(None) if !has_picks(s, queue) => Went::Nowhere,
         Ok(None) => {
             let Some(at) = picks.iter().position(|pick| pick.queue == queue) else { return Went::Nowhere };
             let pick = picks.remove(at);
@@ -1042,7 +1063,8 @@ pub fn gone_back(session: &Session, entry: Entry) -> Session {
 
 /// The book that plays gone back to an earlier chapter, `ms` from the book's start. `chapters` are that one, under its
 /// new id, and all after it up to the one it leaves. Those wait after it again, behind what was put next, but for one
-/// that is queued still. A seek is no play, so nothing is heard or passed over by it. None when no such chapter plays.
+/// that is queued still. After a Clear none of them waits. A seek is no play, so nothing is heard or passed over by it.
+/// None when no such chapter plays.
 pub fn went_back(session: &Session, mut chapters: Vec<Entry>, ms: u64, now: i64) -> Option<Session> {
     let mut turn = Turn::of(session);
     let style = turn.s.style;
@@ -1057,6 +1079,9 @@ pub fn went_back(session: &Session, mut chapters: Vec<Entry>, ms: u64, now: i64)
     let mut waiting: Vec<Item> = chapters.iter().map(|entry| of_it(&entry.item)).collect();
     let named = Named { again: None, ..left.named.clone() };
     waiting.push(Item { asked: None, called: false, paused: false, back: false, known: Known::default(), named, ..left.clone() });
+    if q.cleared {
+        waiting.clear();
+    }
     if let Some(lowest) = lowest {
         // What was put next since the Back stays right after what plays.
         let is_next = |item: &&Item| item.known.walk.is_some() && item.asked == Some(Put::Next);
@@ -1079,13 +1104,13 @@ pub fn went_back(session: &Session, mut chapters: Vec<Entry>, ms: u64, now: i64)
 
 /// The book that plays, all of whose chapters are `chapters`, gone on to the one with index `to`, at its start. A seek is
 /// no play: those passed over neither play nor count as passed over, and nothing put next or added moves. With nothing
-/// of the book queued any more, as after a Clear, what follows in it is queued again, but in a mix's turn, which is the
-/// one chapter. A chapter that is queued keeps its id. None when no earlier chapter plays.
+/// of the book queued any more, what follows in it is queued again, but in a mix's turn, which is the one chapter, or
+/// after a Clear. A chapter that is queued keeps its id. None when no earlier chapter plays.
 pub fn went_on(session: &Session, chapters: Vec<Entry>, to: usize) -> Option<Session> {
     let left = session.queues.spoken.current.clone().filter(|_| session.active == QueueType::Spoken)?;
     let from = chapters.iter().position(|entry| entry.item.is_same(&left)).filter(|from| *from < to)?;
     let target = chapters.get(to)?;
-    let is_on_turn = session.queues.spoken.is_on_turn();
+    let plays_alone = session.queues.spoken.cleared || session.queues.spoken.is_on_turn();
     let mut turn = Turn::of(session);
     let style = turn.s.style;
     retire(&mut turn.s, QueueType::Spoken);
@@ -1101,7 +1126,7 @@ pub fn went_on(session: &Session, chapters: Vec<Entry>, to: usize) -> Option<Ses
     take_out(&mut turn.s, QueueType::Spoken, is_passed);
     let q = turn.q(QueueType::Spoken);
     q.start(on);
-    if !has_more && !is_on_turn {
+    if !has_more && !plays_alone {
         let rest: Vec<Item> = chapters[to + 1..].iter().map(|entry| of_it(&entry.item)).collect();
         let rest = rest.into_iter().filter(|item| !is_queued(q, &left, item)).collect();
         put_rest(q, style, &left, rest);
@@ -1127,8 +1152,9 @@ pub fn removed(session: &Session, ids: &[String]) -> Option<Session> {
     Some(turn.done())
 }
 
-/// Empties what follows `queue`'s current item. The one it was paused on, waiting behind what was put next there, is
-/// its current one again.
+/// Empties what follows `queue`'s current item, and what would follow by itself. The one it was paused on, waiting
+/// behind what was put next there, is its current one again. With the queue that plays, what was to play after it in the
+/// other one waits there, behind what that was paused on.
 pub fn cleared(session: &Session, queue: QueueType) -> Session {
     let mut turn = Turn::of(session);
     let is_paused = turn.s.active != queue;
@@ -1139,8 +1165,24 @@ pub fn cleared(session: &Session, queue: QueueType) -> Session {
     let q = turn.q(queue);
     q.context = None;
     q.user.extend(waits);
-    settle(&mut turn.s);
+    (q.cleared, q.going) = (true, None);
+    turn.picks.retain(|pick| pick.queue != queue);
+    let s = &mut turn.s;
+    if !is_paused {
+        end_walk(s, None);
+        s.switch_after_current = None;
+        uncall(s, queue.other());
+        s.queues.of_mut(queue.other()).resume_paused();
+    }
+    settle(s);
     turn.done()
+}
+
+/// What the spoken queue is on is played there.
+pub fn played_on(session: &Session) -> Session {
+    let mut to = session.clone();
+    to.queues.spoken.goes_on_again();
+    to
 }
 
 fn take_out(s: &mut Session, queue: QueueType, gone: impl Fn(&Item) -> bool) {
@@ -1340,12 +1382,7 @@ pub fn switched(session: &Session, queue: QueueType) -> Session {
     end_walk(s, None);
     s.switch_after_current = None;
     // It comes back as it was left: what was put next there since plays after the item it was paused on.
-    let q = s.queues.of_mut(queue);
-    let left = q.rest().find(|item| item.paused).filter(|_| q.current.is_none()).cloned();
-    if let Some(on) = left {
-        q.retain(|item| item.id() != on.id());
-        q.start(on);
-    }
+    s.queues.of_mut(queue).resume_paused();
     play(s, queue, picks);
     turn.done()
 }
@@ -1398,7 +1435,7 @@ fn played_alone(
     let index = at.or(on).unwrap_or(0);
     let (from, on_page, place) = (block.from.clone(), block.on_page, block.at);
     let played = if let Some(on) = on {
-        let there = switched(session, QueueType::Spoken);
+        let there = played_on(&switched(session, QueueType::Spoken));
         let mut chapters = entries.clone();
         let sought = match index.cmp(&on) {
             Ordering::Less => {
@@ -1518,6 +1555,7 @@ fn enter(session: &Session, how: How, action: Action, id: &str, block: Block, lu
     }
 
     if action != Action::Now {
+        turn.q(queue).goes_on_again();
         let items = laid_out(laid, luck);
         let (list, at) = placement(style, action, !groups.is_empty());
         turn.q(queue).groups.extend(groups);
@@ -1542,6 +1580,7 @@ fn enter(session: &Session, how: How, action: Action, id: &str, block: Block, lu
     retire(s, queue);
     end_walk(s, Some(queue));
     let q = s.queues.of_mut(queue);
+    q.goes_on_again();
     let (list, _) = placement(style, Action::Now, is_whole);
     let replaces = is_whole && replaces(style, how);
     if replaces || list == List::Context {
@@ -1925,6 +1964,7 @@ pub(super) mod tests {
         let items = |list: &[Item]| list.iter().map(item).collect::<Vec<_>>();
         let context = queue.context.as_ref();
         json!({
+            "cleared": queue.cleared.then_some(true),
             "current": current, "user": items(&queue.user), "line": items(&queue.line),
             "context": context.map(|c| json!({ "group": c.group, "from": c.from, "items": items(&c.items) })),
             "going": queue.going, "groups": queue.groups, "more": queue.more,

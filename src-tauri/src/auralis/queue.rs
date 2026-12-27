@@ -334,7 +334,7 @@ pub struct Snapshot {
 pub struct Frame {
     /// What it plays from. None too when that has no name.
     pub from: Option<Origin>,
-    /// The show that keeps it going.
+    /// The show, or the mix, that keeps it going.
     pub going: Option<Origin>,
     /// The whole things its entries came with, which they name by `group`.
     pub groups: Vec<Group>,
@@ -577,7 +577,7 @@ pub struct Player {
     turn: u64,
     asked: Option<Asked>,
     /// The page that the current episode was played on, while the server was not told.
-    page: Option<(Media, Of)>,
+    page: Option<(Media, Option<Of>)>,
     /// The player's `changes` that the server last answered with all of.
     settled: Option<u64>,
     /// The book or episode last planned, and its record.
@@ -789,8 +789,11 @@ impl Change {
 
     /// No music is to come, now or by Repeat.
     fn empty(&mut self, world: &mut dyn World) {
-        let to = rules::cleared(&self.to, QueueType::Music);
-        self.tell(Told::Clear { queue: QueueType::Music }, to, world);
+        // With nothing queued, a Clear would only keep Autoplay's picks from what plays last.
+        if !self.to.queues.music.is_over() {
+            let to = rules::cleared(&self.to, QueueType::Music);
+            self.tell(Told::Clear { queue: QueueType::Music }, to, world);
+        }
         if self.to.repeat != Repeat::Off {
             let to = rules::repeated(&self.to, Repeat::Off);
             self.tell(Told::Repeat { mode: Repeat::Off }, to, world);
@@ -1088,6 +1091,8 @@ impl Player {
                 if self.goes_on_somehow(world) {
                     self.playing = true;
                     self.begin(world);
+                } else if self.ends_here() {
+                    self.run_out(false, world);
                 } else {
                     self.ask(Wanted::Next, true, world);
                 }
@@ -1316,8 +1321,12 @@ impl Player {
                 }
                 if !goes_on {
                     self.begun += 1;
-                    if self.now.as_ref().is_some_and(|now| now.entry.queue == QueueType::Spoken) {
-                        self.seek_to(0.0, world);
+                    let ends_here = self.ends_here();
+                    let spoken = self.now.as_ref().filter(|now| now.entry.queue == QueueType::Spoken);
+                    // After a Clear the chapter that ended is all there is of the book.
+                    let from = |now: &Now| if ends_here { spoken::left_at(&now.entry, now.position) } else { 0.0 };
+                    if let Some(from) = spoken.map(from) {
+                        self.seek_to(from, world);
                     }
                 }
                 self.playing = true;
@@ -1502,7 +1511,15 @@ impl Player {
         };
         let block = Block::loose(Kind::Song, vec![entry.clone()]);
         let to = rules::added(session, How::Now, "", block, world.now(), world);
-        self.log(vec![Told::Started(entry.item.named)], world);
+        let told = if session.queues.music.cleared {
+            // Only something played lets Autoplay's picks follow again. That a song started does not.
+            let Named { item_id, media, .. } = entry.item.named;
+            let refs = vec![Added { media, item_id: Some(item_id) }];
+            Told::Add { refs, how: How::Now, start: Some(0), from: None, of: None, shuffle: None }
+        } else {
+            Told::Started(entry.item.named)
+        };
+        self.log(vec![told], world);
         self.go(to);
     }
 
@@ -1521,7 +1538,7 @@ impl Player {
             self.log_as(change.told, world);
             self.hold(change.to);
         }
-        if !has_song {
+        if !has_song || self.ends_here() {
             self.notice = Some(Notice::RanOut { title: String::new() });
         } else if self.go_on(world) {
             self.playing = true;
@@ -1717,7 +1734,14 @@ impl Player {
         self.notice = None;
     }
 
-    /// The current item is over and nothing follows it, unless the server still has something.
+    /// Whether a Clear left nothing to play after the current item.
+    pub(super) fn ends_here(&self) -> bool {
+        let is_cleared = self.session.as_ref().is_some_and(|session| session.queues.of(session.active).cleared);
+        is_cleared && self.line().is_empty()
+    }
+
+    /// The current item is over and nothing follows it, unless the server still has something. After a Clear it was to
+    /// stop here, and nobody is asked or told.
     fn run_out(&mut self, goes_on: bool, world: &mut dyn World) {
         if goes_on && self.away && self.plays_any(world) {
             self.playing = true;
@@ -1734,7 +1758,9 @@ impl Player {
             }
         }
         self.effects.push(Effect::Stop);
-        if goes_on && self.away {
+        if self.ends_here() {
+            self.asked = None;
+        } else if goes_on && self.away {
             self.asked = None;
             self.notice = Some(Notice::Offline { title: self.title() });
         } else {
@@ -1936,7 +1962,7 @@ impl Player {
     }
 
     fn next_answered(&mut self, asked: Asked, world: &mut dyn World) {
-        if world.now() - asked.since > ANSWER_WITHIN {
+        if world.now() - asked.since > ANSWER_WITHIN || self.ends_here() {
             return;
         }
         if self.go_on(world) {
@@ -2667,8 +2693,8 @@ mod tests {
         assert_eq!((bench.now(), bench.heard()), ("c", vec!["a"]));
         // With nothing to follow, it is silenced.
         let mut bench = Bench::plays(queue_with(&["b"], &[]));
-        assert_eq!(bench.taps(Tap::Clear), ["unload", "read in 4"]);
-        assert_eq!(bench.advances("b"), ["stop", "read in 0"]);
+        assert_eq!(bench.taps(Tap::Clear), ["unload"]);
+        assert_eq!(bench.advances("b"), ["stop"]);
     }
 
     #[test]
@@ -2679,7 +2705,7 @@ mod tests {
         assert_eq!(bench.taps(put_before("d", "b")), ["load d"]);
         assert_eq!(bench.taps(put_next(list(&["x", "y"]))), ["load x"]);
         assert_eq!(bench.next(), ["x", "y", "d", "b", "p"]);
-        assert_eq!(bench.taps(Tap::Clear), ["load p"]);
+        assert_eq!(bench.taps(Tap::Clear), ["unload"]);
         assert_eq!(bench.taps(jump("nowhere")), [""; 0]);
         assert_eq!(bench.told(), [""; 0]);
     }
@@ -3921,7 +3947,7 @@ mod tests {
         assert_eq!(kinds(&bench.told), ["position", "clear"]);
         let adopted = bench.player.adopted();
         assert_eq!(adopted, Adopted { sounds: true, ended: false, playing: true, position: 1.0 });
-        assert_eq!(bench.next(), ["p"]);
+        assert!(bench.next().is_empty());
     }
 
     #[test]
@@ -4004,8 +4030,8 @@ mod tests {
         }
         assert_eq!(bench.over(), [""; 0]);
         bench.overhears("x", 0.0, 0.0, true);
-        assert_eq!(kinds(&bench.told), ["position", "started"]);
-        assert!(matches!(&bench.told[1], Told::Started(named) if named.media == listed("x").media));
+        assert_eq!(kinds(&bench.told), ["position", "add"]);
+        assert!(matches!(&bench.told[1], Told::Add { refs, .. } if refs[0].media == listed("x").media));
         assert_eq!(bench.over(), ["a from -1000, 20 to 20"]);
         bench.overhears("x", 4.0, 4.0, true);
         bench.overhears("x", 5.0, 1.0, false);
