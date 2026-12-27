@@ -2327,7 +2327,7 @@ mod tests {
     fn what_to_pass_over_in_an_episode_is_asked_once_it_is_planned_and_again_only_when_that_failed() {
         let folder = Folder::new();
         let mut bench = Bench::playing(&folder);
-        let part = json!({ "kind": "selfpromo", "start": 40, "end": 60 });
+        let part = json!({ "kind": "selfpromo", "start": 40, "end": 55 });
         let mut server = Fake { skips: Some((502, json!({ "error": "upstream" }))), ..Fake::new() };
         *server.session.lock().unwrap() = serde_json::to_value(with_tale()).unwrap();
         bench.taps(chooses("tale"));
@@ -2349,7 +2349,7 @@ mod tests {
         bench.hears_the_server();
         assert!(bench.talk.skips.is_none());
         bench.app.done();
-        assert_eq!(bench.hears("tale@0", 41.0), ["seek 60"]);
+        assert_eq!(bench.hears("tale@0", 41.0), ["seek(55.0)"]);
     }
 
     #[test]
