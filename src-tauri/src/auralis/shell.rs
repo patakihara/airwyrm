@@ -2111,7 +2111,7 @@ mod tests {
         bench.overhears("x", 1.0);
         bench.shell.hear(Message::Overheard(None));
         assert_eq!(bench.app.heard(), ["x for 1, playing", "x for 1, over"]);
-        assert_eq!(log_of(&folder, "kara"), ["position", "clear", "position", "started", "position"]);
+        assert_eq!(log_of(&folder, "kara"), ["position", "clear", "position", "add", "position"]);
         // None of it is the engine's to know.
         assert_eq!(bench.app.done(), [""; 0]);
         let kept = std::fs::read_to_string(file_of(&folder.0, "commands", "kara")).unwrap();
@@ -2160,7 +2160,7 @@ mod tests {
         bench.app.done();
         assert_eq!(bench.looks(), ["not ours"]);
         bench.overhears("y", 1.0);
-        assert_eq!(log_of(&folder, "kara"), ["started"]);
+        assert_eq!(log_of(&folder, "kara"), ["add"]);
     }
 
     #[test]

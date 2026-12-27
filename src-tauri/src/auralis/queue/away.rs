@@ -107,12 +107,12 @@ impl Player {
     }
 
     /// Has a song by chance for the current one, in the place of Autoplay's picks, which only the server has. What is
-    /// queued stays so. False when there is none, or music repeats, which never runs out.
+    /// queued stays so. False when there is none, after a Clear, or when music repeats, which never runs out.
     pub(super) fn plays_any(&mut self, world: &mut dyn World) -> bool {
-        let Some(session) = self.session.as_ref().filter(|s| s.active == QueueType::Music && s.repeat == Repeat::Off)
-        else {
-            return false;
+        let may = |s: &&Session| {
+            s.active == QueueType::Music && s.repeat == Repeat::Off && !s.queues.music.cleared
         };
+        let Some(session) = self.session.as_ref().filter(may) else { return false };
         let now = self.now.iter().map(|now| &now.entry);
         let heard: Vec<Media> = self.heard.iter().chain(now).map(|entry| entry.item.named.media.clone()).collect();
         let Some(song) = world.any_song(&heard) else { return false };
@@ -195,7 +195,7 @@ impl Player {
         if self.goes_on_somehow(world) {
             self.playing = true;
             self.begin(world);
-        } else {
+        } else if !self.ends_here() {
             self.notice = Some(Notice::Offline { title: self.title() });
         }
     }

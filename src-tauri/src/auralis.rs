@@ -642,6 +642,8 @@ struct Report {
     /// Seconds spent playing since the report before, by the clock.
     listened: f64,
     paused: bool,
+    /// A seek went on to `position`.
+    sought: bool,
 }
 
 /// What a player is doing: the file loaded, where in it playback is, and whether it moves.
@@ -690,13 +692,14 @@ fn is_song(item: &str) -> bool {
 }
 
 impl Now {
-    fn report(&mut self, jobs: &mpsc::UnboundedSender<Job>) {
+    fn report(&mut self, sought: bool, jobs: &mpsc::UnboundedSender<Job>) {
         self.reported = Instant::now();
         let _ = jobs.send(Job::Report(Report {
             item: self.item.clone(),
             position: self.position,
             listened: std::mem::take(&mut self.listened),
             paused: !self.playing,
+            sought,
         }));
     }
 }
@@ -764,7 +767,8 @@ impl Tracker {
             return;
         };
         let passed = if now.playing { now.seen.elapsed().as_secs_f64() } else { 0.0 };
-        let jumped = (position - now.position - passed * speed).abs() > 2.0;
+        let ahead = position - now.position - passed * speed;
+        let jumped = ahead.abs() > 2.0;
         let turned = now.playing != playing;
         now.listened += passed;
         now.player = player;
@@ -772,14 +776,14 @@ impl Tracker {
         now.playing = playing;
         now.seen = Instant::now();
         if jumped || turned && !playing || playing && now.reported.elapsed() >= REPORT_EVERY {
-            now.report(&me.jobs);
+            now.report(jumped && ahead > 0.0, &me.jobs);
         }
     }
 
     fn leave(&mut self, jobs: &mpsc::UnboundedSender<Job>) {
         if let Some(mut now) = self.now.take().filter(|now| now.playing) {
             now.playing = false;
-            now.report(jobs);
+            now.report(false, jobs);
         }
     }
 }
@@ -961,12 +965,15 @@ struct Open {
     seq: u64,
     /// Seconds listened that the server has not taken yet.
     owed: f64,
+    /// Whether it has yet to take that a seek went on to another place. In a mix, and after a Clear, the chapter there
+    /// plays only then, though something else follows the one left.
+    sought: bool,
 }
 
 impl Open {
-    fn of(item: &str, plan: &Value, owed: f64) -> Option<Open> {
+    fn of(item: &str, plan: &Value, owed: f64, sought: bool) -> Option<Open> {
         let play_id = plan["progressTarget"]["playId"].as_str()?.to_string();
-        Some(Open { item: item.to_string(), play_id, seq: 0, owed })
+        Some(Open { item: item.to_string(), play_id, seq: 0, owed, sought })
     }
 }
 
@@ -978,7 +985,7 @@ async fn report(me: &'static Auralis, mut queue: mpsc::UnboundedReceiver<Job>) {
             Job::Plan { item, reply } => {
                 let plan = me.plan(&item).await;
                 if let Ok(plan) = &plan {
-                    open = Open::of(&item, plan, 0.0);
+                    open = Open::of(&item, plan, 0.0, false);
                 }
                 let _ = reply.send(plan);
             }
@@ -993,30 +1000,34 @@ async fn report(me: &'static Auralis, mut queue: mpsc::UnboundedReceiver<Job>) {
 
 async fn send(me: &Auralis, open: &mut Option<Open>, report: Report) -> Result<(), String> {
     if open.as_ref().is_none_or(|open| open.item != report.item) {
-        *open = Open::of(&report.item, &me.plan(&report.item).await?, 0.0);
+        *open = Open::of(&report.item, &me.plan(&report.item).await?, 0.0, false);
     }
     if let Some(play) = open {
         play.owed += report.listened;
+        play.sought |= report.sought;
     }
     // A second try only after the server forgot the play: closed, idle too long, or restarted.
     for _ in 0..2 {
         let Some(play) = open.as_mut() else { return Err("the plan has no play".into()) };
-        let body = json!({
+        let mut body = json!({
             "playId": play.play_id,
             "seq": play.seq,
             "position": report.position,
             "listened": play.owed,
             "paused": report.paused,
         });
+        if play.sought {
+            body["sought"] = json!(true);
+        }
         play.seq += 1;
         match me.call(Method::POST, "/api/progress", Some(body)).await? {
             (200, _) => {
-                play.owed = 0.0;
+                (play.owed, play.sought) = (0.0, false);
                 return Ok(());
             }
             (404, _) => {
-                let owed = play.owed;
-                *open = Open::of(&report.item, &me.plan(&report.item).await?, owed);
+                let (owed, sought) = (play.owed, play.sought);
+                *open = Open::of(&report.item, &me.plan(&report.item).await?, owed, sought);
             }
             (status, answer) => return Err(refusal(status, &answer)),
         }

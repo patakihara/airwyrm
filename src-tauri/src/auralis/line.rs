@@ -376,9 +376,13 @@ pub struct Queue {
     /// What is lined up after that.
     #[serde(default)]
     pub line: Vec<Item>,
-    /// The show that keeps it going once all of that is played.
+    /// The show, or the mix, that keeps it going once all of that is played.
     #[serde(default)]
     pub going: Option<Origin>,
+    /// Clear left it its current item, which nothing follows by itself until something is played or added there. An
+    /// older server never says so.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub cleared: bool,
     #[serde(default)]
     pub groups: Vec<Group>,
     #[serde(default)]
@@ -721,6 +725,9 @@ impl Session {
     /// Whether the end of what is known to follow is near, and nothing of Autoplay's is listed after it.
     pub fn lacks_more(&self) -> bool {
         let last = self.upcoming.last().map_or(self.active, |entry| entry.queue);
+        if self.queues.of(last).cleared {
+            return false;
+        }
         let goes_round =
             self.repeat == Repeat::Queue && last == QueueType::Music && self.queues.music.more.all() == 0;
         let near = self.upcoming.len() <= FEW && !self.upcoming.iter().any(|entry| entry.autoplay);
@@ -807,6 +814,7 @@ pub(crate) mod tests {
             context: None,
             line: vec![],
             going: None,
+            cleared: false,
             groups: vec![],
             more: More::default(),
             played: vec![],
