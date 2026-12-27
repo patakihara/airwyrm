@@ -486,12 +486,13 @@ impl Player {
         };
         let Some((picked, current)) = picked.zip(current).filter(|_| !self.lent) else { return false };
         let is_there = picked.media == current.item.named.media;
-        let is_elsewhere = self.now.as_ref().is_some_and(|now| now.is_spoken() && now.entry.id() != current.id());
+        let is_left = |now: &Now| now.named().media == picked.media && now.entry.id() != current.id();
+        let is_elsewhere = self.now.as_ref().is_some_and(is_left);
         let awaited = awaited && plays.is_some();
         if !(awaited || is_there && (plays.is_some() || is_elsewhere)) {
             return false;
         }
-        self.unsure = None;
+        (self.unsure, self.held_back) = (None, false);
         self.over();
         if awaited && self.now.as_ref().is_some_and(|now| now.is_spoken()) {
             self.remember_left();
@@ -506,17 +507,23 @@ impl Player {
 
     /// The server will not do the commands `ids`. Of a listen that was picked, that is said.
     pub(super) fn is_dropped(&mut self, ids: &[String], world: &mut dyn World) {
-        if self.picked.take_if(|picked| ids.contains(&picked.id)).is_some()
-            && self.waits_for_item()
-            && self.asked.as_ref().is_some_and(|asked| asked.picks)
-        {
+        if self.picked.as_ref().is_none_or(|picked| !ids.contains(&picked.id)) {
+            return;
+        }
+        self.has_no_pick(world);
+        if self.waits_for_item() && self.asked.as_ref().is_some_and(|asked| asked.picks) {
             self.gives_up(Notice::Gone, world);
         }
     }
 
-    /// The server never hears of the listen that was picked.
-    pub fn took_back_pick(&mut self) {
+    /// The server does not go to the listen that was picked, and hears of what is on instead, where it was not told.
+    pub(super) fn has_no_pick(&mut self, world: &mut dyn World) {
         self.picked = None;
+        let now = self.now.as_ref().filter(|_| std::mem::take(&mut self.held_back));
+        if let Some(named) = now.filter(|now| now.is_spoken()).map(|now| now.named().clone()) {
+            self.log(vec![Told::Started(named)], world);
+            self.changes += 1;
+        }
     }
 
     /// Has the server play what was `chosen`, and say from where. Answers with the command's id.
@@ -602,6 +609,10 @@ impl Player {
             self.plays_unasked(world);
         }
         self.goes_without(world);
+        // Also when it is not waited for any more, as after a pause.
+        if let Some(picked) = &self.picked {
+            self.effects.push(Effect::TakeBack(picked.id.clone()));
+        }
     }
 
     pub(super) fn gives_up(&mut self, notice: Notice, world: &mut dyn World) {

@@ -260,6 +260,8 @@ pub enum Event {
     BrokeOff { path: String, at: f64, speed: f64 },
     /// Where the engine is in `path`, in seconds, and for how many seconds it was heard since the last of these.
     Position { path: String, at: f64, listened: f64 },
+    /// The command that was to be taken back is, and the server never hears of it.
+    TookBack,
     /// The server will not do these commands, by their ids. Said before the answer that this came with.
     Dropped(Vec<String>),
     /// The server's answer to commands, or to a question for the session.
@@ -331,7 +333,7 @@ pub enum Effect {
     Plan(Media),
     /// Read the session after this long, in the place of any such read still to come.
     ReadSession { after: Duration },
-    /// Has this command not told after all, if it still waits here, and says `took_back_pick` then.
+    /// Has this command not told after all, if it still waits here, and says `TookBack` then.
     TakeBack(String),
     /// Say `Woken` after this long.
     Wake { after: Duration, turn: u64 },
@@ -657,6 +659,8 @@ pub struct Player {
     turn: u64,
     asked: Option<Asked>,
     picked: Option<Picked>,
+    /// Whether the server was not told of what is on, as it was to go to what was `picked`.
+    held_back: bool,
     /// The page that the current episode was played on, while the server was not told.
     page: Option<(Media, Option<Of>)>,
     /// The player's `changes` that the server last answered with all of.
@@ -978,6 +982,7 @@ impl Player {
                     answered = true;
                 }
             }
+            Event::TookBack => self.has_no_pick(world),
             Event::Dropped(ids) => self.is_dropped(&ids, world),
             Event::Woken { turn } => {
                 if turn == self.turn && !self.lent {
@@ -2040,12 +2045,14 @@ impl Player {
             Some(asked) if asked.what == Wanted::Next => self.next_answered(asked, world),
             // The server went back too late, and what plays goes on.
             Some(_) => self.set_right(world),
+            None if self.held_back => self.set_right(world),
             None => {}
         }
     }
 
     /// Tells the server what plays, when it has something else.
     fn set_right(&mut self, world: &mut dyn World) {
+        self.held_back = false;
         let has = self.session.as_ref().and_then(Session::current).map(Item::id);
         let now = self.now.as_ref().filter(|now| has != Some(now.entry.id())).map(|now| now.named().clone());
         if let Some(named) = now {
@@ -2441,7 +2448,9 @@ impl Player {
             let picked = self.picked.as_ref();
             matches!(told, Told::Started(named) if picked.is_some_and(|picked| picked.media == named.media))
         };
+        let all = told.len();
         let told: Vec<New> = told.into_iter().filter(|(_, told, _)| !is_left(told)).collect();
+        self.held_back |= told.len() < all;
         if told.is_empty() {
             return;
         }

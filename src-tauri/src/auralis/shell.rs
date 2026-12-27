@@ -811,6 +811,7 @@ impl<O: Outside> Shell<O> {
         let tells_all = matches!(event, Event::Unlearned | Event::PlayAt(_));
         let mut words = Vec::new();
         let mut changed = false;
+        let mut took_back = false;
         for effect in self.player.handle(event, &mut self.outside) {
             changed |= matches!(effect, Effect::Log(_) | Effect::Show(_));
             match effect {
@@ -821,9 +822,7 @@ impl<O: Outside> Shell<O> {
                     }
                 }
                 Effect::TakeBack(id) => {
-                    if self.open.as_ref().is_some_and(|open| log::locked(&open.log).take_back(&id)) {
-                        self.player.took_back_pick();
-                    }
+                    took_back |= self.open.as_ref().is_some_and(|open| log::locked(&open.log).take_back(&id));
                 }
                 Effect::Heard { play, over } => {
                     // Nothing goes out for who left, nor of a song from when that was turned off.
@@ -857,6 +856,9 @@ impl<O: Outside> Shell<O> {
         }
         if changed {
             self.keep_within(KEEP_CHANGE);
+        }
+        if took_back {
+            self.happens(Event::TookBack);
         }
         if self.has_session {
             for (_, tap) in std::mem::take(&mut self.early) {
