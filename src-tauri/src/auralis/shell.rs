@@ -1028,6 +1028,7 @@ impl Talk {
             Next::OtherPerson(person) => return self.is_other(visit, person),
         }
         if let Some(answer) = sent.taken {
+            server.has_told();
             self.answer(visit, &log, answer.session, asked);
         }
     }

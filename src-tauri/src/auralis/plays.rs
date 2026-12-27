@@ -86,6 +86,8 @@ pub(crate) trait Listens: Server {
     fn look_elsewhere(&self) -> impl Future<Output = ()> + Send {
         std::future::ready(())
     }
+    /// The server took what was told.
+    fn has_told(&self) {}
 }
 
 #[derive(Default, Serialize)]

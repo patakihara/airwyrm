@@ -509,7 +509,7 @@ impl Player {
             self.gives_up(Notice::Unreached, world);
         }
         if self.now.as_ref().is_some_and(|now| now.stage == Stage::Asking) {
-            self.plays_as_known(world);
+            self.plays_unasked(world);
         }
         self.goes_without(world);
     }
@@ -524,6 +524,14 @@ impl Player {
             self.begin(world);
         }
         self.notice = Some(notice);
+    }
+
+    /// Nobody said whether the current book or episode was heard elsewhere since.
+    fn plays_unasked(&mut self, world: &mut dyn World) {
+        if let Some(now) = self.now.as_ref().filter(|now| now.is_spoken()) {
+            world.notes(&now.named().media, Noted::Apart);
+        }
+        self.plays_as_known(world);
     }
 
     pub(super) fn plays_as_known(&mut self, world: &mut dyn World) {
@@ -575,7 +583,7 @@ impl Player {
         let streams = self.now.as_ref().and_then(|now| now.sound.as_ref()).is_some_and(|sound| sound.streamed);
         match self.now.as_ref().map(|now| now.stage) {
             Some(Stage::Waiting) => self.begin(world),
-            Some(Stage::Asking) => self.plays_as_known(world),
+            Some(Stage::Asking) => self.plays_unasked(world),
             Some(Stage::Opening) if self.away && streams => self.leaves_it_queued(world),
             _ => {}
         }

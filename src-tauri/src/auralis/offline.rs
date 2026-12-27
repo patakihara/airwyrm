@@ -101,6 +101,9 @@ struct Apart {
     /// Where they were before, as far as was known here.
     was: Position,
     here: Position,
+    /// Whether the server was asked for the other place and did not answer.
+    #[serde(default)]
+    missed: bool,
 }
 
 /// The place that did not count, as the person was at another later.
@@ -112,12 +115,17 @@ pub struct Also {
 }
 
 impl Apart {
+    /// Whether anything heard here since is about to be told. Until then the server still knows of any other place.
+    fn is_heard(&self) -> bool {
+        self.here.taken_at > self.was.taken_at
+    }
+
     /// The place to offer, now that the server has the person at `theirs`.
     fn other(&self, theirs: Position) -> Option<Also> {
-        let Apart { was, here } = self;
+        let Apart { was, here, .. } = self;
         let is_moved = theirs.taken_at > was.taken_at + DATED_LATER && theirs.ms.abs_diff(was.ms) > APART;
         // At its start, it is finished or as good as new, and there is no place to go to.
-        let are_places = here.taken_at > was.taken_at && here.ms.min(theirs.ms) >= APART;
+        let are_places = self.is_heard() && here.ms.min(theirs.ms) >= APART;
         if !is_moved || !are_places || theirs.ms.abs_diff(here.ms) <= APART {
             return None;
         }
@@ -645,7 +653,7 @@ impl Shelf {
             Noted::Apart => {
                 let is_new = item.apart.is_none();
                 let was = item.place.unwrap_or(Position { ms: 0, taken_at: 0 });
-                item.apart.get_or_insert(Apart { was, here: was });
+                item.apart.get_or_insert(Apart { was, here: was, missed: false });
                 is_new
             }
             Noted::Speed(_) => false,
@@ -656,15 +664,21 @@ impl Shelf {
     /// place that does not count is kept, to be offered.
     pub(super) async fn looks_elsewhere(&self, me: &Auralis) {
         let apart = self.with(me, |list, _| {
-            let apart = list.items.iter().filter(|item| item.apart.is_some());
+            let apart = list.items.iter().filter(|item| item.apart.is_some_and(|apart| apart.is_heard()));
             apart.map(|item| (item.folder.clone(), item.media.clone())).collect::<Vec<_>>()
         });
         for (folder, media) in apart.unwrap_or_default() {
             let theirs = match tokio::time::timeout(PLACE_TAKES, ask(me, &media)).await {
                 Ok(Ok(answer)) => Position::deserialize(&answer["place"]).ok(),
-                Ok(Err(Stop::Away)) => return,
-                // What was heard waits no longer for this.
-                Ok(Err(_)) | Err(_) => None,
+                Ok(Err(Stop::Away)) | Err(_) => {
+                    // What was heard waits no longer for this. It is asked again unless the server takes that now.
+                    let _ = self.with(me, |list, _| {
+                        let apart = list.items.iter_mut().filter_map(|item| item.apart.as_mut());
+                        apart.filter(|apart| apart.is_heard()).for_each(|apart| apart.missed = true);
+                    });
+                    return;
+                }
+                Ok(Err(_)) => None,
             };
             self.change(me, &folder, |item| {
                 let Some(apart) = item.apart.take() else { return false };
@@ -673,6 +687,20 @@ impl Shelf {
             });
             self.tell(me, true);
         }
+    }
+
+    /// The server took what was heard here. Where it did not say of another place before, it now has this device's own.
+    pub(super) fn has_told(&self, me: &Auralis) {
+        let _ = self.with(me, |list, _| {
+            let mut changed = false;
+            for item in list.items.iter_mut().filter(|item| item.apart.is_some_and(|apart| apart.missed)) {
+                item.apart = None;
+                changed = true;
+            }
+            if changed {
+                self.save(list);
+            }
+        });
     }
 
     /// Whole books and episodes on this device, for a car.
