@@ -186,14 +186,15 @@
   const toListen = (listen?: Listen) => playListen(it!.ref, listen);
   // A play has begun, maybe of another listen: that is the latest then, and the one before it is among the earlier ones.
   // It can be long after it was picked, when the server was away.
-  $: begins($snapshot?.active === 'spoken' ? $snapshot.begun : null);
-  let begun: number | null = null;
+  $: if ($snapshot) begins($snapshot.active === 'spoken' ? $snapshot.begun : null);
+  // Undefined until the first snapshot, whose play is one the list already knows.
+  let begun: number | null | undefined;
   function begins(now: number | null) {
-    if (now !== null && begun !== null && now !== begun && it?.listens) {
+    if (now !== null && begun !== undefined && now !== begun && it?.listens) {
       clearTimeout(later);
       later = setTimeout(() => void load(key), 1500);
     }
-    begun = now ?? begun;
+    begun = now ?? begun ?? null;
   }
 
   function bookMenu(ev: MouseEvent) {
