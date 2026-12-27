@@ -28,7 +28,7 @@
 //   playlist:<id>            => that playlist's tracks               (leaves: track:<id>)
 //   track:<id>               => leaf, not browsable, resolved via resolve_leaf() to play it
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::auralis::car;
@@ -213,6 +213,28 @@ pub fn resolve_children(conn: &Connection, node_id: &str) -> rusqlite::Result<Ve
     Ok(vec![])
 }
 
+/// gives songs and albums the cover their album has on this device, unless they have one that can be shown =>
+/// the list of albums comes without, and auralis's songs name theirs by an address only the page knows
+pub fn with_covers(conn: &Connection, mut nodes: Vec<BrowseNode>) -> Vec<BrowseNode> {
+    let cover = |node: &BrowseNode| -> rusqlite::Result<Option<String>> {
+        let (kind, id) = node.id.split_once(':').unwrap_or_default();
+        let sql = match kind {
+            "album" => "SELECT art_path FROM albums WHERE id = ?1",
+            "track" => "SELECT a.art_path FROM tracks t JOIN albums a ON a.id = t.album_id WHERE t.id = ?1",
+            _ => return Ok(None),
+        };
+        conn.prepare_cached(sql)?.query_row([id], |row| row.get(0)).optional().map(Option::flatten)
+    };
+    let shows = |art: &str| art.starts_with("http") || std::path::Path::new(art).exists();
+    for node in nodes.iter_mut().filter(|node| !node.art_path.as_deref().is_some_and(shows)) {
+        node.art_path = cover(node).unwrap_or_else(|e| {
+            tracing::warn!("[android_auto] no cover for {}: {e}", node.id);
+            None
+        });
+    }
+    nodes
+}
+
 /// which library chip a search is scoped to, matching the 4 chips in cat:library
 pub enum SearchScope {
     Tracks,
@@ -274,6 +296,31 @@ pub fn resolve_playback_context(conn: &Connection, track: &Track) -> rusqlite::R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn songs_and_albums_have_the_cover_of_the_album() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::schema::init_schema(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO albums (id, name, art_path) VALUES (1, 'One', '/covers/1.jpg'), (2, 'Two', NULL);
+             INSERT INTO tracks (id, path, title, content_hash, album_id) VALUES
+               (1, '/a', 'a', '1', 1), (2, '/b', 'b', '2', 2), (3, '/c', 'c', '3', NULL);",
+        )
+        .unwrap();
+        let node = |id: &str, art: Option<&str>| BrowseNode { art_path: art.map(Into::into), ..category(id, "x") };
+        let nodes = vec![
+            node("album:1", None),
+            node("track:1", Some("auralis-cover://jellyfin:one")),
+            node("track:1", Some("https://elsewhere/art")),
+            node("track:2", None),
+            node("track:3", Some("/gone.jpg")),
+            node("artist:album:1", None),
+        ];
+        let covers: Vec<_> = with_covers(&conn, nodes).into_iter().map(|node| node.art_path).collect();
+        let covers: Vec<_> = covers.iter().map(Option::as_deref).collect();
+        let one = Some("/covers/1.jpg");
+        assert_eq!(covers, [one, one, Some("https://elsewhere/art"), None, None, None]);
+    }
 
     #[test]
     fn podcasts_and_books_take_the_place_of_recents_which_moves_to_home() {

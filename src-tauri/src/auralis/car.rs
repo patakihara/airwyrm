@@ -17,8 +17,7 @@ use sha2::{Digest, Sha256};
 
 use super::files::{file_of, read_kept, write_private};
 use super::library::Ref;
-use super::{AURALIS, Auralis, Saved, outside, refusal};
-use crate::scanner::cover_storage;
+use super::{AURALIS, Auralis, outside, refusal};
 
 pub const CONTINUE: &str = "cat:home:continue";
 pub const PODCASTS: &str = "cat:podcasts";
@@ -138,22 +137,16 @@ pub(super) fn forget(who: &str) {
     }
 }
 
-/// Who is signed in, by the name their lists are kept under. A car may ask before anything of Auralis has started.
+/// Who is signed in, by the name their lists are kept under.
 pub(super) fn who() -> Option<String> {
-    let saved = match AURALIS.get() {
-        Some(me) => me.saved(),
-        None => serde_json::from_slice::<Saved>(&std::fs::read(dir()?.join("auralis.json")).ok()?).ok()?,
-    };
+    let saved = AURALIS.get()?.saved();
     saved.token?;
     Some(saved.person.or(saved.username).unwrap_or_default())
 }
 
 /// The app's own folder.
 fn dir() -> Option<PathBuf> {
-    match AURALIS.get() {
-        Some(me) => Some(me.file.parent()?.to_path_buf()),
-        None => Some(cover_storage::get_covers_directory().ok()?.parent()?.to_path_buf()),
-    }
+    Some(AURALIS.get()?.file.parent()?.to_path_buf())
 }
 
 /// Whether it is time to ask the server for `node`, which is then noted as done.

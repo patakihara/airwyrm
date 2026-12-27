@@ -1,6 +1,6 @@
 import { derived, get } from 'svelte/store';
 import { ownsControls, queueOwned } from '$lib/auralis/owner';
-import { skipsByTime } from '$lib/auralis/play';
+import { playItem, skipsByTime } from '$lib/auralis/play';
 import { activeBackend, currentTrack, isPlaying, togglePlay, nextTrack, previousTrack, currentTime, duration, shuffle, repeat, toggleShuffle, cycleRepeat, playTrackById, playbackSpeed } from '$lib/stores/player';
 import { nativeAudioStop } from '$lib/services/native-audio';
 import { catchUpReckoning } from '$lib/stores/player/reckoning';
@@ -49,6 +49,8 @@ declare global {
         // tapped in android auto's browse/search UI => mediaId is one of our
         // own "track:<id>" node ids from the android_auto rust interpreter
         __audionPlayTrackId?: (mediaId: string) => void;
+        /** Plays the book or episode a car named, which Auralis's queue does not take. */
+        __auralisPlayFromCar?: (id: string) => void;
     }
 }
 
@@ -135,6 +137,11 @@ export async function initAndroidNotification() {
             return;
         }
         playTrackById(parseInt(match[1], 10));
+    };
+
+    window.__auralisPlayFromCar = (id) => {
+        // An episode may come with its show, `<ref> of <ref>`, which only Auralis's queue has a use for.
+        void playItem(id.split(' of ')[0]).catch((e) => console.error('[Auralis] What the car chose did not play:', e));
     };
 
     unsubscribers.push(derived([skipsByTime, playbackSpeed, queueOwned], (now) => now).subscribe(([byTime, speed]) => {

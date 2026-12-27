@@ -1077,7 +1077,8 @@ pub fn run() {
                     tracing::info!("Library watcher started");
                 });
             }
-            auralis::start(app.handle());
+            auralis::start(app_dir.clone(), database.clone());
+            auralis::attach(app.handle().clone());
             app.manage(commands::listenbrainz::ListenBrainzState::new());
             {
                 let subsonic_state = commands::subsonic::SubsonicState::new();

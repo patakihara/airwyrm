@@ -738,13 +738,16 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
                     // fired when a track is tapped in auto's browse/search ui
                     // (not onPlay() => that's only for the transport play button)
+                    if (mediaId == null || AuralisPlayer.takes("play $mediaId")) return
+                    // a podcast or a book that auralis's queue does not play is the page's, see car.rs
+                    if (mediaId.startsWith("abs:")) {
+                        evaluateJs("window.__auralisPlayFromCar?.(${JSONObject.quote(mediaId)})")
+                        return
+                    }
                     // validate against our own "track:<id>" scheme before it ever reaches evaluateJs,
                     //  since this string becomes
                     // literal js source below
-                    if (mediaId == null || !mediaId.matches(Regex("^track:\\d+$"))) {
-                        return
-                    }
-                    if (!AuralisPlayer.takes("play $mediaId")) playTrack(mediaId)
+                    if (mediaId.matches(Regex("^track:\\d+$"))) playTrack(mediaId)
                 }
             })
 

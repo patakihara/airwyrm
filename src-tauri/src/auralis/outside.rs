@@ -8,7 +8,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::{Emitter, Manager, State};
+use tauri::{Manager, State};
 use tokio::sync::oneshot;
 
 use super::library::{COVER, TRACK, stream_url};
@@ -295,9 +295,22 @@ pub(super) struct Manner {
     pub(super) crossfade: u32,
 }
 
-impl Default for Manner {
-    fn default() -> Manner {
-        Manner { spoken: 1.0, music: 1.0, crossfade: 0 }
+/// How fast books and podcasts play, and how fast music does.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Speeds {
+    spoken: f32,
+    music: f32,
+}
+
+impl Default for Speeds {
+    fn default() -> Speeds {
+        Speeds { spoken: 1.0, music: 1.0 }
+    }
+}
+
+impl From<Speeds> for Manner {
+    fn from(Speeds { spoken, music }: Speeds) -> Manner {
+        Manner { spoken, music, crossfade: 0 }
     }
 }
 
@@ -321,7 +334,7 @@ pub(super) fn heard(event: &AudioEvent) -> Option<Event> {
 
 impl Here {
     pub(super) fn new(me: &'static Auralis) -> Here {
-        let db = me.app.state::<Database>().open_secondary_connection();
+        let db = me.db.open_secondary_connection();
         if let Err(e) = &db {
             tracing::error!("[AURALIS] the queue finds no files on this device: {e}");
         }
@@ -346,7 +359,7 @@ impl Here {
     }
 
     fn tell_engine(&self, command: AudioCommand) {
-        if let Some(engine) = self.me.app.try_state::<PlaybackStateSync>() {
+        if let Some(engine) = self.me.engine() {
             let _ = engine.send(command);
         }
     }
@@ -354,7 +367,7 @@ impl Here {
     /// Has the audio cache keep a stream that is about to be opened, and notes that a file of it is in use.
     fn use_cache(&mut self, sound: &Sound) {
         let Some(Cached { url, id }) = self.cached.remove(&sound.path) else { return };
-        let app = self.me.app.clone();
+        let Some(app) = self.me.app.get().cloned() else { return };
         briefly(move || {
             let (db, sync) = (app.state::<Database>(), app.try_state::<SyncState>());
             if let Some(sync) = sync {
@@ -447,7 +460,7 @@ impl Outside for Here {
         if let Effect::Play { sound, .. } | Effect::Load(sound) = &effect {
             self.use_cache(sound);
         }
-        let Some(engine) = self.me.app.try_state::<PlaybackStateSync>() else { return };
+        let Some(engine) = self.me.engine() else { return };
         let plays = matches!(effect, Effect::Play { .. } | Effect::Resume);
         if let Effect::Play { sound, .. } = &effect {
             let is_spoken = sound.part.is_some();
@@ -467,8 +480,7 @@ impl Outside for Here {
 
     fn settle(&mut self) -> bool {
         let (say, settled) = crossbeam::channel::bounded(1);
-        let engine = self.me.app.try_state::<PlaybackStateSync>();
-        let sent = engine.is_some_and(|engine| engine.send(AudioCommand::Settle(say)).is_ok());
+        let sent = self.me.engine().is_some_and(|engine| engine.send(AudioCommand::Settle(say)).is_ok());
         sent && settled.recv_timeout(ENGINE_ANSWERS).unwrap_or(false)
     }
 
@@ -486,7 +498,7 @@ impl Outside for Here {
     }
 
     fn show(&self, shown: Option<Box<Snapshot>>) {
-        let _ = self.me.app.emit("auralis-queue", shown);
+        self.me.emit("auralis-queue", shown);
     }
 
     fn sign(&mut self, sign: Option<Sign>) {
@@ -509,15 +521,23 @@ impl Outside for Here {
     }
 
     fn took_back(&self) {
-        let _ = self.me.app.emit("auralis-queue-taken", ());
+        self.me.emit("auralis-queue-taken", ());
     }
 
     fn broke(&self) {
-        let _ = self.me.app.emit("auralis-queue-broke", ());
+        self.me.emit("auralis-queue-broke", ());
     }
 
     fn give_up(&self, tap: Tap) {
-        let _ = self.me.app.emit("auralis-queue-gives-up", tap);
+        if self.me.app.get().is_some() {
+            return self.me.emit("auralis-queue-gives-up", tap);
+        }
+        // A car's, without the page: Audion's queue has the song if this phone does.
+        let Tap::PlayList { songs, from, .. } = tap else { return };
+        let track = songs.get(from).zip(self.db.as_ref()).map(|(song, db)| tracks_of(db, &[song.media.key()]));
+        if let Some(Ok([track, ..])) = track.as_ref().map(|found| found.as_deref()) {
+            self.play_as_own(track.id);
+        }
     }
 
     fn heard(&self, play: Play, over: bool) {
@@ -584,8 +604,15 @@ pub fn auralis_queue_loudness(loudness: Loudness) -> Result<(), String> {
 /// How fast books and podcasts play, and how fast music does.
 #[tauri::command]
 pub fn auralis_queue_speeds(spoken: f32, music: f32) -> Result<(), String> {
-    let mut manner = auralis()?.manner.lock().unwrap();
-    *manner = Manner { spoken, music, ..*manner };
+    let me = auralis()?;
+    {
+        let mut manner = me.manner.lock().unwrap();
+        *manner = Manner { spoken, music, ..*manner };
+    }
+    let speeds = Speeds { spoken, music };
+    if me.saved().speeds != speeds {
+        me.update(|s| s.speeds = speeds);
+    }
     Ok(())
 }
 

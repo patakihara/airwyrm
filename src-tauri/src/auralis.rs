@@ -21,7 +21,9 @@ use reqwest::{Client, Method};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
+#[cfg(not(target_os = "android"))]
+use tauri::Manager;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
@@ -48,6 +50,9 @@ use log::SESSION;
 use plays::Listens;
 use queue::Event;
 use shell::Message;
+
+use crate::audio::PlaybackStateSync;
+use crate::db::Database;
 
 /// The server a build signs in to unless another is typed in, given at build time.
 const DEFAULT_SERVER: Option<&str> = option_env!("AURALIS_SERVER");
@@ -79,6 +84,8 @@ struct Saved {
     lacks_queue: bool,
     /// Whether the person has Autoplay on for music, as the server last said it. None until it has.
     autoplays: Option<bool>,
+    /// The page's, for when something plays without it.
+    speeds: outside::Speeds,
 }
 
 impl Saved {
@@ -111,7 +118,9 @@ struct Pending {
 }
 
 pub(crate) struct Auralis {
-    app: AppHandle,
+    /// None until the page is opened: a car starts the rest without it.
+    app: OnceLock<AppHandle>,
+    db: Database,
     file: PathBuf,
     saved: Mutex<Saved>,
     api: Client,
@@ -188,10 +197,24 @@ impl Auralis {
         let _ = self.queue.send(message);
     }
 
+    /// Tells the page, if there is one.
+    fn emit<T: Serialize + Clone>(&self, name: &str, what: T) {
+        if let Some(app) = self.app.get() {
+            let _ = app.emit(name, what);
+        }
+    }
+
+    fn engine(&self) -> Option<PlaybackStateSync> {
+        #[cfg(target_os = "android")]
+        return crate::android_auto::jni_bridge::get_playback_and_player().map(|(engine, _)| engine);
+        #[cfg(not(target_os = "android"))]
+        self.app.get()?.try_state::<PlaybackStateSync>().map(|engine| engine.inner().clone())
+    }
+
     fn tell_status(&self) {
         // First, so that a tap of a page that now has Auralis's queue comes after it.
         self.tell_queue(Message::Look);
-        let _ = self.app.emit("auralis-status", self.status());
+        self.emit("auralis-status", self.status());
         // Podcasts and books are there only for who is signed in.
         car::tell_changed("root");
     }
@@ -350,13 +373,12 @@ fn server_origin(typed: &str) -> Result<String, String> {
     Ok(url.origin().ascii_serialization())
 }
 
-/// Starts everything here. Called once, while the app is set up.
-pub fn start(app: &AppHandle) {
-    let Ok(dir) = app.path().app_data_dir() else {
-        tracing::error!("[AURALIS] no app data folder");
+/// Starts everything here, with the app's own folder. On Android that is before there is a page, which a car does not
+/// open. Only the first call counts.
+pub fn start(dir: PathBuf, db: Database) {
+    if AURALIS.get().is_some() {
         return;
-    };
-    let _ = std::fs::create_dir_all(&dir);
+    }
     let file = dir.join("auralis.json");
     let mut saved: Saved = std::fs::read(&file)
         .ok()
@@ -384,16 +406,16 @@ pub fn start(app: &AppHandle) {
     let (jobs, queue) = mpsc::unbounded_channel();
     let (plays, told) = mpsc::unbounded_channel();
     let way = shell::way();
-    let own_plays = own_queue_plays();
     let started = AURALIS.set(Auralis {
         queue: way.0.clone(),
-        // Audion's player is not to start anything before this one has looked. What it plays already is left alone.
-        queue_plays: RwLock::new(saved.owns_queue() && !own_plays),
+        // Audion's player is not to start anything before this one has looked.
+        queue_plays: RwLock::new(saved.owns_queue()),
         loudness: Mutex::default(),
         desk: remote::Desk::default(),
-        manner: Mutex::default(),
+        manner: Mutex::new(saved.speeds.into()),
         plays_spoken: AtomicBool::new(false),
-        app: app.clone(),
+        app: OnceLock::new(),
+        db,
         file,
         saved: Mutex::new(saved),
         api: client().timeout(Duration::from_secs(40)).build().expect("an HTTP client"),
@@ -410,19 +432,16 @@ pub fn start(app: &AppHandle) {
     tauri::async_runtime::spawn(serve(me, listener));
     tauri::async_runtime::spawn(report(me, queue));
     tauri::async_runtime::spawn(plays::keep(me, told, dir.clone()));
-    let (player, talk) = shell::new(outside::Here::new(me), dir, way, own_plays);
+    let (player, talk) = shell::new(outside::Here::new(me), dir, way);
     std::thread::spawn(move || player.run());
     tauri::async_runtime::spawn(talk.run(me));
 }
 
-/// Whether the engine has a song of Audion's own queue already, as when a car started one before the app was opened. One
-/// that does not answer is at work on it.
-fn own_queue_plays() -> bool {
-    #[cfg(target_os = "android")]
-    let engine = crate::android_auto::jni_bridge::get_playback_and_player().map(|(engine, _)| engine);
-    #[cfg(not(target_os = "android"))]
-    let engine: Option<crate::audio::PlaybackStateSync> = None;
-    engine.is_some_and(|engine| engine.place().map_or(true, |place| place.is_some()))
+/// The page is there, to be told what happens.
+pub fn attach(app: AppHandle) {
+    if let Some(me) = AURALIS.get() {
+        let _ = me.app.set(app);
+    }
 }
 
 // ── Signing in ──────────────────────────────────────────────────────────────
@@ -448,7 +467,7 @@ pub fn finish_sign_in(url: &str) {
         match exchange(me, pending, code).await {
             Ok(()) => me.tell_status(),
             Err(e) => {
-                let _ = me.app.emit("auralis-sign-in-failed", e);
+                me.emit("auralis-sign-in-failed", e);
             }
         }
     });
@@ -752,8 +771,7 @@ impl Tracker {
 impl Auralis {
     /// Whether the engine is there to be told.
     fn set_volume(&self, volume: f32) -> bool {
-        let engine = self.app.try_state::<crate::audio::PlaybackStateSync>();
-        engine.is_some_and(|engine| engine.send(crate::audio::worker::AudioCommand::SetVolume(volume)).is_ok())
+        self.engine().is_some_and(|engine| engine.send(crate::audio::worker::AudioCommand::SetVolume(volume)).is_ok())
     }
 
     fn learns(&self) -> bool {
@@ -847,7 +865,7 @@ fn action(name: &str) -> bool {
         "unduck" => me.desk.unducks() && me.set_volume(volume),
         name => {
             let Some(press) = remote::Press::read(name) else { return false };
-            let takes = me.desk.takes(press, queue_plays(), me.saved.lock().unwrap().owns_queue());
+            let takes = me.desk.takes(&press, queue_plays(), me.saved.lock().unwrap().owns_queue());
             if takes {
                 me.tell_queue(Message::Press(press));
             }
