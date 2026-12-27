@@ -93,8 +93,9 @@ pub trait Outside: World + Send + 'static {
     fn took_back(&self);
     /// Tells the page that this queue broke and let go of the engine, so that Audion's goes on with what plays.
     fn broke(&self);
-    /// Has the page do this tap without this queue, which has no session and no server to get one from.
-    fn give_up(&self, tap: Tap);
+    /// Has the page do this tap without this queue, which has no session and no server to get one from. Without a page,
+    /// answers with the library's song that Audion's queue can play instead.
+    fn give_up(&self, tap: Tap) -> Option<i64>;
     /// Whoever is signed in hears this song, or it is over.
     fn heard(&self, play: Play, over: bool);
 }
@@ -689,8 +690,10 @@ impl<O: Outside> Shell<O> {
         let chosen = std::mem::take(&mut self.early).into_iter().map(|(_, tap)| tap).rfind(|tap| {
             matches!(tap, Tap::PlayList { .. } | Tap::PlayNow { .. } | Tap::PlayItem { .. })
         });
-        if let Some(tap) = chosen {
-            self.outside.give_up(tap);
+        if let Some(track) = chosen.and_then(|tap| self.outside.give_up(tap)) {
+            // Or what is pressed next would still come here.
+            self.set_aside(true);
+            self.outside.play_as_own(track);
         }
     }
 
@@ -1139,6 +1142,8 @@ mod tests {
         faults: usize,
         /// The taps the page was given for Audion's queue.
         given: Vec<Tap>,
+        /// Without a page, the library's song that Audion's queue plays instead.
+        instead: Option<i64>,
         /// What the engine says before it answers that nothing follows, and whether it is changing to the next song.
         says: Vec<Event>,
         changes: bool,
@@ -1266,8 +1271,10 @@ mod tests {
         fn broke(&self) {
             self.does("broke".into());
         }
-        fn give_up(&self, tap: Tap) {
-            self.0.lock().unwrap().given.push(tap);
+        fn give_up(&self, tap: Tap) -> Option<i64> {
+            let mut state = self.0.lock().unwrap();
+            state.given.push(tap);
+            state.instead
         }
     }
 
@@ -2393,6 +2400,21 @@ mod tests {
         bench.app.is(false, None);
         bench.looks();
         assert_eq!(bench.presses("play track:9"), ["audion plays 9"]);
+    }
+
+    #[test]
+    fn a_song_tapped_in_a_car_with_no_session_and_no_server_is_audion_s_to_play_and_to_pause() {
+        let mut bench = Bench::new(&Folder::new());
+        {
+            let mut state = bench.app.0.lock().unwrap();
+            (state.album, state.instead) = (["x", "y", "z"].map(listed).to_vec(), Some(1));
+        }
+        bench.asks(&away());
+        bench.hears_the_server();
+        let done = bench.presses("play track:1");
+        assert_eq!(done[done.len() - 2..], ["not ours", "audion plays 1"]);
+        assert!(!bench.app.0.lock().unwrap().here);
+        assert_eq!(bench.presses("pause"), [""; 0]);
     }
 
     #[test]

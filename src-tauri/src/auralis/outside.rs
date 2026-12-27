@@ -528,16 +528,15 @@ impl Outside for Here {
         self.me.emit("auralis-queue-broke", ());
     }
 
-    fn give_up(&self, tap: Tap) {
+    fn give_up(&self, tap: Tap) -> Option<i64> {
         if self.me.app.get().is_some() {
-            return self.me.emit("auralis-queue-gives-up", tap);
+            self.me.emit("auralis-queue-gives-up", tap);
+            return None;
         }
         // A car's, without the page: Audion's queue has the song if this phone does.
-        let Tap::PlayList { songs, from, .. } = tap else { return };
-        let track = songs.get(from).zip(self.db.as_ref()).map(|(song, db)| tracks_of(db, &[song.media.key()]));
-        if let Some(Ok([track, ..])) = track.as_ref().map(|found| found.as_deref()) {
-            self.play_as_own(track.id);
-        }
+        let Tap::PlayList { songs, from, .. } = tap else { return None };
+        let found = tracks_of(self.db.as_ref()?, &[songs.get(from)?.media.key()]);
+        found.inspect_err(|e| tracing::warn!("[AURALIS] {e}")).ok()?.first().map(|track| track.id)
     }
 
     fn heard(&self, play: Play, over: bool) {
