@@ -1,6 +1,6 @@
 //! Books and podcasts in the player.
 
-use super::super::super::line::Chapter;
+use super::super::super::line::{Chapter, Skip, SkipKind};
 use super::*;
 
 /// A book of two files, 100 and 80 seconds long, and four chapters. The second one ends with the first file, and the
@@ -755,4 +755,94 @@ fn back_from_an_episode_goes_to_where_the_one_before_was_left() {
     bench.taps(Tap::Next);
     bench.hears("next", 1.0);
     assert_eq!(bench.taps(Tap::Back)[0], "play talk from 20");
+}
+
+// ── What it passes over ─────────────────────────────────────────────────────
+
+/// An episode of 600 seconds plays from `at`, with these parts to pass over.
+fn talks(at: f64, parts: &[(f64, f64)]) -> Bench {
+    let mut talk = Entry { start_at: at, ..episode("talk") };
+    talk.item.duration = Some(600.0);
+    for track in talk.tracks.iter_mut().flatten() {
+        track.duration = 600.0;
+    }
+    let media = talk.item.named.media.clone();
+    let mut session = with_spoken(session_of(None, vec![], vec![]), Some(talk), vec![]);
+    session.active = QueueType::Spoken;
+    let mut bench = begun(session);
+    bench.taps(Tap::Play);
+    bench.goes(at);
+    let skips = parts.iter().map(|&(start, end)| Skip { kind: SkipKind::Sponsor, start, end }).collect();
+    bench.does(Event::Skips { media, skips });
+    bench
+}
+
+impl Bench {
+    /// The engine plays the episode `at` this second.
+    fn goes(&mut self, at: f64) -> Vec<String> {
+        self.world.now += 4000;
+        self.does(Event::Position { path: address("talk"), at, listened: 1.0 })
+    }
+}
+
+#[test]
+fn a_part_is_passed_over_as_the_episode_comes_to_it_and_the_server_hears_the_place_after_it() {
+    let mut bench = talks(90.0, &[(100.0, 160.0), (300.0, 301.0)]);
+    assert_eq!(bench.goes(99.9), [""; 0]);
+    assert_eq!(bench.goes(100.1), ["seek 160"]);
+    assert_eq!((bench.at(), bench.notice()), (160.0, Some(Notice::Passed { what: SkipKind::Sponsor, seconds: 60.0, to: 160.0 })));
+    assert!(bench.told()[0].contains("at 160000"));
+    assert_eq!(bench.goes(161.0), [""; 0]);
+    // Not worth a jump.
+    assert_eq!(bench.goes(300.2), [""; 0]);
+}
+
+#[test]
+fn an_episode_that_begins_with_such_a_part_or_was_left_in_it_goes_on_after_it() {
+    let mut bench = talks(0.0, &[(0.0, 30.0)]);
+    assert_eq!(bench.goes(0.2), ["seek 30"]);
+    let mut bench = talks(20.0, &[(0.0, 30.0)]);
+    assert_eq!(bench.goes(20.2), ["seek 30"]);
+}
+
+#[test]
+fn whoever_goes_back_into_a_part_hears_it_and_from_before_it_or_ahead_it_is_passed_over() {
+    let mut bench = talks(90.0, &[(100.0, 160.0)]);
+    bench.goes(100.1);
+    bench.goes(165.0);
+    assert_eq!(bench.taps(Tap::Skip { by: -30.0 }), ["seek 135"]);
+    assert_eq!(bench.goes(135.0), [""; 0]);
+    assert_eq!(bench.taps(Tap::Skip { by: -15.0 }), ["seek 120"]);
+    assert_eq!(bench.goes(150.0), [""; 0]);
+    bench.goes(170.0);
+    assert_eq!(bench.taps(Tap::Seek { to: 100.5 }), ["seek 100.5"]);
+    assert_eq!(bench.goes(100.6), ["seek 160"]);
+    bench.goes(165.0);
+    bench.taps(Tap::Seek { to: 95.0 });
+    bench.goes(95.0);
+    assert_eq!(bench.taps(Tap::Skip { by: 15.0 }), ["seek 110"]);
+    assert_eq!(bench.goes(110.1), ["seek 160"]);
+}
+
+#[test]
+fn a_part_the_engine_does_not_get_past_is_not_tried_again_and_the_last_one_ends_the_episode() {
+    let mut bench = talks(90.0, &[(100.0, 160.0), (590.0, 600.0)]);
+    bench.goes(100.1);
+    assert_eq!(bench.goes(150.0), [""; 0]);
+    bench.goes(170.0);
+    assert_eq!(bench.goes(590.1), ["seek 599"]);
+    assert_eq!(bench.goes(599.1), [""; 0]);
+    bench.does(Event::Finished);
+    assert_eq!(bench.state(), (false, false));
+}
+
+#[test]
+fn nothing_is_passed_over_while_paused_or_in_another_episode() {
+    let mut bench = talks(90.0, &[(100.0, 160.0)]);
+    bench.taps(Tap::Pause);
+    assert_eq!(bench.does(Event::Position { path: address("talk"), at: 110.0, listened: 0.0 }), [""; 0]);
+    let mut bench = talks(90.0, &[(100.0, 160.0)]);
+    let skips = vec![Skip { kind: SkipKind::Sponsor, start: 100.0, end: 200.0 }];
+    bench.does(Event::Skips { media: episode("other").item.named.media, skips });
+    assert_eq!(bench.goes(110.0), [""; 0]);
 }

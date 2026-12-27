@@ -71,7 +71,9 @@ export type Notice =
     /** Auralis could not be asked for what is to play, or has it no more. */
     | { kind: 'unreached' | 'gone' }
     /** A book or an episode that cannot play on, `forGood` when it never will here. */
-    | { kind: 'halted'; title: string; forGood: boolean };
+    | { kind: 'halted'; title: string; forGood: boolean }
+    /** Part of a YouTube episode was passed over, up to the second `to`. */
+    | { kind: 'passed'; what: 'sponsor' | 'selfpromo' | 'reminder'; seconds: number; to: number };
 
 /** A whole book or episode. */
 export interface Whole {

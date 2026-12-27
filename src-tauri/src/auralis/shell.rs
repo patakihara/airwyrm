@@ -28,7 +28,7 @@ use serde_json::json;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::files::{file_of, read_kept, write_private};
-use super::line::{Media, Of, OfKind, Session, Whole};
+use super::line::{Media, Of, OfKind, Session, Skip, Whole};
 use super::log::{self, Log, Next, SESSION};
 use super::plays::{Listens, Play};
 use super::queue::{Adopted, Effect, Event, Handed, Kept, Page, Planned, Player, Snapshot, Song, Tap, World};
@@ -51,6 +51,10 @@ const LONGEST_REST: Duration = Duration::from_secs(60);
 const CHANGE_TAKES: Duration = Duration::from_secs(6);
 /// How long the server may take for an answer before the player goes on as if it were away. The answer still counts.
 const SLOW: Duration = Duration::from_secs(15);
+/// How long the server may take to say what to pass over in an episode, how often it is asked, and the wait between.
+const SKIPS_TAKE: Duration = Duration::from_secs(10);
+const SKIPS_TRIES: u32 = 3;
+const SKIPS_REST: Duration = Duration::from_secs(30);
 /// How soon the page is to have its queue ready.
 const PAGE_TAKES: Duration = Duration::from_secs(10);
 
@@ -242,6 +246,8 @@ pub struct Talk {
     reads: bool,
     finds: bool,
     plan: Option<Media>,
+    /// The episode to ask for what to pass over in it, when, and how often it was asked for.
+    skips: Option<(Media, Instant, u32)>,
     read: Option<Instant>,
     /// The server is left alone until then.
     rests: Option<Instant>,
@@ -305,6 +311,7 @@ pub fn new<O: Outside>(
         reads: false,
         finds: false,
         plan: None,
+        skips: None,
         read: None,
         rests: None,
         tries: 0,
@@ -919,7 +926,7 @@ impl Talk {
                 self.finds = true;
             }
             Word::Logged => {}
-            Word::Plan(media) => self.plan = Some(media),
+            Word::Plan(media) => (self.plan, self.skips) = (Some(media), None),
             Word::Read { after } => self.read = Some(Instant::now() + after),
             Word::Online => self.tries_anew(),
             Word::Reached if self.rests.is_some() => self.tries_anew(),
@@ -936,7 +943,7 @@ impl Talk {
     }
 
     fn close(&mut self) {
-        (self.to, self.finds, self.plan, self.read) = (None, false, None, None);
+        (self.to, self.finds, self.plan, self.skips, self.read) = (None, false, None, None, None);
         self.answered();
     }
 
@@ -955,7 +962,8 @@ impl Talk {
         let at = if self.finds || self.logged() || reads && self.plan.is_some() {
             Some(Instant::now())
         } else {
-            self.read.filter(|_| reads)
+            let skips = self.skips.as_ref().map(|(_, at, _)| *at);
+            self.read.into_iter().chain(skips).min().filter(|_| reads)
         };
         at.map(|at| self.rests.map_or(at, |rests| at.max(rests)))
     }
@@ -981,6 +989,8 @@ impl Talk {
             self.send(server).await;
         } else if let Some(media) = self.plan.clone() {
             self.plan(media, server).await;
+        } else if self.skips.as_ref().is_some_and(|(_, at, _)| self.read.is_none_or(|read| *at < read)) {
+            self.find_skips(server).await;
         } else {
             self.read(server).await;
         }
@@ -1011,6 +1021,7 @@ impl Talk {
         let asked = server.ask(Method::POST, "/api/play", Some(json!({ "ref": media })));
         let plan = match self.patiently(asked).await {
             Ok((200, plan)) => {
+                self.skips = (plan["meta"]["youtube"] == true).then(|| (media.clone(), Instant::now(), 0));
                 Whole::read(media.clone(), &plan).map_or(Planned::Refused, |whole| Planned::Whole(Box::new(whole)))
             }
             Ok((400 | 403 | 404 | 422, body)) if body["error"].is_string() => Planned::Refused,
@@ -1018,6 +1029,23 @@ impl Talk {
         };
         self.plan = None;
         let _ = self.say.send(Message::Answered { visit, event: Event::Planned { media, plan } });
+    }
+
+    /// An episode plays whole until this is known, so nothing waits for it, and that it cannot be had says nothing of
+    /// the server.
+    async fn find_skips(&mut self, server: &impl Listens) {
+        let Some(((visit, _), (media, _, tries))) = self.to.clone().zip(self.skips.take()) else { return };
+        let path = format!("/api/skips/{}", media.key());
+        match tokio::time::timeout(SKIPS_TAKE, server.ask(Method::GET, &path, None)).await {
+            Ok(Ok((200, answer))) => {
+                let skips = Vec::<Skip>::deserialize(&answer["skips"]).unwrap_or_default();
+                let _ = self.say.send(Message::Answered { visit, event: Event::Skips { media, skips } });
+            }
+            // An older server has none to say.
+            Ok(Ok((404, _))) => {}
+            _ if tries + 1 < SKIPS_TRIES => self.skips = Some((media, Instant::now() + SKIPS_REST, tries + 1)),
+            _ => tracing::warn!("[AURALIS] what to pass over could not be asked"),
+        }
     }
 
     /// Waits for what was `asked`. The player hears of it when that takes long.
@@ -1449,6 +1477,8 @@ mod tests {
         instead: Option<(u16, Value)>,
         asked: Mutex<Vec<String>>,
         got: Mutex<Vec<Command>>,
+        /// What there is to pass over in each episode, which is a YouTube channel's then.
+        skips: Option<(u16, Value)>,
         /// Done while it works out an answer.
         meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         /// Whether the next question is never answered.
@@ -1464,6 +1494,7 @@ mod tests {
                 instead: None,
                 asked: Mutex::default(),
                 got: Mutex::default(),
+                skips: None,
                 meanwhile: Mutex::default(),
                 is_stuck: Mutex::default(),
             }
@@ -1485,10 +1516,13 @@ mod tests {
                 return Ok(instead.clone());
             }
             let session = self.session.lock().unwrap().clone();
+            if let Some(skips) = self.skips.as_ref().filter(|_| path.starts_with("/api/skips/")) {
+                return Ok(skips.clone());
+            }
             let Some(body) = body else { return Ok((200, session)) };
             if path == "/api/play" {
                 let track = json!({ "url": "/api/media/x", "mime": "audio/mpeg", "duration": 90, "offset": 0 });
-                return Ok((200, json!({ "ref": body["ref"], "meta": { "title": "tale" }, "tracks": [track], "chapters": [] })));
+                return Ok((200, json!({ "ref": body["ref"], "meta": { "title": "tale", "youtube": self.skips.is_some() }, "tracks": [track], "chapters": [] })));
             }
             if body["person"] != session["person"] {
                 return Ok((409, json!({ "error": "conflict" })));
@@ -2287,6 +2321,35 @@ mod tests {
         assert_eq!(whole.unwrap().length, 90.0);
         bench.asks(&server);
         assert!(!server.asked().contains(&"POST /api/play".to_string()));
+    }
+
+    #[test]
+    fn what_to_pass_over_in_an_episode_is_asked_once_it_is_planned_and_again_only_when_that_failed() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        let part = json!({ "kind": "selfpromo", "start": 40, "end": 60 });
+        let mut server = Fake { skips: Some((502, json!({ "error": "upstream" }))), ..Fake::new() };
+        *server.session.lock().unwrap() = serde_json::to_value(with_tale()).unwrap();
+        bench.taps(chooses("tale"));
+        bench.asks(&server);
+        bench.hears_the_server();
+        bench.hears("tale@0", 31.0);
+        bench.asks(&server);
+        server.asked();
+        let asks = format!("GET /api/skips/{}", listed("tale").media.key());
+        bench.asks(&server);
+        assert_eq!(server.asked(), [asks.clone()]);
+        assert!(bench.talk.rests.is_none());
+        let (_, again, tries) = bench.talk.skips.as_mut().unwrap();
+        assert!(*again > Instant::now() && *tries == 1);
+        *again = Instant::now();
+        server.skips = Some((200, json!({ "skips": [part] })));
+        bench.asks(&server);
+        assert_eq!(server.asked(), [asks]);
+        bench.hears_the_server();
+        assert!(bench.talk.skips.is_none());
+        bench.app.done();
+        assert_eq!(bench.hears("tale@0", 41.0), ["seek 60"]);
     }
 
     #[test]

@@ -543,8 +543,12 @@ function say({ notice, stopsAfterThis, playing }: Snapshot, before: Snapshot | n
     else if (notice.kind === 'gone') addToast('Auralis no longer has that', 'error');
     else if (notice.kind === 'halted') {
         addToast(`Can’t play “${notice.title}”${notice.forGood ? '' : ' right now'}. Your place is kept.`, 'error');
+    } else if (notice.kind === 'passed' && before) {
+        addToast(`Skipped ${PASSED[notice.what]} (${notice.seconds} s)`);
     }
 }
+
+const PASSED = { sponsor: 'a sponsor', selfpromo: 'self-promotion', reminder: 'a reminder to subscribe' };
 
 // ── What Audion does with each song heard ───────────────────────────────────
 

@@ -17,11 +17,12 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::line::{Added, Both, Chapter, Command, Entry, Group, How, Item, Late, Media, More, Named, Of, OfKind};
-use super::line::{Origin, OriginKind, Played, Position, QueueType, Repeat, Session, Style, Told, Track, Whole};
+use super::line::{Origin, OriginKind, Played, Position, QueueType, Repeat, Session, Skip, SkipKind, Style, Told, Track};
+use super::line::Whole;
 use super::plays::Play;
 use super::remote::Sign;
 use super::rules::{self, Block, Kind, List, Luck, Start};
-use spoken::Record;
+use spoken::{Record, Skips};
 pub use spoken::Part;
 
 /// As many songs of a list as are held here, and as one `add` takes. Of an album or a playlist on Auralis the server
@@ -230,6 +231,8 @@ pub enum Event {
     Unreached,
     /// What came of a `Plan`.
     Planned { media: Media, plan: Planned },
+    /// What to pass over in this episode, as a `Plan` of it finds out too.
+    Skips { media: Media, skips: Vec<Skip> },
     /// The time a `Wake` asked for has passed.
     Woken { turn: u64 },
     /// Audion's queue does not come to play after all, and this one goes on.
@@ -406,6 +409,8 @@ pub enum Notice {
     Gone,
     /// This book or episode cannot play on, `for_good` when it never will here. Its place is kept.
     Halted { title: String, for_good: bool },
+    /// So many seconds of this episode were passed over, up to the second `to`.
+    Passed { what: SkipKind, seconds: f64, to: f64 },
 }
 
 /// What is kept of the player on the disk, for the app's next start.
@@ -567,6 +572,8 @@ pub struct Player {
     /// The book or episode last planned, and its record.
     whole: Option<Whole>,
     record: Option<Record>,
+    /// What to pass over in the episode last asked for.
+    skips: Option<Skips>,
     /// How often the session was read again for its picks since it changed.
     looks: u32,
     notice: Option<Notice>,
@@ -882,6 +889,7 @@ impl Player {
                 return vec![];
             }
             Event::Planned { media, plan } => self.is_planned(media, plan),
+            Event::Skips { media, skips } => self.has_skips(media, skips),
             Event::Kept => self.goes_on(world),
             Event::LetGo { sounds, clear } => self.let_go(sounds, clear, world),
             Event::Overheard { song, path, at, listened, playing } => {
@@ -1583,7 +1591,8 @@ impl Player {
         if ends {
             self.chapter_ends(world);
         }
-        opens || ends || repeats
+        let passes = listened > 0.0 && !self.lent && self.passes_over(world);
+        opens || ends || repeats || passes
     }
 
     fn broke_off(&mut self, path: &str, at: f64, speed: f64) {

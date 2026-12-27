@@ -332,6 +332,15 @@ describe('what the player shows, in Audion’s stores', () => {
         expect(spies.addToast).toHaveBeenCalledExactlyOnceWith(text, 'error');
     });
 
+    it('says what was passed over, and not when the page has only just begun', async () => {
+        const notice = { kind: 'passed', what: 'sponsor', seconds: 45, to: 90 } as const;
+        await told(null);
+        await told(reading({ notice }));
+        expect(spies.addToast).not.toHaveBeenCalled();
+        await told(reading({ notice: { ...notice, to: 300 } }));
+        expect(spies.addToast).toHaveBeenCalledExactlyOnceWith('Skipped a sponsor (45 s)');
+    });
+
     it('is nothing once there is no session', async () => {
         await told(null);
         expect([titles(), get(player.currentTrack), get(player.isPlaying)]).toEqual([[], null, false]);
