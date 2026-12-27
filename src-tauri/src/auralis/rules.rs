@@ -297,6 +297,12 @@ impl Queue {
         Some(item)
     }
 
+    /// Whether it plays a mix's turn, which came by itself: nothing of its book is behind it.
+    fn is_on_turn(&self) -> bool {
+        let is_mix = self.going.as_ref().is_some_and(|going| going.kind == OriginKind::Playlist);
+        is_mix && self.current.as_ref().is_some_and(|item| item.group.is_none())
+    }
+
     /// Makes `item` current. Neither it nor the rest of what it came with waits any longer, so that nothing put next
     /// lines up behind it.
     fn start(&mut self, item: Item) {
@@ -1073,12 +1079,13 @@ pub fn went_back(session: &Session, mut chapters: Vec<Entry>, ms: u64, now: i64)
 
 /// The book that plays, all of whose chapters are `chapters`, gone on to the one with index `to`, at its start. A seek is
 /// no play: those passed over neither play nor count as passed over, and nothing put next or added moves. With nothing
-/// of the book queued any more, as after a Clear, what follows in it is queued again. A chapter that is queued keeps its
-/// id. None when no earlier chapter plays.
+/// of the book queued any more, as after a Clear, what follows in it is queued again, but in a mix's turn, which is the
+/// one chapter. A chapter that is queued keeps its id. None when no earlier chapter plays.
 pub fn went_on(session: &Session, chapters: Vec<Entry>, to: usize) -> Option<Session> {
     let left = session.queues.spoken.current.clone().filter(|_| session.active == QueueType::Spoken)?;
     let from = chapters.iter().position(|entry| entry.item.is_same(&left)).filter(|from| *from < to)?;
     let target = chapters.get(to)?;
+    let is_on_turn = session.queues.spoken.is_on_turn();
     let mut turn = Turn::of(session);
     let style = turn.s.style;
     retire(&mut turn.s, QueueType::Spoken);
@@ -1094,7 +1101,7 @@ pub fn went_on(session: &Session, chapters: Vec<Entry>, to: usize) -> Option<Ses
     take_out(&mut turn.s, QueueType::Spoken, is_passed);
     let q = turn.q(QueueType::Spoken);
     q.start(on);
-    if !has_more {
+    if !has_more && !is_on_turn {
         let rest: Vec<Item> = chapters[to + 1..].iter().map(|entry| of_it(&entry.item)).collect();
         let rest = rest.into_iter().filter(|item| !is_queued(q, &left, item)).collect();
         put_rest(q, style, &left, rest);
