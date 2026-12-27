@@ -1178,11 +1178,25 @@ pub fn cleared(session: &Session, queue: QueueType) -> Session {
     turn.done()
 }
 
-/// What the spoken queue is on is played there.
-pub fn played_on(session: &Session) -> Session {
-    let mut to = session.clone();
-    to.queues.spoken.goes_on_again();
-    to
+/// What the spoken queue is on is played there. After a Clear the rest of its book, all of whose chapters are
+/// `chapters`, is queued again.
+pub fn played_on(session: &Session, mut chapters: Vec<Entry>) -> Session {
+    if !session.queues.spoken.cleared {
+        return session.clone();
+    }
+    let mut turn = Turn::of(session);
+    let style = turn.s.style;
+    let q = turn.q(QueueType::Spoken);
+    q.goes_on_again();
+    if let Some(on) = q.current.clone().filter(|on| on.named.chapter.is_some()) {
+        let at = chapters.iter().position(|entry| entry.item.is_same(&on));
+        let mut rest = at.map(|at| chapters.split_off(at + 1)).unwrap_or_default();
+        rest.retain(|entry| !is_queued(q, &on, &entry.item));
+        let of_it = |entry: &Entry| Item { group: on.group.clone(), ..entry.item.clone() };
+        put_rest(q, style, &on, rest.iter().map(of_it).collect());
+        turn.known.extend(rest.into_iter().map(|entry| (entry.id().to_string(), entry)));
+    }
+    turn.done()
 }
 
 fn take_out(s: &mut Session, queue: QueueType, gone: impl Fn(&Item) -> bool) {
@@ -1435,7 +1449,7 @@ fn played_alone(
     let index = at.or(on).unwrap_or(0);
     let (from, on_page, place) = (block.from.clone(), block.on_page, block.at);
     let played = if let Some(on) = on {
-        let there = played_on(&switched(session, QueueType::Spoken));
+        let there = played_on(&switched(session, QueueType::Spoken), entries.clone());
         let mut chapters = entries.clone();
         let sought = match index.cmp(&on) {
             Ordering::Less => {

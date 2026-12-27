@@ -449,10 +449,14 @@ impl Player {
     fn says_played(&mut self, media: Media, of: Option<Of>, at: f64, world: &mut dyn World) {
         self.say_position(!self.playing, world);
         let from = Some((at * 1000.0).round() as u64);
+        let id = world.new_id();
+        let whole = self.whole_of(&media).and_then(|whole| block_of(whole, &id));
+        let chapters = whole.into_iter().flat_map(|block| block.things).flat_map(|thing| thing.entries).collect();
         let refs = vec![Added { media, item_id: None }];
-        self.log(vec![Told::Add { refs, how: How::Now, start: None, from, of, shuffle: None }], world);
+        let told = Told::Add { refs, how: How::Now, start: None, from, of, shuffle: None };
+        self.log_as(vec![(id, told, None)], world);
         if let Some(session) = self.session.as_ref().filter(|session| session.queues.spoken.cleared) {
-            let to = rules::played_on(session);
+            let to = rules::played_on(session, chapters);
             self.hold(to);
         }
     }
