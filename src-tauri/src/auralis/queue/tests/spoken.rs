@@ -837,6 +837,54 @@ fn a_part_the_engine_does_not_get_past_is_not_tried_again_and_the_last_one_ends_
 }
 
 #[test]
+fn a_part_gone_back_into_plays_also_when_the_engine_is_slow_to_go_there() {
+    let mut bench = talks(90.0, &[(100.0, 160.0)]);
+    bench.goes(100.1);
+    bench.goes(165.0);
+    assert_eq!(bench.taps(Tap::Seek { to: 135.0 }), ["seek 135"]);
+    assert_eq!(bench.goes(165.1), [""; 0]);
+    assert_eq!(bench.goes(135.0), [""; 0]);
+    assert_eq!(bench.taps(Tap::Skip { by: 10.0 }), ["seek 145"]);
+    assert_eq!(bench.goes(145.0), [""; 0]);
+    // Once it was left it is passed over again.
+    bench.goes(170.0);
+    bench.taps(Tap::Seek { to: 90.0 });
+    bench.goes(90.0);
+    assert_eq!(bench.goes(100.1), ["seek 160"]);
+}
+
+/// The book plays from 35, in its first chapter, with a part to pass over from 38 to 50. The chapter ends at 40.
+fn reads_over_an_end(next: Vec<Entry>) -> Bench {
+    let mut bench = Bench::reads(0, 35.0, next);
+    let skips = vec![Skip { kind: SkipKind::Sponsor, start: 38.0, end: 50.0 }];
+    bench.does(Event::Skips { media: book().media, skips });
+    bench
+}
+
+#[test]
+fn a_part_that_goes_on_into_the_next_chapter_is_passed_over_whole() {
+    let mut bench = reads_over_an_end(vec![]);
+    assert_eq!(bench.is_in(38.1), ["seek 50"]);
+    assert_eq!((bench.now(), bench.at(), bench.state().0), ("two", 50.0, true));
+    assert_eq!(bench.notice(), Some(Notice::Passed { what: SkipKind::Sponsor, seconds: 12.0, to: 50.0 }));
+}
+
+#[test]
+fn a_part_over_the_end_of_a_chapter_does_not_jump_over_a_stop_there_or_what_was_put_next() {
+    let mut bench = reads_over_an_end(vec![]);
+    bench.taps(Tap::StopAfterThis { on: true });
+    bench.is_in(38.1);
+    assert_eq!((bench.now(), bench.at(), bench.state().0), ("two", 40.0, false));
+    // The rest of it is passed over once it plays on.
+    bench.taps(Tap::Play);
+    assert!(bench.is_in(40.1).contains(&"seek 50".to_string()));
+
+    let mut bench = reads_over_an_end(vec![episode("talk")]);
+    bench.is_in(38.1);
+    assert_eq!(bench.now(), "talk");
+}
+
+#[test]
 fn nothing_is_passed_over_while_paused_or_in_another_episode() {
     let mut bench = talks(90.0, &[(100.0, 160.0)]);
     bench.taps(Tap::Pause);
