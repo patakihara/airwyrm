@@ -21,7 +21,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Notify;
 
 use super::files::{file_of, read_kept, write_private};
-use super::line::{Media, Position, Skip, Speed, Track, Whole};
+use super::line::{Media, Position, Skip, Track, Whole};
 use super::queue::{Downloaded, Noted};
 use super::{Auralis, auralis, is_page, media_base, outside, shell};
 use crate::commands::metadata::{DownloadAudioInput, tag_audio};
