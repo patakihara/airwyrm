@@ -1,11 +1,14 @@
-//! What a stream has loaded. The reader of `stream-download` gives nothing any more once its download broke off, not
-//! even what is there. This has it still, so that the sound goes on as far as it was loaded.
+//! What a stream has loaded, and where it loads now. The reader of `stream-download` gives nothing any more once its
+//! download broke off, not even what is there. This has it still, so that the sound goes on as far as it was loaded.
+//! That reader also waits for a place the download has turned away from, until all before it is there. So what plays
+//! reads from here, and asks for a place itself (`HttpMediaSource::load`).
 
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 
 use stream_download::storage::temp::tempfile::{self, NamedTempFile};
 use stream_download::storage::StorageProvider;
@@ -15,22 +18,51 @@ use stream_download::storage::StorageProvider;
 struct Parts {
     ranges: Vec<Range<u64>>,
     file: Option<File>,
+    /// Where the next bytes go.
+    writing: u64,
 }
 
 #[derive(Clone, Default)]
-pub struct Loaded(Arc<Mutex<Parts>>);
+pub struct Loaded(Arc<(Mutex<Parts>, Condvar)>);
 
 impl Loaded {
     fn parts(&self) -> MutexGuard<'_, Parts> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn add(&self, new: Range<u64>) {
-        let ranges = &mut self.parts().ranges;
-        match ranges.iter_mut().find(|range| range.end == new.start) {
+        let mut parts = self.parts();
+        parts.writing = new.end;
+        match parts.ranges.iter_mut().find(|range| range.end == new.start) {
             Some(range) => range.end = new.end,
-            None => ranges.push(new),
+            None => parts.ranges.push(new),
         }
+        self.0.1.notify_all();
+    }
+
+    fn turn_to(&self, at: u64) {
+        self.parts().writing = at;
+        self.0.1.notify_all();
+    }
+
+    /// Where the next bytes loaded go.
+    pub fn writing(&self) -> u64 {
+        self.parts().writing
+    }
+
+    /// Where what is there from `at` on ends, which is `at` when nothing is.
+    pub fn end_from(&self, at: u64) -> u64 {
+        let parts = self.parts();
+        let mut end = at;
+        while let Some(further) = parts.ranges.iter().filter(|range| range.contains(&end)).map(|range| range.end).max() {
+            end = further;
+        }
+        end
+    }
+
+    /// Waits until more is there, or for `most`.
+    pub fn wait(&self, most: Duration) {
+        drop(self.0.1.wait_timeout(self.parts(), most));
     }
 
     /// Whether what comes at `at` is there, or the end of what is.
@@ -92,6 +124,7 @@ impl Write for Writer {
 impl Seek for Writer {
     fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
         self.at = self.file.seek(to)?;
+        self.loaded.turn_to(self.at);
         Ok(self.at)
     }
 }
@@ -101,7 +134,6 @@ mod tests {
     use super::super::stream_source::open_media_source;
     use super::*;
     use std::net::TcpListener;
-    use std::time::Duration;
 
     const WHOLE: usize = 1_000_000;
     const SENT: usize = 600_000;
@@ -154,5 +186,79 @@ mod tests {
         source.read_exact(&mut buffer[..10]).unwrap();
         assert_eq!(buffer[0], byte(5000));
         assert!(source.seek(SeekFrom::Start(SENT as u64 + 5000)).is_err());
+    }
+
+    const LONG: usize = 8_000_000;
+
+    /// Sends what is asked of a file, a megabyte a second.
+    fn slow() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/book.m4b", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut to in listener.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut asked = [0; 4096];
+                    let n = to.read(&mut asked).unwrap_or(0);
+                    let asked = String::from_utf8_lossy(&asked[..n]).to_ascii_lowercase();
+                    let range = asked.split("range: bytes=").nth(1).and_then(|rest| rest.lines().next()?.split_once('-'));
+                    let (from, end) = range.map_or((0, LONG), |(from, last)| {
+                        (from.trim().parse().unwrap(), last.trim().parse::<usize>().map_or(LONG, |last| last + 1))
+                    });
+                    let head = if range.is_some() {
+                        format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {from}-{}/{LONG}\r\n", end - 1)
+                    } else {
+                        "HTTP/1.1 200 OK\r\n".to_string()
+                    };
+                    let head = format!("{head}Content-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n", end - from);
+                    let _ = to.write_all(head.as_bytes());
+                    for part in (from..end).map(byte).collect::<Vec<_>>().chunks(20_000) {
+                        if to.write_all(part).is_err() {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                });
+            }
+        });
+        url
+    }
+
+    fn assert_reads(source: &mut dyn Read, at: usize, much: usize) {
+        let mut read = vec![0; much];
+        source.read_exact(&mut read).unwrap();
+        assert!(read.iter().enumerate().all(|(n, &b)| b == byte(at + n)), "other bytes than those at {at}");
+    }
+
+    /// A book whose chapter titles stand at the end of its file: they are read first, and then between its sound.
+    #[test]
+    fn what_is_at_the_end_of_a_file_is_there_before_the_whole_file_is() {
+        let began = std::time::Instant::now();
+        let mut source = open_media_source(&slow()).unwrap();
+        assert_reads(&mut source, 0, 100_000);
+        let titles = LONG - 1400;
+        source.seek(SeekFrom::Start(titles as u64)).unwrap();
+        assert_reads(&mut source, titles, 700);
+        source.seek(SeekFrom::Start(100_000)).unwrap();
+        assert_reads(&mut source, 100_000, 700_000);
+        assert!(began.elapsed() < Duration::from_secs(4), "it took {:?}", began.elapsed());
+    }
+
+    /// The same for a book gone on with halfway: its sound goes on from there, and is not loaded from its start.
+    #[test]
+    fn a_place_further_on_loads_on_after_what_is_at_the_end_was_read() {
+        let began = std::time::Instant::now();
+        let mut source = open_media_source(&slow()).unwrap();
+        assert_reads(&mut source, 0, 1000);
+        let (place, titles) = (LONG * 3 / 4, LONG - 1400);
+        source.seek(SeekFrom::Start(place as u64)).unwrap();
+        assert_reads(&mut source, place, 1000);
+        source.seek(SeekFrom::Start(titles as u64)).unwrap();
+        assert_reads(&mut source, titles, 700);
+        source.seek(SeekFrom::Start(place as u64 + 1000)).unwrap();
+        assert_reads(&mut source, place + 1000, 1_000_000);
+        assert!(began.elapsed() < Duration::from_secs(4), "it took {:?}", began.elapsed());
+
+        source.seek(SeekFrom::Start(300_000)).unwrap();
+        assert_reads(&mut source, 300_000, 1000);
     }
 }
