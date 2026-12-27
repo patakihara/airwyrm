@@ -1,5 +1,6 @@
 <script lang="ts">
     import { _ } from "svelte-i18n";
+    import { counted } from "$lib/i18n/counted";
     import { playlists, playlistTrackCounts, loadPlaylists } from "$lib/stores/library";
     import { isMobile } from "$lib/stores/mobile";
     import { goToPlaylistDetail, activeHeroKey } from "$lib/stores/view";
@@ -385,7 +386,7 @@
     {/if}
 
     {#if $isMobile || $playlists.length > 0}
-        <LibraryHeader count={`${$playlists.length} ${$_("sidebar.playlists")}`} {choices} {sort} onSort={(sort) => setSort("playlists", sort)}>
+        <LibraryHeader count={$counted($playlists.length, "sidebar.playlists")} {choices} {sort} onSort={(sort) => setSort("playlists", sort)}>
             {#if $isMobile}
                 <button
                     type="button"

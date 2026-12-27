@@ -1,6 +1,7 @@
 <script lang="ts">
     import { HEARTS } from "$lib/hearts";
     import { _ } from "svelte-i18n";
+    import { counted } from "$lib/i18n/counted";
     import {
         currentView,
         goToLibraryAll,
@@ -1110,7 +1111,7 @@
                                 tracks={filteredTracks}
                                 showAlbum={true}
                                 scrollKey="tracks"
-                                header={`${effectiveSourceFilter === "all" ? Math.max($trackCount, filteredTracks.length) : filteredTracks.length} ${$_("common.tracks", { default: "Tracks" })}`}
+                                header={$counted(effectiveSourceFilter === "all" ? Math.max($trackCount, filteredTracks.length) : filteredTracks.length, "common.tracks")}
                             />
                         </div>
                     </div>

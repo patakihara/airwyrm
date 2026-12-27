@@ -1,4 +1,13 @@
 {
+  "one": {
+    "tracks": "Track",
+    "albums": "Album",
+    "artists": "Artist",
+    "playlists": "Playlist",
+    "podcasts": "Podcast",
+    "audiobooks": "Audiobook",
+    "requests": "Request"
+  },
   "contextMenu": {
     "play": "Play",
     "addToQueue": "Add to Queue",

@@ -106,7 +106,7 @@ interface From {
 /** Plays an item from where the person left it, or from `at` seconds in. Answers whether it did. */
 export async function playItem(key: string, from: From = {}): Promise<boolean> {
     const mine = ++asked;
-    if (!from.still) askToPlay();
+    const isLast = from.still ? goOn(askToPlay) : askToPlay();
     // What Audion's queue goes on with by itself stays there.
     if (!from.still && !from.inQueue && isSpokenKey(key) && queueOwner?.takesItem()) {
         await queueOwner.playItem(key, from);
@@ -115,7 +115,7 @@ export async function playItem(key: string, from: From = {}): Promise<boolean> {
     opening.set(key);
     try {
         const p = await plan(key);
-        if (mine !== asked || from.still?.() === false) return false;
+        if (mine !== asked || !isLast() || from.still?.() === false) return false;
         const tracks = tracksOf(key, p);
         if (get(shuffle) && !ownsQueue()) toggleShuffle();
         const at = from.at ?? leftAt(p);
@@ -134,7 +134,7 @@ export async function playItem(key: string, from: From = {}): Promise<boolean> {
         }
         return true;
     } catch (e) {
-        if (mine === asked) addToast(String(e instanceof Error ? e.message : e), 'error');
+        if (mine === asked && isLast()) addToast(String(e instanceof Error ? e.message : e), 'error');
         return false;
     } finally {
         if (mine === asked) opening.set(null);

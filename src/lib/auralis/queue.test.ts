@@ -27,6 +27,8 @@ const { rust, spies, network } = vi.hoisted(() => {
             direct: (_: { payload: unknown }) => {},
             /** Audion's own queue at its end asks the server what follows an episode. */
             follows: null as Promise<void> | null,
+            /** The answer to what plays of a book or an episode. */
+            plans: null as Promise<void> | null,
         },
         spies: {
             recordTrackPlay: none(), recordRecentPlayContext: vi.fn(), start: vi.fn(), stop: vi.fn(),
@@ -52,6 +54,7 @@ vi.mock('@tauri-apps/api/core', () => ({
         if (command === 'auralis_queue_speeds') rust.speeds = given;
         if (command === 'auralis_status') return { server: '', signed_in: false, owns_queue: false };
         if (command === 'auralis_play') {
+            await rust.plans;
             const { item } = given as unknown as { item: string };
             const url = `http://127.0.0.1:1/api/media/${item}/tracks/0?item=${item}&at=0`;
             return {
@@ -191,7 +194,7 @@ await initAuralisQueue();
 beforeEach(async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
-    Object.assign(rust, { now: snapshot(), library: [], taps: [], asked: [], asides: [], did: [], lets: null, follows: null });
+    Object.assign(rust, { now: snapshot(), library: [], taps: [], asked: [], asides: [], did: [], lets: null, follows: null, plans: null });
     currentView.set({ type: 'tracks' });
     searchQuery.set('');
     player.shuffle.set(false);
@@ -330,6 +333,15 @@ describe('what the player shows, in Audion’s stores', () => {
     ] as const)('says that a book did not play: %o', async (notice, text) => {
         await told(reading({ notice }));
         expect(spies.addToast).toHaveBeenCalledExactlyOnceWith(text, 'error');
+    });
+
+    it('says what was passed over, and not when the page has only just begun', async () => {
+        const notice = { kind: 'passed', what: 'sponsor', seconds: 45, to: 90 } as const;
+        await told(null);
+        await told(reading({ notice }));
+        expect(spies.addToast).not.toHaveBeenCalled();
+        await told(reading({ notice: { ...notice, to: 300 } }));
+        expect(spies.addToast).toHaveBeenCalledExactlyOnceWith('Skipped a sponsor (45 s)');
     });
 
     it('is nothing once there is no session', async () => {
@@ -1078,6 +1090,13 @@ describe('a song only the phone has joins', () => {
         expect(rust.did.filter((did) => did === 'auralis_queue_hand_over')).toHaveLength(1);
     });
 
+    it('and a list that Audion’s queue plays for it is no newer tap than the one that waits', async () => {
+        const isLast = player.askToPlay();
+        player.goOn(() => player.playTracks([file], 0));
+        await settled();
+        expect([get(queueOwned), plays(), isLast()]).toEqual([false, 'mine', true]);
+    });
+
     it('a change of song by the engine meanwhile is of the queue as it was before those taps', async () => {
         const go = heldBack();
         hands();
@@ -1409,10 +1428,26 @@ describe('a song only the phone has joins', () => {
         it('turned off while a book plays, has that go on from there the old way', async () => {
             hands({ ...reading(), unshuffled: [] } as Partial<Handed>, { sounds: false, playing: false, position: 700 });
             await told(reading());
+            const isLast = player.askToPlay();
             await learns(false);
             await settled();
             expect([titles(), get(player.currentTime), get(queueOwned)]).toEqual([['abs:b1'], 700, false]);
             expect(await taps()).toEqual([]);
+            // Nobody asked for it anew.
+            expect(isLast()).toBe(true);
+        });
+
+        it('turned off, a song tapped while a book is still asked for is what plays', async () => {
+            hands();
+            await learns(false);
+            let answer = () => {};
+            rust.plans = new Promise((done) => (answer = () => done()));
+            const book = playItem('abs:b1');
+            await settled();
+            player.playTracks([song('s8')], 0);
+            answer();
+            await settled();
+            expect([await book, titles(), get(opening)]).toEqual([false, ['s8'], null]);
         });
 
         it('turned off while a book is paused, keeps the music that waited, paused', async () => {

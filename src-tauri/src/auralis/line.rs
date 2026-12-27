@@ -219,6 +219,24 @@ pub struct Chapter {
     pub end: f64,
 }
 
+/// What kind of part of a YouTube episode is passed over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SkipKind {
+    Sponsor,
+    SelfPromo,
+    /// To like, or to subscribe.
+    Reminder,
+}
+
+/// A part of an episode that the player passes over by itself, in seconds from the episode's start.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct Skip {
+    pub kind: SkipKind,
+    pub start: f64,
+    pub end: f64,
+}
+
 /// How far a chapter's edge may miss that of the file it falls on, by rounding.
 const ROUNDING: f64 = 0.05;
 

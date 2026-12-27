@@ -28,7 +28,7 @@ use serde_json::json;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::files::{file_of, read_kept, write_private};
-use super::line::{Media, Of, OfKind, Session, Whole};
+use super::line::{Media, Of, OfKind, Session, Skip, Whole};
 use super::log::{self, Log, Next, SESSION};
 use super::plays::{Listens, Play};
 use super::queue::{Adopted, Effect, Event, Handed, Kept, Page, Planned, Player, Snapshot, Song, Tap, World};
@@ -51,6 +51,10 @@ const LONGEST_REST: Duration = Duration::from_secs(60);
 const CHANGE_TAKES: Duration = Duration::from_secs(6);
 /// How long the server may take for an answer before the player goes on as if it were away. The answer still counts.
 const SLOW: Duration = Duration::from_secs(15);
+/// How long the server may take to say what to pass over in an episode, how often it is asked, and the wait between.
+const SKIPS_TAKE: Duration = Duration::from_secs(10);
+const SKIPS_TRIES: u32 = 3;
+const SKIPS_REST: Duration = Duration::from_secs(30);
 /// How soon the page is to have its queue ready.
 const PAGE_TAKES: Duration = Duration::from_secs(10);
 
@@ -233,6 +237,14 @@ struct Open {
     log: Arc<Mutex<Log>>,
 }
 
+/// An episode to ask for what to pass over in it.
+struct Skipping {
+    media: Media,
+    /// None once it was asked for in vain too often. It is asked again when there is a network anew.
+    at: Option<Instant>,
+    tries: u32,
+}
+
 /// The task that speaks with the server, before it runs.
 pub struct Talk {
     words: mpsc::UnboundedReceiver<Word>,
@@ -242,6 +254,7 @@ pub struct Talk {
     reads: bool,
     finds: bool,
     plan: Option<Media>,
+    skips: Option<Skipping>,
     read: Option<Instant>,
     /// The server is left alone until then.
     rests: Option<Instant>,
@@ -305,6 +318,7 @@ pub fn new<O: Outside>(
         reads: false,
         finds: false,
         plan: None,
+        skips: None,
         read: None,
         rests: None,
         tries: 0,
@@ -893,10 +907,9 @@ impl Talk {
                     tokio::select! {
                         biased;
                         // It is asked again at once, and the server does nothing twice.
-                        () = online.notified() => {}
-                        () = self.ask(server) => {}
+                        () = online.notified() => None,
+                        word = self.ask(server) => word,
                     }
-                    None
                 }
             };
             if let Some(word) = word {
@@ -919,7 +932,7 @@ impl Talk {
                 self.finds = true;
             }
             Word::Logged => {}
-            Word::Plan(media) => self.plan = Some(media),
+            Word::Plan(media) => (self.plan, self.skips) = (Some(media), None),
             Word::Read { after } => self.read = Some(Instant::now() + after),
             Word::Online => self.tries_anew(),
             Word::Reached if self.rests.is_some() => self.tries_anew(),
@@ -930,13 +943,16 @@ impl Talk {
 
     fn tries_anew(&mut self) {
         self.answered();
+        if let Some(skips) = &mut self.skips {
+            (skips.at, skips.tries) = (Some(Instant::now()), 0);
+        }
         if let Some((_, log)) = &self.to {
             log::locked(log).try_anew();
         }
     }
 
     fn close(&mut self) {
-        (self.to, self.finds, self.plan, self.read) = (None, false, None, None);
+        (self.to, self.finds, self.plan, self.skips, self.read) = (None, false, None, None, None);
         self.answered();
     }
 
@@ -955,14 +971,16 @@ impl Talk {
         let at = if self.finds || self.logged() || reads && self.plan.is_some() {
             Some(Instant::now())
         } else {
-            self.read.filter(|_| reads)
+            let skips = self.skips.as_ref().and_then(|skips| skips.at);
+            self.read.into_iter().chain(skips).min().filter(|_| reads)
         };
         at.map(|at| self.rests.map_or(at, |rests| at.max(rests)))
     }
 
     /// Asks the one thing that comes first. The log goes before the session is read, as each answer to it has that. A
-    /// plan has the server play what it is of, so the server is to know first how that came about.
-    async fn ask(&mut self, server: &impl Listens) {
+    /// plan has the server play what it is of, so the server is to know first how that came about. What to pass over
+    /// comes last, and a word that comes while that is asked is given back.
+    async fn ask(&mut self, server: &impl Listens) -> Option<Word> {
         if self.finds {
             match self.patiently(server.find_person()).await {
                 Ok(person) => {
@@ -981,9 +999,12 @@ impl Talk {
             self.send(server).await;
         } else if let Some(media) = self.plan.clone() {
             self.plan(media, server).await;
+        } else if self.read.is_none_or(|read| read > Instant::now()) {
+            return self.find_skips(server).await;
         } else {
             self.read(server).await;
         }
+        None
     }
 
     async fn send(&mut self, server: &impl Listens) {
@@ -1011,6 +1032,8 @@ impl Talk {
         let asked = server.ask(Method::POST, "/api/play", Some(json!({ "ref": media })));
         let plan = match self.patiently(asked).await {
             Ok((200, plan)) => {
+                self.skips = (plan["meta"]["youtube"] == true)
+                    .then(|| Skipping { media: media.clone(), at: Some(Instant::now()), tries: 0 });
                 Whole::read(media.clone(), &plan).map_or(Planned::Refused, |whole| Planned::Whole(Box::new(whole)))
             }
             Ok((400 | 403 | 404 | 422, body)) if body["error"].is_string() => Planned::Refused,
@@ -1018,6 +1041,40 @@ impl Talk {
         };
         self.plan = None;
         let _ = self.say.send(Message::Answered { visit, event: Event::Planned { media, plan } });
+    }
+
+    /// An episode plays whole until this is known, so nothing waits for it, and that it cannot be had says nothing of
+    /// the server. A word, or a session to read, ends the wait, and then it is asked again: the server has the answer
+    /// by then, or soon.
+    async fn find_skips(&mut self, server: &impl Listens) -> Option<Word> {
+        let (visit, _) = self.to.as_ref()?;
+        let skips = self.skips.as_mut()?;
+        let path = format!("/api/skips/{}", skips.media.key());
+        let latest = Instant::now() + SKIPS_TAKE;
+        let until = self.read.map_or(latest, |read| read.min(latest));
+        let answer = tokio::select! {
+            biased;
+            word = self.words.recv() => return word,
+            answer = tokio::time::timeout_at(until.into(), server.ask(Method::GET, &path, None)) => answer,
+        };
+        match answer {
+            Ok(Ok((200, answer))) => {
+                let (media, parts) = (skips.media.clone(), Vec::<Skip>::deserialize(&answer["skips"]).unwrap_or_default());
+                let _ = self.say.send(Message::Answered { visit: *visit, event: Event::Skips { media, skips: parts } });
+                self.skips = None;
+            }
+            // An older server has none to say.
+            Ok(Ok((404, _))) => self.skips = None,
+            Err(_) if until < latest => {}
+            _ => {
+                skips.tries += 1;
+                skips.at = (skips.tries < SKIPS_TRIES).then(|| Instant::now() + SKIPS_REST);
+                if skips.at.is_none() {
+                    tracing::warn!("[AURALIS] what to pass over could not be asked");
+                }
+            }
+        }
+        None
     }
 
     /// Waits for what was `asked`. The player hears of it when that takes long.
@@ -1449,6 +1506,8 @@ mod tests {
         instead: Option<(u16, Value)>,
         asked: Mutex<Vec<String>>,
         got: Mutex<Vec<Command>>,
+        /// What there is to pass over in each episode, which is a YouTube channel's then.
+        skips: Option<(u16, Value)>,
         /// Done while it works out an answer.
         meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         /// Whether the next question is never answered.
@@ -1464,6 +1523,7 @@ mod tests {
                 instead: None,
                 asked: Mutex::default(),
                 got: Mutex::default(),
+                skips: None,
                 meanwhile: Mutex::default(),
                 is_stuck: Mutex::default(),
             }
@@ -1485,10 +1545,13 @@ mod tests {
                 return Ok(instead.clone());
             }
             let session = self.session.lock().unwrap().clone();
+            if let Some(skips) = self.skips.as_ref().filter(|_| path.starts_with("/api/skips/")) {
+                return Ok(skips.clone());
+            }
             let Some(body) = body else { return Ok((200, session)) };
             if path == "/api/play" {
                 let track = json!({ "url": "/api/media/x", "mime": "audio/mpeg", "duration": 90, "offset": 0 });
-                return Ok((200, json!({ "ref": body["ref"], "meta": { "title": "tale" }, "tracks": [track], "chapters": [] })));
+                return Ok((200, json!({ "ref": body["ref"], "meta": { "title": "tale", "youtube": self.skips.is_some() }, "tracks": [track], "chapters": [] })));
             }
             if body["person"] != session["person"] {
                 return Ok((409, json!({ "error": "conflict" })));
@@ -2290,6 +2353,106 @@ mod tests {
     }
 
     #[test]
+    fn what_to_pass_over_in_an_episode_is_asked_once_it_is_planned_and_again_only_when_that_failed() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        let part = json!({ "kind": "selfpromo", "start": 40, "end": 55 });
+        let mut server = Fake { skips: Some((502, json!({ "error": "upstream" }))), ..Fake::new() };
+        *server.session.lock().unwrap() = serde_json::to_value(with_tale()).unwrap();
+        bench.taps(chooses("tale"));
+        bench.asks(&server);
+        bench.hears_the_server();
+        bench.hears("tale@0", 31.0);
+        bench.asks(&server);
+        server.asked();
+        let asks = format!("GET /api/skips/{}", listed("tale").media.key());
+        bench.asks(&server);
+        assert_eq!(server.asked(), [asks.clone()]);
+        assert!(bench.talk.rests.is_none());
+        let again = bench.talk.skips.as_mut().unwrap();
+        assert!(again.at.unwrap() > Instant::now() && again.tries == 1);
+        again.at = Some(Instant::now());
+        server.skips = Some((200, json!({ "skips": [part] })));
+        bench.asks(&server);
+        assert_eq!(server.asked(), [asks]);
+        bench.hears_the_server();
+        assert!(bench.talk.skips.is_none());
+        bench.app.done();
+        assert_eq!(bench.hears("tale@0", 41.0), ["seek(55.0)"]);
+    }
+
+    /// The tale plays, planned, and what to pass over in it is to be asked next.
+    fn planned_tale(folder: &Folder) -> (Bench, Fake) {
+        let mut bench = Bench::playing(folder);
+        let server = Fake { skips: Some((502, json!({ "error": "upstream" }))), ..Fake::new() };
+        *server.session.lock().unwrap() = serde_json::to_value(with_tale()).unwrap();
+        bench.taps(chooses("tale"));
+        bench.asks(&server);
+        bench.hears_the_server();
+        bench.hears("tale@0", 31.0);
+        bench.asks(&server);
+        server.asked();
+        (bench, server)
+    }
+
+    #[test]
+    fn nothing_waits_for_what_to_pass_over_and_it_is_asked_again_after_what_came_between() {
+        let folder = Folder::new();
+        let (bench, server) = planned_tale(&folder);
+        let asks = format!("GET /api/skips/{}", listed("tale").media.key());
+        *server.is_stuck.lock().unwrap() = true;
+        let Bench { mut shell, mut talk, .. } = bench;
+        // Something else to do, and later a session to read.
+        talk.read = Some(Instant::now() + Duration::from_millis(300));
+        let soon = |ms| tokio::time::sleep(Duration::from_millis(ms));
+        let other = async {
+            soon(30).await;
+            assert_eq!(server.asked(), [asks.clone()]);
+            *server.is_stuck.lock().unwrap() = false;
+            shell.hear(Message::Tap(Tap::Pause));
+            soon(60).await;
+            let asked = server.asked();
+            assert_eq!(asked.first().map(String::as_str), Some("POST /api/sessions/this/commands"), "{asked:?}");
+            assert!(asked.contains(&asks), "{asked:?}");
+            drop(shell);
+        };
+        let run = async { tokio::join!(talk.run(&server), other) };
+        tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(run);
+        assert!(log_of(&folder, "kara").is_empty());
+    }
+
+    #[test]
+    fn a_session_to_read_does_not_wait_for_what_to_pass_over() {
+        let folder = Folder::new();
+        let (mut bench, server) = planned_tale(&folder);
+        *server.is_stuck.lock().unwrap() = true;
+        bench.talk.read = Some(Instant::now() + Duration::from_millis(50));
+        bench.asks(&server);
+        assert_eq!(server.asked().len(), 1);
+        assert_eq!(bench.talk.skips.as_ref().unwrap().tries, 0);
+        bench.asks(&server);
+        assert_eq!(server.asked(), ["GET /api/sessions/this"]);
+    }
+
+    #[test]
+    fn what_to_pass_over_that_was_asked_in_vain_is_asked_again_once_there_is_a_network() {
+        let folder = Folder::new();
+        let (mut bench, server) = planned_tale(&folder);
+        for tries in 1..=SKIPS_TRIES {
+            bench.asks(&server);
+            let skips = bench.talk.skips.as_mut().unwrap();
+            assert_eq!((skips.tries, skips.at.is_some()), (tries, tries < SKIPS_TRIES));
+            skips.at = skips.at.map(|_| Instant::now());
+        }
+        server.asked();
+        bench.asks(&server);
+        assert!(server.asked().is_empty());
+        bench.shell.hear(Message::Online);
+        bench.asks(&server);
+        assert_eq!(server.asked().len(), 1);
+    }
+
+    #[test]
     fn the_buttons_outside_the_page_go_by_time_in_a_book() {
         let folder = Folder::new();
         let mut bench = Bench::new(&folder);
@@ -2640,8 +2803,8 @@ mod tests {
         while let Ok(word) = bench.talk.words.try_recv() {
             bench.talk.hear(word);
         }
-        let asks = async { tokio::time::timeout(Duration::from_millis(100), bench.talk.ask(&server)).await.unwrap_err() };
-        tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(asks);
+        let asks = async { tokio::time::timeout(Duration::from_millis(100), bench.talk.ask(&server)).await.is_err() };
+        assert!(tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(asks));
         bench.hears_the_server();
         assert!(bench.shell.player.is_away());
         // Nothing of the log is lost with it.

@@ -2,6 +2,7 @@
   /** What the person asked for that is on its way, and the releases they are asked to choose between. */
   import { onMount } from 'svelte';
   import { _ } from 'svelte-i18n';
+  import { counted } from '$lib/i18n/counted';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import LibraryHeader from '$lib/components/LibraryHeader.svelte';
   import { AS_IT_IS, byText, inOrder, setSort, sorts } from '$lib/stores/librarySort';
@@ -49,7 +50,7 @@
     actionLabel={$_('sidebar.discover')} onAction={() => goToDiscover()} />
 {:else}
   {#if sorted.length}
-    <LibraryHeader count={`${sorted.length} ${$_('auralis.requests')}`} {choices} {sort} onSort={(sort) => setSort('requests', sort)} />
+    <LibraryHeader count={$counted(sorted.length, 'auralis.requests')} {choices} {sort} onSort={(sort) => setSort('requests', sort)} />
   {/if}
   <div class="list">
     {#each sorted as r (r.id)}

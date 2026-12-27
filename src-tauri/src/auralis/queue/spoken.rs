@@ -5,7 +5,7 @@
 //! same book takes over where it ends, and the engine hears nothing of that.
 
 use super::*;
-use super::super::line::{Track, Whole};
+use super::super::line::{Skip, Track, Whole};
 
 /// The part of a book or an episode that one file is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,6 +31,37 @@ const PLACE_TAKES: Duration = Duration::from_secs(2);
 const AIMS: i64 = 3_000;
 /// The server keeps a listening record open for an hour without a word.
 const RECORD_KEEPS: i64 = 50 * 60 * 1000;
+
+/// A part with less than this left of it is played to its end, as is one that begins less than this before a place that
+/// was gone back to.
+const PASSES: f64 = 1.5;
+
+/// What to pass over in an episode.
+pub(super) struct Skips {
+    media: Media,
+    parts: Vec<Skip>,
+    /// The part that plays all the same: the person went back into it, or the engine did not get past it.
+    lets: Option<Let>,
+}
+
+/// A part that is not passed over until it was played and left.
+#[derive(Clone, Copy)]
+struct Let {
+    start: f64,
+    /// Whether the engine was in it since. Until then it may still say where it was before.
+    was_in: bool,
+}
+
+impl Skips {
+    /// Which part `at` is in, more or less by `off`.
+    fn part_at(&self, at: f64, off: f64) -> Option<Skip> {
+        self.parts.iter().find(|part| part.start - off <= at && at < part.end + off).copied()
+    }
+
+    fn lets(&self, part: &Skip) -> bool {
+        self.lets.is_some_and(|lets| (lets.start - part.start).abs() < ROUNDING)
+    }
+}
 
 /// The one listening record of what is heard, which the server opens as it plans it.
 pub(super) struct Record {
@@ -214,6 +245,20 @@ impl Player {
     /// To `to` seconds from the start of the book or episode, into whichever chapter that falls. A seek is no play.
     pub(super) fn seek_to(&mut self, to: f64, world: &mut dyn World) {
         let Some(now) = &self.now else { return };
+        // Whoever goes back into a part wants to hear it, also further on in it. On the way forward it is passed over.
+        if let Some(skips) = &mut self.skips {
+            let part = skips.part_at(to, 0.0);
+            skips.lets = if to < now.position {
+                part.filter(|part| to - part.start > PASSES).map(|part| Let { start: part.start, was_in: false })
+            } else {
+                skips.lets.filter(|_| part.is_some_and(|part| skips.lets(&part)))
+            };
+        }
+        self.jump_within(to, world);
+    }
+
+    fn jump_within(&mut self, to: f64, world: &mut dyn World) {
+        let Some(now) = &self.now else { return };
         let Named { media, chapter, .. } = now.named().clone();
         let whole = self.whole_of(&media).cloned();
         let end = whole.as_ref().map(Whole::length).or(self.end_of(&now.entry)).unwrap_or(f64::MAX);
@@ -237,6 +282,46 @@ impl Player {
             }
         }
         self.place_at(to, has, world);
+    }
+
+    // ── What it passes over ─────────────────────────────────────────────────
+
+    pub(super) fn has_skips(&mut self, media: Media, parts: Vec<Skip>) {
+        let lets = self.skips.as_ref().filter(|skips| skips.media == media).and_then(|skips| skips.lets);
+        self.skips = Some(Skips { media, parts, lets });
+    }
+
+    /// Goes to the end of the part to pass over that has come. Whether there was one.
+    pub(super) fn passes_over(&mut self, world: &mut dyn World) -> bool {
+        let Some((now, skips)) = self.now.as_ref().zip(self.skips.as_mut()) else { return false };
+        if now.stage != Stage::Open || now.named().media != skips.media {
+            return false;
+        }
+        let (at, chapter_end, media) = (now.position, now.entry.end_at, skips.media.clone());
+        let part = skips.part_at(at, 0.0).filter(|part| part.end - at > PASSES && !skips.lets(part));
+        let Some(part) = part else {
+            let is_in_it = skips.part_at(at, PASSES).is_some_and(|part| skips.lets(&part));
+            skips.lets = skips.lets.filter(|lets| is_in_it || !lets.was_in);
+            if let Some(lets) = skips.lets.as_mut().filter(|_| is_in_it) {
+                lets.was_in = true;
+            }
+            return false;
+        };
+        // A chapter that ends in it ends as any other: it may be the last to play, or something else may come next.
+        let length = self.whole_of(&media).map_or(0.0, Whole::length);
+        if chapter_end.is_some_and(|end| end <= part.end && end < length - TAIL) {
+            self.chapter_ends(world);
+            if self.now.as_ref().is_none_or(|now| now.stage != Stage::Open) {
+                return true;
+            }
+        }
+        if let Some(skips) = &mut self.skips {
+            skips.lets = Some(Let { start: part.start, was_in: true });
+        }
+        self.jump_within(part.end, world);
+        let to = self.now.as_ref().map_or(part.end, |now| now.position);
+        self.notice = Some(Notice::Passed { what: part.kind, seconds: (to - at).round(), to });
+        true
     }
 
     fn goes_back_to(&mut self, whole: &Whole, target: usize, from: usize, to: f64, world: &mut dyn World) -> bool {
