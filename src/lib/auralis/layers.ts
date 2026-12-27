@@ -61,8 +61,11 @@ export function layersOf(s: Snapshot): Layer[] {
         layers.push({ id: 'called', heading: { key: `auralis.queue.after.${plays}` }, rows: marked(called, groups), more: 0, moves: false });
     }
     if (picks.length > 0) {
-        const going = s.style === 'auralis' && frame.going?.title;
-        const heading = going ? { key: 'auralis.queue.keepsGoing', values: { title: going } } : { key: 'auralis.playsByItself' };
+        const isRadio = frame.going?.kind === 'radio';
+        const going = (isRadio || s.style === 'auralis') && frame.going?.title;
+        const heading = going
+            ? { key: isRadio ? 'auralis.queue.radio' : 'auralis.queue.keepsGoing', values: { title: going } }
+            : { key: 'auralis.playsByItself' };
         layers.push({ id: 'picks', heading, rows: picks, more: 0, moves: false });
     }
     return layers;

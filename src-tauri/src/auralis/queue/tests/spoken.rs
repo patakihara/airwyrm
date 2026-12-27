@@ -500,7 +500,7 @@ fn an_episode_that_is_gone_is_said_to_be() {
 fn of_a_show_the_server_picks_the_episode() {
     let mut bench = singing(&["b"]);
     let show = Media { source: "abs".into(), id: "show".into() };
-    let of = Of { kind: OfKind::Show, media: Some(show.clone()), list: None, at: None, sort: None, seed: None, unplayed: None };
+    let of = Of { kind: OfKind::Show, media: Some(show.clone()), list: None, at: None, sort: None, seed: None };
     bench.taps(Tap::PlayItem { media: show, from: None, of: Some(of) });
     let mut session = with_spoken(queue_with(&["b"], &[]), Some(episode("talk")), vec![]);
     session.active = QueueType::Spoken;
@@ -671,7 +671,7 @@ fn a_page_played_on_is_told_with_the_place_heard_elsewhere_since() {
     let mut again = restarted(&bench, 1000);
     let media = Media { source: "abs".into(), id: "book".into() };
     let of = Of {
-        kind: OfKind::Show, media: None, list: None, at: None, sort: Some("random".into()), seed: Some(7), unplayed: None,
+        kind: OfKind::Show, media: None, list: None, at: None, sort: Some("random".into()), seed: Some(7),
     };
     again.taps(Tap::PlayItem { media, from: None, of: Some(of) });
     let from = |bench: &Bench| bench.told.iter().find_map(|told| match told {

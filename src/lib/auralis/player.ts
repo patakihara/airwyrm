@@ -43,7 +43,7 @@ export interface Row extends Song {
 
 /** A whole thing that entries came from. */
 export interface Origin {
-    kind: 'album' | 'playlist' | 'book' | 'show';
+    kind: 'album' | 'playlist' | 'book' | 'show' | 'radio';
     title: string | null;
 }
 
@@ -51,7 +51,7 @@ export interface Origin {
 export interface Frame {
     /** What it plays from. */
     from: Origin | null;
-    /** The show that keeps it going. */
+    /** The show, the mix or the radio that keeps it going. */
     going: Origin | null;
     groups: { id: string; from: Origin | null }[];
     /** How many entries of each list are not among those shown. */
@@ -91,7 +91,6 @@ export interface OfShow {
     ref: MediaRef;
     sort?: EpisodeSort;
     seed?: number;
-    unplayed?: boolean;
 }
 
 /** The page of the album or playlist that songs were taken from, by the library's id of it. */
@@ -130,6 +129,8 @@ export type Tap =
     /** With `shuffle`, all of it plays in an order by chance, and with false in its own. Without, as it was left. */
     | { type: 'playList'; songs: Song[]; from: number; page?: Page; shuffle?: boolean }
     | { type: 'playNow'; song: Song }
+    /** The song, and then songs like it without end. */
+    | { type: 'playRadio'; song: Song }
     | { type: 'playNext' | 'addToQueue'; songs: Song[]; page?: Page }
     /** With `of` the show itself, the server picks the episode. */
     | { type: 'playItem'; ref: MediaRef; from?: number; of?: OfShow }

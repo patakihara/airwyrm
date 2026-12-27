@@ -60,6 +60,12 @@ export async function putInQueue(tracks: Track[], how: How, t: Translate, contex
 export const putItemInQueue = (it: Item, how: How, t: Translate): Promise<void> =>
     put(() => queueItem(it, how), 'spoken', how, t('auralis.queue.named', { values: { title: it.title } }), 1, t);
 
+/** Start Radio, for a song that Auralis can go on from. */
+export const radioItems = (t: Translate, track: Track, disabled?: boolean): Action[] =>
+    queueOwner?.hasRadio(track)
+        ? [{ label: t('auralis.queue.startRadio'), icon: 'radio', disabled, action: () => void queueOwner.playRadio(track) }]
+        : [];
+
 interface Look {
     /** What the menu makes of a label, such as with how many songs are selected. */
     named?: (label: string) => string;

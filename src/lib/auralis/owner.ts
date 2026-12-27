@@ -16,6 +16,10 @@ export interface QueueOwner {
     playTrack(track: Track, startTime: number): Promise<void>;
     /** `shuffled` is what a page's Shuffle button asks for, or one that plays its list in order. */
     playTracks(tracks: Track[], startIndex: number, context?: PlaybackContext, startTime?: number, shuffled?: boolean): void;
+    /** Plays the song, or goes on with it, and then songs like it without end. */
+    playRadio(track: Track): Promise<void>;
+    /** Whether Auralis knows the song, and has the queue or takes it back to play it. */
+    hasRadio(track: Track): boolean;
     playFromQueue(index: number, startTime: number): Promise<void>;
     togglePlay(): Promise<void>;
     pause(): Promise<void>;

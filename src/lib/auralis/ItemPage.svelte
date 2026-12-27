@@ -131,7 +131,7 @@
 
   /** The podcast as its page has it now: an episode tapped there plays on in that order. */
   function thisShow() {
-    return { kind: 'show' as const, ref: it!.ref, sort, seed: sort === 'random' ? it!.seed : undefined, unplayed: choiceOf(key).filter === 'incomplete' };
+    return { kind: 'show' as const, ref: it!.ref, sort, seed: sort === 'random' ? it!.seed : undefined };
   }
 
   function toChapter(start: number) {

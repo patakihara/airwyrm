@@ -42,7 +42,7 @@ import { canDownload, downloadTrack, needsDownloadLocation } from '$lib/services
 import { pluginStore } from '$lib/stores/plugin-store';
 import { HEARTS } from '$lib/hearts';
 import { keepStreamed, streamsOnly } from '$lib/auralis/keep';
-import { putInQueue, queueItems } from '$lib/auralis/put';
+import { putInQueue, queueItems, radioItems } from '$lib/auralis/put';
 import type { How } from '$lib/auralis/owner';
 import { likedTrackIds, isLiked, toggleLike, unlikeAll } from '$lib/stores/liked';
 import { multiSelect } from '$lib/stores/multiselect';
@@ -651,6 +651,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
         return [
             { label: t('contextMenu.play'), icon: 'play', action: doPlay, disabled: isUnavailable },
             ...queueItems(t, (how) => putInQueue([track], how, t), { disabled: isUnavailable }),
+            ...radioItems(t, track, isUnavailable),
             ...likeItems,
             SEP,
             buildGoToArtistItem(t, track.artist, track.artists, undefined, track),
@@ -670,6 +671,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
     if (variant === 'player') {
         return [
             ...queueItems(t, (how) => putInQueue([track], how, t)),
+            ...radioItems(t, track),
             ...likeItems,
             SEP,
             addToPlaylistItem,
@@ -722,6 +724,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
         // (same as single-track), but the batch action itself must not
         // silently queue up other unavailable tracks from the selection
         ...queueItems(t, (how) => putInQueue(targetTracks.filter((tr) => !isTrackUnavailable(tr)), how, t), { named: withCount, disabled: isUnavailable }),
+        ...(targetTracks.length > 1 ? [] : radioItems(t, track, isUnavailable)),
         ...likeItems,
         SEP,
         {

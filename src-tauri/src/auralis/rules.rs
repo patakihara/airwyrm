@@ -1385,6 +1385,24 @@ pub fn repeated(session: &Session, mode: Repeat) -> Session {
     turn.done()
 }
 
+/// Music plays the song of `radio`, which keeps it going from then on, as the server has it: what it played from gives
+/// way, but for Spotify style, where the rest of that plays first. While all of it repeated, nothing else would follow.
+pub fn on_radio(session: &Session, radio: Origin) -> Session {
+    let once = if session.repeat == Repeat::Queue { repeated(session, Repeat::Off) } else { session.clone() };
+    let mut turn = Turn::of(&once);
+    let style = turn.s.style;
+    let q = turn.q(QueueType::Music);
+    q.goes_on_again();
+    q.going = Some(radio);
+    if style != Style::Spotify {
+        let plays = q.current.as_ref().and_then(|item| item.group.clone());
+        q.give_way(&q.played_from(style, plays));
+        q.context = None;
+    }
+    turn.picks.clear();
+    turn.done()
+}
+
 /// The controls drive `queue` from now on. The other is paused and keeps its current item. A queue without one starts
 /// on its next, and with nothing left on a pick.
 pub fn switched(session: &Session, queue: QueueType) -> Session {
@@ -1595,6 +1613,10 @@ fn enter(session: &Session, how: How, action: Action, id: &str, block: Block, lu
     end_walk(s, Some(queue));
     let q = s.queues.of_mut(queue);
     q.goes_on_again();
+    if queue == QueueType::Music && how == How::Now && style != Style::Auralis {
+        // The two older styles have no layer in which a radio could wait.
+        q.going = None;
+    }
     let (list, _) = placement(style, Action::Now, is_whole);
     let replaces = is_whole && replaces(style, how);
     if replaces || list == List::Context {

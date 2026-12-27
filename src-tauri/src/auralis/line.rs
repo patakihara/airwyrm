@@ -165,6 +165,8 @@ pub enum OriginKind {
     Playlist,
     Show,
     Book,
+    /// Songs like the one it is named by, without end.
+    Radio,
     #[serde(other)]
     Unknown,
 }
@@ -376,7 +378,7 @@ pub struct Queue {
     /// What is lined up after that.
     #[serde(default)]
     pub line: Vec<Item>,
-    /// The show, or the mix, that keeps it going once all of that is played.
+    /// The show, the mix or the radio that keeps it going once all of that is played.
     #[serde(default)]
     pub going: Option<Origin>,
     /// Clear left it its current item, which nothing follows by itself until something is played or added there. An
@@ -461,9 +463,6 @@ pub struct Of {
     /// What the random order of that page is made of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<u32>,
-    /// Whether that page shows only what was not played yet.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unplayed: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -473,6 +472,7 @@ pub enum OfKind {
     Book,
     Show,
     List,
+    Radio,
 }
 
 /// One item to add, with the id its entry gets when it is a single one.

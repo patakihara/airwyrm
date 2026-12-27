@@ -512,7 +512,7 @@ mod tests {
         let mut log = Log::open(&folder.0, "kara");
         let clear = |id: &str, queue| command(id, 1, Told::Clear { queue });
         let of = |id: &str, kind, how| {
-            let of = Some(Of { kind, media: None, list: Some("x".into()), at: None, sort: None, seed: None, unplayed: None });
+            let of = Some(Of { kind, media: None, list: Some("x".into()), at: None, sort: None, seed: None });
             command(id, 1, Told::Add { refs: vec![], how, start: None, from: None, of, shuffle: None, listen: None })
         };
         log.add([of("list", OfKind::List, How::End), of("show", OfKind::Show, How::End)]);
@@ -811,7 +811,7 @@ mod tests {
         let log = Mutex::new(Log::open(&folder.0, "kara"));
         let shuffle = |id: &str, order| command(id, 1_000, Told::Shuffle { on: true, order });
         let order = || Some(vec!["b".to_string(), "a".to_string()]);
-        let of = Some(Of { kind: OfKind::Album, media: None, list: None, at: None, sort: None, seed: None, unplayed: None });
+        let of = Some(Of { kind: OfKind::Album, media: None, list: None, at: None, sort: None, seed: None });
         let add = |shuffle| Told::Add { refs: vec![], how: How::Now, start: None, from: None, of: of.clone(), shuffle, listen: None };
         let made = [
             Command { late: Some(Late::Shuffled(true)), ..command("add", 1_000, add(None)) },

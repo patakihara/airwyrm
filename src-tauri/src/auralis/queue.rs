@@ -167,6 +167,8 @@ pub enum Tap {
     },
     /// Plays one song, and then what is queued already. For a song heard before, say.
     PlayNow { song: Song },
+    /// Plays a song, or goes on with it, and then songs like it without end.
+    PlayRadio { song: Song },
     /// Play next.
     PlayNext {
         songs: Vec<Song>,
@@ -382,7 +384,7 @@ pub struct Snapshot {
 pub struct Frame {
     /// What it plays from. None too when that has no name.
     pub from: Option<Origin>,
-    /// The show, or the mix, that keeps it going.
+    /// The show, the mix or the radio that keeps it going.
     pub going: Option<Origin>,
     /// The whole things its entries came with, which they name by `group`.
     pub groups: Vec<Group>,
@@ -846,7 +848,7 @@ fn of(from: &Origin, at: Option<usize>) -> Of {
         OriginKind::Playlist => OfKind::List,
         _ => OfKind::Album,
     };
-    Of { kind, media: from.media.clone(), list: from.list.clone(), at, sort: None, seed: None, unplayed: None }
+    Of { kind, media: from.media.clone(), list: from.list.clone(), at, sort: None, seed: None }
 }
 
 /// What `Player::shuffles` knows an album or a playlist by.
@@ -900,6 +902,23 @@ impl Change {
         };
         self.to = rules::added(&self.to, how, &id, block, world.now(), world);
         self.told.push((id, Told::Add { refs, how, start, from: None, of: None, shuffle: None, listen: None }, None));
+    }
+
+    fn play_radio(&mut self, song: Song, world: &mut dyn World) {
+        let id = world.new_id();
+        let block = Block { start: Start::At(0), ..Block::loose(Kind::Song, entries_of(vec![song.clone()], &id)) };
+        self.to = rules::added(&self.to, How::Now, &id, block, world.now(), world);
+        self.go_on_with_radio(&song, id);
+    }
+
+    /// The radio of `song`, which plays, by the command `id`.
+    fn go_on_with_radio(&mut self, song: &Song, id: String) {
+        let media = Some(song.media.clone());
+        let radio = Origin { kind: OriginKind::Radio, media: media.clone(), list: None, title: Some(song.title.clone()) };
+        self.to = rules::on_radio(&self.to, radio);
+        let of = Some(Of { kind: OfKind::Radio, media, list: None, at: None, sort: None, seed: None });
+        let told = Told::Add { refs: vec![], how: How::Now, start: None, from: None, of, shuffle: None, listen: None };
+        self.told.push((id, told, None));
     }
 
     /// Plays the album or playlist `from`, whose songs are all `songs`, from the one at `at` on. `kept` is whether it is
@@ -1176,6 +1195,7 @@ impl Player {
         match tap {
             Tap::PlayList { songs, from, page, shuffle } => self.play_list(songs, from, page, shuffle, world),
             Tap::PlayNow { song } => self.start(world, |change, world| change.add(vec![song], How::Now, world)),
+            Tap::PlayRadio { song } => self.play_radio(song, world),
             Tap::PlayNext { songs, page } => self.add(songs, page, How::Next, world),
             Tap::AddToQueue { songs, page } => self.add(songs, page, How::End, world),
             Tap::PlayItem { media, from, of } => self.play_item(media, from, of, world),
@@ -1313,6 +1333,22 @@ impl Player {
                 None => {}
             }
         });
+    }
+
+    /// Which songs its radio plays only the server knows. It turns off Repeat of the whole queue itself.
+    fn play_radio(&mut self, song: Song, world: &mut dyn World) {
+        let Some(session) = &self.session else { return };
+        let is_on = session.queues.music.current.as_ref().is_some_and(|item| item.named.media == song.media);
+        if !is_on {
+            return self.start(world, |change, world| change.play_radio(song, world));
+        }
+        self.switch(QueueType::Music, world);
+        let Some(session) = &self.session else { return };
+        let mut change = Change::of(session);
+        change.go_on_with_radio(&song, world.new_id());
+        self.log_as(change.told, world);
+        self.hold(change.to);
+        self.play(world);
     }
 
     /// Queues `songs` right after what plays, or last. With nothing playing, they play.
@@ -3383,7 +3419,6 @@ mod tests {
                 at: Some(2),
                 sort: None,
                 seed: None,
-                unplayed: None,
             };
             let refs = vec![Added { media: playing.media, item_id: Some(playing.item_id) }];
             let shuffle = None;
@@ -3963,12 +3998,12 @@ mod tests {
         );
         let show = Media { source: "abs".into(), id: "show".into() };
         let sort = Some("newest".into());
-        let of = Of { kind: OfKind::Show, media: Some(show), list: None, at: None, sort, seed: None, unplayed: Some(true) };
+        let of = Of { kind: OfKind::Show, media: Some(show), list: None, at: None, sort, seed: None };
         let media = Media { source: "abs".into(), id: "one".into() };
         assert_eq!(
             read(json!({
                 "type": "playItem", "ref": { "source": "abs", "id": "one" }, "from": 12.5,
-                "of": { "kind": "show", "ref": { "source": "abs", "id": "show" }, "sort": "newest", "unplayed": true },
+                "of": { "kind": "show", "ref": { "source": "abs", "id": "show" }, "sort": "newest" },
             })),
             Tap::PlayItem { media, from: Some(12.5), of: Some(of) }
         );

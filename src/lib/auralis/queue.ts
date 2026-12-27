@@ -205,7 +205,7 @@ function lend(start: () => unknown): Promise<void> {
 
 /** Has Audion's own queue play what Auralis's player gave up, as far as it is on this device. */
 async function playWithout(asked: Tap): Promise<void> {
-    const [songs, from] = asked.type === 'playList' ? [asked.songs, asked.from] : asked.type === 'playNow' ? [[asked.song], 0] : [[], 0];
+    const [songs, from] = asked.type === 'playList' ? [asked.songs, asked.from] : asked.type === 'playNow' || asked.type === 'playRadio' ? [[asked.song], 0] : [[], 0];
     const keys = songs.map((song) => refKey(song.ref));
     const found = keys.length > 0 ? await libraryTracks([...new Set(keys)]) : [];
     const here = new Map(found.filter((track) => track.local_src).map((track) => [track.external_id!, track]));
@@ -673,6 +673,16 @@ const auralis: QueueOwner = {
             type: 'playList', songs, from: startIndex, ...(page && { page }), ...(mixed !== undefined && { shuffle: mixed }),
         });
     },
+    async playRadio(track) {
+        const songs = songsOf([track]);
+        if (!songs) return;
+        if (!get(queueOwned)) takeBack();
+        dropOwnAside();
+        playHere();
+        playbackContext.set(null);
+        await tap({ type: 'playRadio', song: songs[0] });
+    },
+    hasRadio: (track) => songOf(track) !== null && auralis.takesItem(),
     async playFromQueue(index, startTime) {
         const row = rows?.[index];
         if (!row || !shown) return;
@@ -795,6 +805,7 @@ function placeOf(index: number): () => number {
 const LATER: Asked = {
     playTrack: (track, startTime) => () => playTrack(track, false, startTime),
     playTracks: (...given) => () => goOn(() => playTracks(...given)),
+    playRadio: (track) => () => (auralis.hasRadio(track) ? auralis.playRadio(track) : playTrack(track, false, 0)),
     playFromQueue(index, startTime) {
         const at = placeOf(index);
         return () => goOn(() => playFromQueue(at(), startTime));
@@ -830,13 +841,13 @@ const LATER: Asked = {
     stopAfterThis: () => () => {},
     later: (then) => then,
 };
-const PLAYS = ['playTrack', 'playTracks', 'playFromQueue', 'playItem'];
+const PLAYS = ['playTrack', 'playTracks', 'playRadio', 'playFromQueue', 'playItem'];
 
 const owner = new Proxy(auralis, {
     get(_, name: keyof QueueOwner) {
         const later = LATER[name] as ((...given: unknown[]) => () => unknown) | undefined;
         return (...given: unknown[]) => {
-            if (name !== 'later' && name !== 'goesOn' && name !== 'takesBack' && name !== 'takesItem') otherwise = null;
+            if (name !== 'later' && name !== 'goesOn' && name !== 'takesBack' && name !== 'takesItem' && name !== 'hasRadio') otherwise = null;
             if (!waiting || !later) return (auralis[name] as (...given: unknown[]) => unknown)(...given);
             const plays = PLAYS.includes(name);
             // Only the last that is to play does.

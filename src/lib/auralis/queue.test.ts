@@ -599,12 +599,12 @@ describe('books and podcasts', () => {
     it('a podcast’s next episode is for the server to pick, from its page as that is', async () => {
         const show = { source: 'abs', id: 'show' } as const;
         await playCard({ ref: show, kind: 'show' });
-        await playCard({ ref: show, kind: 'show' }, { kind: 'show', ref: show, sort: 'newest', unplayed: true });
-        await playItem('abs:e1', { of: { kind: 'show', ref: show, sort: 'oldest', unplayed: false } });
+        await playCard({ ref: show, kind: 'show' }, { kind: 'show', ref: show, sort: 'newest' });
+        await playItem('abs:e1', { of: { kind: 'show', ref: show, sort: 'oldest' } });
         expect(await taps()).toEqual([
             { type: 'playItem', ref: show, of: { kind: 'show', ref: show } },
-            { type: 'playItem', ref: show, of: { kind: 'show', ref: show, sort: 'newest', unplayed: true } },
-            { type: 'playItem', ref: { source: 'abs', id: 'e1' }, of: { kind: 'show', ref: show, sort: 'oldest', unplayed: false } },
+            { type: 'playItem', ref: show, of: { kind: 'show', ref: show, sort: 'newest' } },
+            { type: 'playItem', ref: { source: 'abs', id: 'e1' }, of: { kind: 'show', ref: show, sort: 'oldest' } },
         ]);
     });
 
