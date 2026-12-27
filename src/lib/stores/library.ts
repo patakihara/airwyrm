@@ -1,5 +1,5 @@
 // Library store - manages music library state
-import { writable, derived, get } from 'svelte/store';
+import { writable, derived, get, type Writable } from 'svelte/store';
 import type { Track, Album, Artist, Playlist, ScanBatchEvent } from '$lib/api/tauri';
 import { getLibrary, getLibrarySummary, getPlaylists, getPlaylistTracks, getPlaylistTrackCounts, getAlbumCoverSrc, getAlbumArtSrc, getTracksPaginated, getAlbumsPaginated, searchLibrary, convertFileSrc } from '$lib/api/tauri';
 import { customArtworks, getCustomArtworkSync, notifyCoverChange } from './customArtwork';
@@ -927,21 +927,62 @@ export async function loadMoreTracks(): Promise<boolean> {
     }
 }
 
-const loadingAll = new Set<() => Promise<boolean>>();
+/** One list of the library, and how the rest of it is read. */
+interface Whole<T> { list: Writable<T[]>; count: Writable<number>; read: (offset: number) => Promise<T[]> }
 
-/** Loads what is left with `more`, as an order of all of it needs. */
-export async function loadAll(more: () => Promise<boolean>): Promise<void> {
-    if (loadingAll.has(more)) return;
-    loadingAll.add(more);
-    try {
-        do {
-            // Only one thing loads at a time, and what asks meanwhile is told that there is no more.
-            while (get(isLoading)) await new Promise((done) => setTimeout(done, 100));
-        } while (await more());
-    } finally {
-        loadingAll.delete(more);
+async function loadRest<T extends { id: number }>({ list, count, read }: Whole<T>): Promise<void> {
+    for (;;) {
+        // Only one thing loads at a time.
+        while (get(isLoading)) await new Promise((done) => setTimeout(done, 50));
+        const from = get(list).length;
+        if (from >= get(count)) return;
+        isLoading.set(true);
+        const rest: T[] = [];
+        try {
+            for (;;) {
+                const more = await read(from + rest.length);
+                rest.push(...more);
+                if (more.length === 0 || from + rest.length >= get(count)) break;
+            }
+        } catch (error) {
+            console.error('[Library] Failed to load the rest:', error);
+        } finally {
+            isLoading.set(false);
+        }
+        // Read anew meanwhile it is shorter, and this would leave a gap.
+        if (get(list).length < from) continue;
+        if (rest.length > 0) {
+            list.update((now) => {
+                const there = new Set(now.map(({ id }) => id));
+                return [...now, ...rest.filter(({ id }) => !there.has(id))];
+            });
+        }
+        return;
     }
 }
+
+const loadingRest = new Map<unknown, Promise<void>>();
+
+/** Loads what is left of a list in one go, so that an order of all of it changes once. */
+function whole<T extends { id: number }>(of: Whole<T>): Promise<void> {
+    let going = loadingRest.get(of);
+    if (!going) {
+        going = loadRest(of).finally(() => loadingRest.delete(of));
+        loadingRest.set(of, going);
+    }
+    return going;
+}
+
+const allTracks: Whole<Track> = {
+    list: tracks, count: trackCount,
+    read: async (offset) => ingestTracks(await getTracksPaginated(CACHE_CONFIG.TRACK_BATCH_SIZE, offset)),
+};
+const allAlbums: Whole<Album> = {
+    list: albums, count: albumCount,
+    read: async (offset) => ingestAlbums(await getAlbumsPaginated(CACHE_CONFIG.TRACK_BATCH_SIZE, offset)),
+};
+export const loadAllTracks = () => whole(allTracks);
+export const loadAllAlbums = () => whole(allAlbums);
 
 /**
  * Load next paginated batch of albums and append to the store.

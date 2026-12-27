@@ -23,7 +23,7 @@
     playlists,
     loadPlaylists,
     resolveTrackCover,
-    loadAll,
+    loadAllTracks,
     loadMoreTracks,
     tracks as libraryTracks,
     trackCount,
@@ -321,7 +321,7 @@
 
   $: sortedTracks = cachedSortedTracks;
   // An order of the whole library needs all of it.
-  $: if (header !== null && sortField && tracks.length > 0) void loadAll(loadMoreTracks);
+  $: if (header !== null && sortField && tracks.length > 0) void loadAllTracks();
 
   $: headerChoices = [
     { id: "title", label: $_("trackList.title"), turns: true },
@@ -604,6 +604,22 @@
     return result;
   }
 
+  /** Every track there is to play, in the order shown. */
+  async function wholeList(): Promise<Track[]> {
+    if (header !== null) {
+      await loadAllTracks();
+      await tick();
+    }
+    return sortedTracks;
+  }
+
+  /** Plays the list from its track at `index`. An order of the whole library plays all of it. */
+  async function playSorted(index: number) {
+    const { id } = sortedTracks[index];
+    const list = sortField ? await wholeList() : sortedTracks;
+    playTracks(list, Math.max(0, list.findIndex((track) => track.id === id)), playbackContext);
+  }
+
   function playTrackAtIndex(trackIndex: number, trackId: number) {
     const track = sortedTracks[trackIndex];
     if (!track || getCachedUnavailable(track)) return;
@@ -622,7 +638,7 @@
         return;
       }
     }
-    playTracks(sortedTracks, trackIndex, playbackContext);
+    void playSorted(trackIndex);
   }
 
   function openTrackContextMenu(
@@ -680,8 +696,8 @@
     openTrackContextMenu(rect.left, rect.bottom, track, index);
   }
 
-  function handleMobileShuffleAll() {
-    const list = queueTracks && queueTracks.length > 0 ? queueTracks : sortedTracks;
+  async function handleMobileShuffleAll() {
+    const list = queueTracks && queueTracks.length > 0 ? queueTracks : await wholeList();
     const playable = list.filter((t) => !getCachedUnavailable(t));
     if (playable.length === 0) return;
     const randomTrack = playable[Math.floor(Math.random() * playable.length)];
@@ -1491,7 +1507,7 @@
                   return;
                 }
               }
-              playTracks(sortedTracks, currentFocused, playbackContext);
+              void playSorted(currentFocused);
             }
             return;
           }
@@ -1514,7 +1530,7 @@
               return;
             }
           }
-          playTracks(sortedTracks, currentFocused, playbackContext);
+          void playSorted(currentFocused);
           return;
         }
       }
@@ -1589,7 +1605,8 @@
   />
 {/if}
 
-<div class="track-list" class:external-scroll={externalScroll} bind:this={rootElement}>
+<div class="track-list" class:external-scroll={externalScroll} bind:this={rootElement}
+  data-no-swipe={$isMobile && effectiveMultiSelectMode ? "" : undefined}>
   {#if header !== null && tracks.length > 0 && !($isMobile && effectiveMultiSelectMode)}
     <LibraryHeader count={header} choices={headerChoices} onSort={sortFromHeader}
       sort={{ id: sortField, desc: sortDirection === "desc", seed: sortSeed }}>

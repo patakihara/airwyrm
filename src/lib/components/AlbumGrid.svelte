@@ -6,7 +6,7 @@
     import ArtistLinks from "./ArtistLinks.svelte";
     import {
         getAlbumCoverFromTracks,
-        loadAll,
+        loadAllAlbums,
         loadMoreAlbums,
     } from "$lib/stores/library";
     import { contextMenu } from "$lib/stores/ui";
@@ -49,7 +49,7 @@
     $: pausedAlbumId = !playing ? playingAlbumId : null;
 
     $: sort = $sorts.albums ?? AS_IT_IS;
-    $: if (sort.id !== null && !externalScroll && !disableLoadMore && albums.length > 0) void loadAll(loadMoreAlbums);
+    $: if (sort.id !== null && !externalScroll && !disableLoadMore && albums.length > 0) void loadAllAlbums();
     $: choices = [
         { id: "name", label: $_("trackList.sortTitleAZ", { default: "Name (A-Z)" }) },
         { id: "name-desc", label: $_("trackList.sortTitleZA", { default: "Name (Z-A)" }) },
