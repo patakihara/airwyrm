@@ -1,0 +1,103 @@
+/**
+ * What this device keeps to play with no connection. `src-tauri/src/auralis/offline.rs` fetches it, and goes on while no
+ * page is there; this asks for it and shows how far it is.
+ */
+import { derived, writable } from 'svelte/store';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { isTauri, type Track } from '$lib/api/tauri';
+import type { MediaRef } from './api';
+
+export interface Download {
+    ref: MediaRef;
+    title: string;
+    sub: string | null;
+    art: string | null;
+    /** A song is listed only until the library has its file. */
+    isSong: boolean;
+    state: 'waiting' | 'loading' | 'done' | 'failed';
+    /** From 0 to 1. */
+    progress: number;
+    /** On this device by now. */
+    bytes: number;
+    error: string | null;
+    addedAt: number;
+}
+
+interface Listed { items: Download[]; held: boolean }
+
+interface SongDone { track: number; path: string | null; error: string | null }
+
+/** `held` is whether nothing is fetched for now. */
+export const downloads = writable<Listed>({ items: [], held: false });
+
+const keyOf = (ref: MediaRef) => `${ref.source}:${ref.id}`;
+
+/** Each by its ref's key. */
+export const downloadOf = derived(downloads, ({ items }) => new Map(items.map((item) => [keyOf(item.ref), item])));
+
+/** Those who wait for a song's file, by its id in the library. */
+const waiting = new Map<number, { done: (path: string) => void; failed: (error: Error) => void }[]>();
+
+let begun: Promise<unknown> | undefined;
+
+/** Listens from the first call on. */
+export function followDownloads(): Promise<unknown> {
+    if (!isTauri()) return Promise.resolve();
+    begun ??= Promise.all([
+        listen<Listed>('auralis-downloads', ({ payload }) => downloads.set(payload)),
+        listen<SongDone>('auralis-song-downloaded', ({ payload: { track, path, error } }) => {
+            const those = waiting.get(track) ?? [];
+            waiting.delete(track);
+            those.forEach(({ done, failed }) => (path ? done(path) : failed(new Error(error ?? 'The download failed'))));
+        }),
+    ]).then(async () => downloads.set(await invoke<Listed>('auralis_downloads')));
+    return begun;
+}
+
+/** Keeps a book or an episode on this device. */
+export async function download(item: { ref: MediaRef; title: string; sub: string | null; art: string | null }): Promise<void> {
+    await followDownloads();
+    const { ref, title, sub, art } = item;
+    await invoke('auralis_download', { items: [{ ref, title, sub, art }] });
+}
+
+export const removeDownloads = (items: MediaRef[]) => invoke<void>('auralis_download_remove', { items });
+
+/** Has nothing be fetched for now, or goes on. */
+export const holdDownloads = (on: boolean) => invoke<void>('auralis_downloads_hold', { on });
+
+/** The ref of a song of Auralis's in the library, by its path. */
+export function songRef(path: string | null | undefined): MediaRef | null {
+    const [, source, id] = /^auralis:\/\/([^:]+):(.+)$/.exec(path ?? '') ?? [];
+    return source && id ? { source, id } : null;
+}
+
+/** Asks for the files of these songs, each to be at its path. Each answer comes once the library has its file. */
+export async function downloadSongs(songs: { track: Track; path: string }[]): Promise<Map<number, Promise<string>>> {
+    await followDownloads();
+    const files = new Map<number, Promise<string>>();
+    const items = songs.flatMap(({ track, path }) => {
+        const ref = songRef(track.path);
+        if (!ref) return [];
+        const file = new Promise<string>((done, failed) => {
+            waiting.set(track.id, [...(waiting.get(track.id) ?? []), { done, failed }]);
+        });
+        // Whoever asked may have left by the time it fails.
+        file.catch(() => undefined);
+        files.set(track.id, file);
+        const { title, artist, album } = track;
+        const song = {
+            track: track.id, path, title: title || null, artist: artist || null, album: album || null,
+            number: track.track_number || null, disc: track.disc_number || null, cover: track.cover_url || null,
+        };
+        return [{ ref, title: title ?? '', sub: artist ?? null, art: null, song }];
+    });
+    try {
+        await invoke('auralis_download', { items });
+    } catch (error) {
+        files.forEach((_, id) => waiting.delete(id));
+        throw new Error(String(error));
+    }
+    return files;
+}

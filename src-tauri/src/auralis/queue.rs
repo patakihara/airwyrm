@@ -9,6 +9,7 @@
 //! how it plays on without the server in `away`.
 
 mod away;
+mod downloaded;
 mod spoken;
 
 use std::collections::HashMap;
@@ -72,6 +73,33 @@ pub trait World: Luck {
     fn any_song(&mut self, but: &[Media]) -> Option<Song>;
     /// Where the file `track` of the book or episode `media` is streamed from. None when the engine cannot play it.
     fn address(&mut self, media: &Media, track: &Track) -> Option<String>;
+    /// The file `track` of the book or episode `media` on this device, if it was downloaded.
+    fn file(&mut self, _media: &Media, _track: &Track) -> Option<String> {
+        None
+    }
+    /// The book or episode `media` as it was downloaded, once all of it is on this device.
+    fn downloaded(&mut self, _media: &Media) -> Option<Downloaded> {
+        None
+    }
+    /// Has a download of `media` keep what became known of it.
+    fn notes(&mut self, _media: &Media, _what: Noted) {}
+}
+
+/// What it takes to play a book or an episode without the server, but for its files.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Downloaded {
+    pub whole: Whole,
+    /// Where the person was in it, as far as this device knows, in seconds.
+    pub place: f64,
+    pub skips: Vec<Skip>,
+}
+
+pub enum Noted<'a> {
+    Whole(&'a Whole),
+    Skips(&'a [Skip]),
+    /// Where the person is in it, in seconds.
+    Place(f64),
+    Speed(&'a Speed),
 }
 
 /// What the engine plays an entry from.
@@ -519,6 +547,16 @@ struct Asked {
     plays: bool,
     since: i64,
     looks: u32,
+    /// What was chosen, while neither the server was told of it nor this device plays it by itself.
+    chosen: Option<Chosen>,
+}
+
+/// A downloaded book or episode that a person chose, from there or from where they are in it.
+#[derive(Clone, Debug, PartialEq)]
+struct Chosen {
+    media: Media,
+    from: Option<f64>,
+    of: Option<Of>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -887,6 +925,7 @@ impl Player {
             Event::Answer { session, asked, all_told } => {
                 was_away = std::mem::take(&mut self.away);
                 (self.doubts, self.said_waits) = (false, false);
+                self.tells_of_chosen(world);
                 if let Some(session) = session.filter(|_| all_told && asked == self.changes) {
                     self.take(*session, world);
                     answered = true;
@@ -904,8 +943,11 @@ impl Player {
                 // The error comes next, and has it shown.
                 return vec![];
             }
-            Event::Planned { media, plan } => self.is_planned(media, plan),
-            Event::Skips { media, skips } => self.has_skips(media, skips),
+            Event::Planned { media, plan } => self.is_planned(media, plan, world),
+            Event::Skips { media, skips } => {
+                world.notes(&media, Noted::Skips(&skips));
+                self.has_skips(media, skips);
+            }
             Event::PlayAt(speed) => self.play_at(speed, world),
             Event::Kept => self.goes_on(world),
             Event::LetGo { sounds, clear } => self.let_go(sounds, clear, world),
@@ -1953,7 +1995,7 @@ impl Player {
     /// Has the server say what this device cannot know.
     fn ask(&mut self, what: Wanted, plays: bool, world: &dyn World) {
         let reads = what == Wanted::Next;
-        self.asked = Some(Asked { what, plays, since: world.now(), looks: 0 });
+        self.asked = Some(Asked { what, plays, since: world.now(), looks: 0, chosen: None });
         if reads {
             self.effects.push(Effect::ReadSession { after: Duration::ZERO });
         }
@@ -2136,14 +2178,17 @@ impl Player {
             now.is_held = false;
         }
         let playing = self.playing;
-        let Some(now) = self.now.as_mut().filter(|_| playing) else {
+        let Some(now) = self.now.as_ref().filter(|_| playing) else {
             self.playing = false;
             if let Some(now) = &mut self.now {
                 now.stage = Stage::Idle;
             }
             return self.effects.push(Effect::Stop);
         };
-        let (entry, at) = (now.entry.clone(), now.position);
+        if now.entry.queue == QueueType::Spoken {
+            self.knows_download(world);
+        }
+        let Some((entry, at)) = self.now.as_ref().map(|now| (now.entry.clone(), now.position)) else { return };
         let sound = self.sound(&entry, at, world);
         let awaits = sound.is_none() && self.awaits(&entry);
         let Some(now) = &mut self.now else { return };
@@ -2190,6 +2235,7 @@ impl Player {
 
     /// Keeps the person's speed for a book or a show, whichever queue plays it.
     fn play_at(&mut self, speed: Speed, world: &mut dyn World) {
+        world.notes(&speed.of, Noted::Speed(&speed));
         if let Some(whole) = &mut self.whole {
             rules::set_speed(&mut whole.speed, &speed);
         }
@@ -2274,6 +2320,9 @@ impl Player {
         }
         let (item_id, ms) = (now.entry.id().to_string(), (now.position * 1000.0).round() as u64);
         let listened = std::mem::take(&mut now.untold);
+        if now.entry.queue == QueueType::Spoken {
+            world.notes(&now.named().media, Noted::Place(now.position));
+        }
         session.queues.of_mut(session.active).position = Some(Position { ms, taken_at: world.now() });
         self.log(vec![Told::Position { item_id, ms, listened, paused, back_to: None }], world);
         self.is_told(world.now());

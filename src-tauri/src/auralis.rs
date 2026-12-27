@@ -38,6 +38,7 @@ pub mod library;
 mod line;
 pub mod lists;
 mod log;
+pub mod offline;
 pub mod outside;
 pub mod plays;
 mod queue;
@@ -137,6 +138,8 @@ pub(crate) struct Auralis {
     manner: Mutex<outside::Manner>,
     /// Whether that queue has the engine play as books and podcasts do.
     plays_spoken: AtomicBool,
+    /// What is kept on this device.
+    shelf: offline::Shelf,
 }
 
 /// How loud the engine was told to be, as the bits of a number.
@@ -215,6 +218,7 @@ impl Auralis {
         // First, so that a tap of a page that now has Auralis's queue comes after it.
         self.tell_queue(Message::Look);
         self.emit("auralis-status", self.status());
+        self.shelf.looks_again(self);
         // Podcasts and books are there only for who is signed in.
         car::tell_changed("root");
     }
@@ -301,6 +305,7 @@ impl Listens for Auralis {
             return Err("The sign-in changed".into());
         }
         self.update(|s| s.person = person.clone());
+        self.shelf.looks_again(self);
         Ok(person)
     }
 }
@@ -414,6 +419,7 @@ pub fn start(dir: PathBuf, db: Database) {
         desk: remote::Desk::default(),
         manner: Mutex::new(saved.speeds.into()),
         plays_spoken: AtomicBool::new(false),
+        shelf: offline::Shelf::new(&dir),
         app: OnceLock::new(),
         db,
         file,
@@ -432,6 +438,8 @@ pub fn start(dir: PathBuf, db: Database) {
     tauri::async_runtime::spawn(serve(me, listener));
     tauri::async_runtime::spawn(report(me, queue));
     tauri::async_runtime::spawn(plays::keep(me, told, dir.clone()));
+    tauri::async_runtime::spawn(offline::run(me));
+    tauri::async_runtime::spawn(offline::refresh(me));
     let (player, talk) = shell::new(outside::Here::new(me), dir, way);
     std::thread::spawn(move || player.run());
     tauri::async_runtime::spawn(talk.run(me));
@@ -878,6 +886,7 @@ fn action(name: &str) -> bool {
 fn online() {
     let Some(me) = AURALIS.get() else { return };
     me.tell_queue(Message::Online);
+    me.shelf.is_online();
     let _ = me.plays.send(plays::Told::Retry);
 }
 

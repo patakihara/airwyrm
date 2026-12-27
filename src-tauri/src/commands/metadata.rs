@@ -70,6 +70,16 @@ pub async fn download_and_save_audio(
     println!("[Metadata] Downloading audio from URL...");
     download_file_with_progress(&app, &input.url, &input.path, input.headers.as_ref()).await?;
 
+    tag_audio(Some(&app), &input, &state).await
+}
+
+/// Gives the file at `input.path` the ending of what it is, and the song's tags. Answers with where it is then.
+pub(crate) async fn tag_audio(
+    app: Option<&AppHandle>,
+    input: &DownloadAudioInput,
+    state: &Database,
+) -> Result<String, String> {
+    let path = std::path::Path::new(&input.path);
     // Probe the actual file type
     let actual_file_type = Probe::open(path)
         .ok()
@@ -91,14 +101,14 @@ pub async fn download_and_save_audio(
                 fs::rename(path, &corrected)
                     .map_err(|e| format!("Failed to rename file to correct extension: {}", e))?;
                 // Emit progress event after rename so frontend can match on the correct filename
-                let _ = app.emit(
+                let _ = app.map(|app| app.emit(
                     "download://progress",
                     DownloadProgress {
                         path: corrected.to_string_lossy().to_string(),
                         current: 0,
                         total: 0,
                     },
-                );
+                ));
             }
             corrected
         }
@@ -153,19 +163,19 @@ pub async fn download_and_save_audio(
     }
 
     match final_ext.as_str() {
-        "m4a" | "mp4" | "alac" => match write_m4a_metadata(&final_path, &input, cover_data).await {
+        "m4a" | "mp4" | "alac" => match write_m4a_metadata(&final_path, input, cover_data).await {
             Ok(()) => println!("[Metadata] Successfully wrote M4A metadata"),
             Err(e) => eprintln!("[Metadata] Warning: Could not write M4A metadata: {}", e),
         },
         "mp3" | "ogg" | "opus" | "wav" | "aiff" | "aac" => {
             // For other formats handled by lofty
-            match write_metadata_to_file(&final_path, &input, cover_data).await {
+            match write_metadata_to_file(&final_path, input, cover_data).await {
                 Ok(()) => println!("[Metadata] Successfully wrote metadata to file"),
                 Err(e) => eprintln!("[Metadata] Warning: Could not write metadata: {}", e),
             }
         }
         "flac" => {
-            match write_flac_metadata(&final_path, &input, cover_data) {
+            match write_flac_metadata(&final_path, input, cover_data) {
                 Ok(()) => println!("[Metadata] Successfully wrote FLAC metadata using metaflac"),
                 Err(e) => eprintln!("[Metadata] Failed to write FLAC metadata: {}", e),
             }

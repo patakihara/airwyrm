@@ -10,6 +10,7 @@ import { loadLibrary } from '$lib/stores/library';
 import { isMobilePlatform } from '$lib/stores/mobile';
 import { type Track, audioGetStreamUrl } from '$lib/api/tauri';
 import { lyricsManager } from '$lib/lyrics';
+import { downloads, downloadSongs, songRef } from '$lib/auralis/downloads';
 
 export interface DownloadProgress {
     current: number;
@@ -33,6 +34,9 @@ interface DownloadTrackOptions {
     setupListener?: boolean;
 
     onProgress?: (bytesCurrent: number, bytesTotal: number) => void;
+
+    /** The file of a song of Auralis's that was asked for already. */
+    file?: Promise<string>;
 }
 
 /**
@@ -132,6 +136,47 @@ function generateFilename(track: Track): string {
     return `${artist} - ${title}.m4a`;
 }
 
+/** Where a song of Auralis's goes. Its ending is set right once the file is there. */
+const songFile = async (track: Track, folder: string) => ({ track, path: await join(folder, generateFilename(track)) });
+
+/** Says how far the song is, until what it answers is called. */
+function followSong(track: Track, onProgress: (bytesCurrent: number, bytesTotal: number) => void): () => void {
+    const ref = songRef(track.path);
+    return downloads.subscribe(({ items }) => {
+        const item = items.find((item) => item.ref.source === ref?.source && item.ref.id === ref.id);
+        if (item && item.progress > 0) onProgress(item.bytes, Math.round(item.bytes / item.progress));
+    });
+}
+
+/** Has `track` be the file at `actualPath`, with its lyrics beside it. */
+async function noteDownload(track: Track, actualPath: string): Promise<string> {
+    // Update the in-memory track to reflect its new local state
+    track.local_src = actualPath;
+    track.path = actualPath;
+    track.source_type = 'local';
+
+    // Fetch and save lyrics for offline use
+    try {
+        const lyrics = await lyricsManager.fetchLyrics(
+            track.title,
+            track.artist,
+            track.album,
+            track.duration
+        );
+        if (lyrics) {
+            await invoke('save_lrc_file', {
+                musicPath: actualPath,
+                lrcContent: lyrics.raw
+            });
+            console.log(`[DownloadService] Lyrics saved for "${track.title}" at ${actualPath}.lrc`);
+        }
+    } catch (lyricErr) {
+        console.warn(`[DownloadService] Failed to fetch lyrics for "${track.title}":`, lyricErr);
+        // Non-fatal
+    }
+    return actualPath;
+}
+
 /**
  * Download a single track.
  *
@@ -145,7 +190,7 @@ export async function downloadTrack(
     track: Track,
     options: DownloadTrackOptions = {}
 ): Promise<string> {
-    const { setupListener = true, onProgress } = options;
+    const { setupListener = true, onProgress, file } = options;
 
     // On Android, ensure we have storage permission before proceeding
     const isAndroid = typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
@@ -167,6 +212,16 @@ export async function downloadTrack(
         throw new Error('Track cannot be saved offline. It may already be a local file or no media provider is active.');
     }
 
+    if (songRef(track.path)) {
+        const asked = file ?? (await downloadSongs([await songFile(track, downloadLocation)])).get(track.id)!;
+        const unfollow = onProgress && followSong(track, onProgress);
+        try {
+            return await noteDownload(track, await asked);
+        } finally {
+            unfollow?.();
+        }
+    }
+
     let streamUrl: string | null = null;
     let streamHeaders: Record<string, string> | undefined = undefined;
     let resolvedCoverUrl: string | null = track.cover_url || null;
@@ -185,10 +240,6 @@ export async function downloadTrack(
                 resolvedCoverUrl = null;
             }
         }
-    } else if (track.path?.startsWith('auralis://')) {
-        const { streamUrl: auralisUrl, isCover, coverUrl } = await import('$lib/auralis/paths');
-        streamUrl = auralisUrl(track.path);
-        if (isCover(resolvedCoverUrl)) resolvedCoverUrl = coverUrl(resolvedCoverUrl);
     } else {
         const runtime = pluginStore.getRuntime();
         if (!runtime) {
@@ -240,30 +291,7 @@ export async function downloadTrack(
             }
         });
 
-        // Update the in-memory track to reflect its new local state
-        track.local_src = actualPath;
-        track.path = actualPath;
-        track.source_type = 'local';
-
-        // Fetch and save lyrics for offline use
-        try {
-            const lyrics = await lyricsManager.fetchLyrics(
-                track.title,
-                track.artist,
-                track.album,
-                track.duration
-            );
-            if (lyrics) {
-                await invoke('save_lrc_file', {
-                    musicPath: actualPath,
-                    lrcContent: lyrics.raw
-                });
-                console.log(`[DownloadService] Lyrics saved for "${track.title}" at ${actualPath}.lrc`);
-            }
-        } catch (lyricErr) {
-            console.warn(`[DownloadService] Failed to fetch lyrics for "${track.title}":`, lyricErr);
-            // Non-fatal, continue with database update
-        }
+        await noteDownload(track, actualPath);
 
         // Persist to database using the actual final path
         try {
@@ -307,6 +335,17 @@ export async function downloadTracks(
         failed: []
     };
 
+    // Asked for all at once, those of Auralis's come also when no page waits for them any more.
+    const songs = downloadableTracks.filter((track) => songRef(track.path));
+    let files = new Map<number, Promise<string>>();
+    if (songs.length > 0) {
+        const { ensureStoragePermission } = await import('$lib/api/tauri');
+        if (!(await ensureStoragePermission())) {
+            throw new Error('Storage permission is required to download files. Please grant permission in app settings.');
+        }
+        files = await downloadSongs(await Promise.all(songs.map((track) => songFile(track, downloadLocation))));
+    }
+
     for (let i = 0; i < downloadableTracks.length; i++) {
         const track = downloadableTracks[i];
 
@@ -338,7 +377,18 @@ export async function downloadTracks(
         try {
             // Tell downloadTrack NOT to set up its own listener since we already have one
             // This prevents duplicate listeners and memory leaks
-            const savedPath = await downloadTrack(track, { setupListener: false });
+            const savedPath = await downloadTrack(track, {
+                setupListener: false,
+                file: files.get(track.id),
+                onProgress: (bytesCurrent, bytesTotal) =>
+                    onProgress?.({
+                        current: i + 1,
+                        total: downloadableTracks.length,
+                        currentTrack: track,
+                        bytesCurrent,
+                        bytesTotal
+                    })
+            });
             result.success.push(savedPath);
         } catch (error) {
             result.failed.push({

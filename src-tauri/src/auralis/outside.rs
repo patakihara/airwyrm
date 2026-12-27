@@ -15,7 +15,7 @@ use super::library::{COVER, TRACK, stream_url};
 use super::line::{self as file, Entry, Media, Origin, OriginKind, Speed};
 use super::lists;
 use super::plays::{Play, Told};
-use super::queue::{Adopted, CRASHED, Effect, Event, Handed, Page, Snapshot, Song, Sound, Tap, World};
+use super::queue::{Adopted, CRASHED, Downloaded, Effect, Event, Handed, Noted, Page, Snapshot, Song, Sound, Tap, World};
 use super::remote::Sign;
 use super::rules::Luck;
 use super::shell::{self, Message, Outside, Who};
@@ -198,7 +198,7 @@ fn looks_of(db: &Connection, key: &str, is_there: impl Fn(&str) -> bool) -> rusq
 }
 
 /// Where on the server a cover of the library's is, as `coverPath` on the page has it.
-fn cover_path(cover: &str) -> Option<String> {
+pub(super) fn cover_path(cover: &str) -> Option<String> {
     let of = cover.strip_prefix(COVER)?;
     Some(if of.starts_with('/') { of.into() } else { format!("/api/media/{of}/art") })
 }
@@ -352,6 +352,7 @@ impl Here {
         }
         let Looks { album, file, cover } = self.looks.as_ref().map(|(_, looks)| looks.clone()).unwrap_or_default();
         let on_server = |path: String| format!("{}{path}", media_base(&self.me.saved()));
+        let file = file.or_else(|| self.me.shelf.cover(self.me, &sign.media));
         let art = file.map(|file| format!("file://{file}")).or_else(|| match (sign.art, cover) {
             (Some(path), _) if path.starts_with('/') => Some(on_server(path)),
             (_, Some(cover)) => cover_path(&cover).map(on_server).or(Some(cover)),
@@ -436,6 +437,18 @@ impl World for Here {
         let base = media_base(&self.me.saved());
         // As `belongs_to` reads it.
         is_file.then(|| format!("{base}{}?item={}&at={}", track.url, media.key(), track.offset))
+    }
+
+    fn file(&mut self, media: &Media, track: &file::Track) -> Option<String> {
+        self.me.shelf.file(self.me, media, track)
+    }
+
+    fn downloaded(&mut self, media: &Media) -> Option<Downloaded> {
+        self.me.shelf.downloaded(self.me, media)
+    }
+
+    fn notes(&mut self, media: &Media, what: Noted) {
+        self.me.shelf.notes(self.me, media, what);
     }
 }
 

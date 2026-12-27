@@ -26,7 +26,7 @@ const TRY_AGAIN_SPOKEN: [Duration; 4] =
 /// With its place last known this many milliseconds ago, the server is asked first whether it was heard elsewhere.
 const PLACE_KEEPS: i64 = 60_000;
 /// For how long that is waited for.
-const PLACE_TAKES: Duration = Duration::from_secs(2);
+pub(super) const PLACE_TAKES: Duration = Duration::from_secs(2);
 /// After a seek the engine may still say where it was, for as many milliseconds.
 const AIMS: i64 = 3_000;
 /// The server keeps a listening record open for an hour without a word.
@@ -111,6 +111,18 @@ fn block_of(whole: &Whole, id: &str) -> Option<Block> {
     (!entries.is_empty()).then(|| Block::whole(Kind::Book, book(whole), entries, false))
 }
 
+/// As `block_of`, and an episode, or a book without chapters, as the one entry it is.
+pub(super) fn block_or_episode(whole: Whole, duration: Option<f64>, id: &str) -> Block {
+    block_of(&whole, id).unwrap_or_else(|| {
+        let Whole { media, title, by: sub, art, youtube, .. } = whole;
+        let mut entries = entries_of(vec![Song { media, title, sub, duration, art }], id);
+        for entry in &mut entries {
+            (entry.queue, entry.item.youtube) = (QueueType::Spoken, youtube);
+        }
+        Block::loose(Kind::Episode, entries)
+    })
+}
+
 /// Where a listener who left `entry` at `position` finds it again: there, or at its start once it was over.
 pub(super) fn left_at(entry: &Entry, position: f64) -> f64 {
     let end = entry.end_at.or_else(|| last_end(entry.tracks.as_deref()?));
@@ -150,10 +162,20 @@ impl Player {
         if entry.queue == QueueType::Music {
             return world.sound(entry);
         }
-        let tracks = self.tracks(entry)?;
-        let track = tracks.iter().rfind(|track| track.offset <= at + ROUNDING).unwrap_or(&tracks[0]);
+        let media = &entry.item.named.media;
+        let downloaded;
+        let tracks = match self.tracks(entry) {
+            Some(tracks) => tracks,
+            None => {
+                downloaded = world.downloaded(media)?.whole.tracks;
+                &downloaded[..]
+            }
+        };
+        let track = tracks.iter().rfind(|track| track.offset <= at + ROUNDING).or(tracks.first())?;
         let part = Some(Part { from: track.offset, to: track.offset + track.duration });
-        Some(Sound { path: world.address(&entry.item.named.media, track)?, gain: None, streamed: true, part })
+        let file = world.file(media, track);
+        let streamed = file.is_none();
+        Some(Sound { path: file.or_else(|| world.address(media, track))?, gain: None, streamed, part })
     }
 
     /// Whether the server is still to say how `entry` plays, and from where.
@@ -291,6 +313,10 @@ impl Player {
         self.skips = Some(Skips { media, parts, lets });
     }
 
+    pub(super) fn has_skips_of(&self, media: &Media) -> bool {
+        self.skips.as_ref().is_some_and(|skips| skips.media == *media)
+    }
+
     /// Goes to the end of the part to pass over that has come. Whether there was one.
     pub(super) fn passes_over(&mut self, world: &mut dyn World) -> bool {
         let Some((now, skips)) = self.now.as_ref().zip(self.skips.as_mut()) else { return false };
@@ -412,6 +438,14 @@ impl Player {
             self.page = of.filter(|of| of.sort.is_some()).map(|of| (media, of));
             return self.play(world);
         }
+        if world.downloaded(&media).is_some() {
+            return self.chooses(Chosen { media, from, of }, world);
+        }
+        self.asks_for_item(media, from, of, world);
+    }
+
+    /// Has the server play the book or episode `media`, and say from where.
+    pub(super) fn asks_for_item(&mut self, media: Media, from: Option<f64>, of: Option<Of>, world: &mut dyn World) {
         self.say_position(!self.playing, world);
         let is_show = of.as_ref().is_some_and(|of| of.media.as_ref() == Some(&media));
         let refs = vec![Added { media: media.clone(), item_id: None }];
@@ -446,12 +480,7 @@ impl Player {
         let refs = vec![Added { media: song.media.clone(), item_id: None }];
         let Song { media, title, sub, duration, art } = song;
         let whole = Whole { media, title, by: sub, art, youtube: None, tracks: vec![], chapters, speed: None };
-        let block = block_of(&whole, &id).unwrap_or_else(|| {
-            let Whole { media, title, by: sub, art, .. } = whole;
-            let mut entries = entries_of(vec![Song { media, title, sub, duration, art }], &id);
-            entries.iter_mut().for_each(|entry| entry.queue = QueueType::Spoken);
-            Block::loose(Kind::Episode, entries)
-        });
+        let block = block_or_episode(whole, duration, &id);
         let to = rules::added(session, how, &id, block, world.now(), world);
         let told = Told::Add { refs, how, start: None, from: None, of: None, shuffle: None };
         self.log_as(vec![(id, told, None)], world);
@@ -466,6 +495,7 @@ impl Player {
     /// The server cannot be asked now. What a person chose is given up, and what is known plays.
     pub(super) fn is_unreached(&mut self, world: &mut dyn World) {
         (self.away, self.doubts) = (true, false);
+        self.plays_chosen(world);
         if self.waits_for_item() {
             self.gives_up(Notice::Unreached, world);
         }
@@ -528,6 +558,7 @@ impl Player {
     }
 
     pub(super) fn has_waited(&mut self, world: &mut dyn World) {
+        self.plays_chosen(world);
         let since = self.asked.as_ref().filter(|_| self.waits_for_item()).map(|asked| asked.since);
         if since.is_some_and(|since| world.now() - since >= ANSWER_WITHIN) {
             self.gives_up(Notice::Unreached, world);
@@ -608,10 +639,13 @@ impl Player {
         }
     }
 
-    pub(super) fn is_planned(&mut self, media: Media, plan: Planned) {
+    pub(super) fn is_planned(&mut self, media: Media, plan: Planned, world: &mut dyn World) {
         let Some(record) = self.record.as_mut().filter(|record| record.media == media) else { return };
         match plan {
-            Planned::Whole(whole) => self.whole = Some(*whole),
+            Planned::Whole(whole) => {
+                world.notes(&media, Noted::Whole(&whole));
+                self.whole = Some(*whole);
+            }
             Planned::Unreached => record.failed = true,
             Planned::Refused => {}
         }

@@ -241,7 +241,7 @@ pub enum SkipKind {
 }
 
 /// A part of an episode that the player passes over by itself, in seconds from the episode's start.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Skip {
     pub kind: SkipKind,
     pub start: f64,
