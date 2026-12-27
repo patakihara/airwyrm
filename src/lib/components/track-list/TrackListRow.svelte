@@ -9,7 +9,8 @@
   import { isTrackLoading } from "$lib/stores/player";
   import { multiSelect } from "$lib/stores/multiselect";
   import { trackSelectionStore } from "$lib/stores/trackSelectionStore";
-  import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
+  import { goToAlbumDetail } from "$lib/stores/view";
+  import { goToBy } from "$lib/auralis/by";
 
   export let track: Track;
   export let albumArt: string | null = null;
@@ -42,7 +43,7 @@
 
   function handleArtistSelect(name: string) {
     if (name) {
-      goToArtistDetail(name);
+      void goToBy(name, track);
     }
   }
 
