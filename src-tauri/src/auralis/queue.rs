@@ -3751,7 +3751,7 @@ mod tests {
                     },
                 },
                 "shuffle": false, "repeat": "queue", "stopsAfterThis": false,
-                "playing": true, "loading": true, "position": 0.0, "whole": null, "ends": null,
+                "playing": true, "loading": true, "position": 0.0, "whole": null, "ends": null, "speed": null,
                 "notice": { "kind": "skipped", "title": "b", "inARow": 1 },
             })
         );
