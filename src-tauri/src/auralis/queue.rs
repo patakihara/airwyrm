@@ -1350,10 +1350,13 @@ impl Player {
         change.play_radio(song, true, world);
         self.log_as(change.told, world);
         self.hold(change.to);
-        // What was asked for before is not to play any more.
-        self.asked = None;
+        if self.waits_for_item() {
+            // The book or episode chosen before is not to play any more.
+            self.asked = None;
+        }
         if let Some(now) = self.now.as_mut().filter(|now| now.stage == Stage::Ended) {
             // Once more, and not on with what follows.
+            self.asked = None;
             now.position = 0.0;
             self.begun += 1;
             self.playing = true;

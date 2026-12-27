@@ -15,8 +15,14 @@ impl Change {
     /// music going, `song` is put next and started: Play would end that in the two older styles.
     fn play_before(&mut self, song: Song, waiting: &[Entry], world: &mut dyn World) {
         if self.to.active == QueueType::Music && self.to.queues.music.plays_radio() {
+            let media = song.media.clone();
             let started = self.put_first(song, world).and_then(|id| rules::jumped(&self.to, &id, None));
-            if let Some((to, named)) = started.and_then(|to| Some((to.clone(), to.current()?.named.clone()))) {
+            if let Some((mut to, named)) = started.and_then(|to| Some((to.clone(), to.current()?.named.clone()))) {
+                // Of the picks only those behind it are still to come.
+                let is_it = |entry: &Entry| entry.autoplay && entry.item.named.media == media;
+                let last = to.upcoming.iter().position(is_it).unwrap_or(to.upcoming.len());
+                let mut at = 0..;
+                to.upcoming.retain(|entry| at.next().is_some_and(|at| at > last) || !entry.autoplay);
                 self.tell(Told::Started(named), to, world);
             }
             return;
