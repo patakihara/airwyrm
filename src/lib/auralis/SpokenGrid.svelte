@@ -2,6 +2,7 @@
   /** The audiobooks, or the podcasts, in the library's own grid. */
   import { onDestroy } from 'svelte';
   import { _ } from 'svelte-i18n';
+  import { counted } from '$lib/i18n/counted';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import LibraryHeader from '$lib/components/LibraryHeader.svelte';
   import MediaCard from '$lib/components/MediaCard.svelte';
@@ -45,7 +46,7 @@
     actionLabel={$_('auralis.tryAgain')} onAction={() => loadSpoken(which)} />
 {:else}
   {#if cards?.length}
-    <LibraryHeader count={`${cards.length} ${$_(which === 'books' ? 'auralis.audiobooks' : 'auralis.podcasts')}`} {choices} {sort} onSort={(sort) => setSort(which, sort)} />
+    <LibraryHeader count={$counted(cards.length, which === 'books' ? 'auralis.audiobooks' : 'auralis.podcasts')} {choices} {sort} onSort={(sort) => setSort(which, sort)} />
   {/if}
   <VirtualizedGrid
     items={sorted ?? []}

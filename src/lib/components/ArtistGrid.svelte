@@ -1,5 +1,6 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
+  import { counted } from "$lib/i18n/counted";
   import type { Artist } from "$lib/api/tauri";
   import { goToArtistDetail, goToSettings, activeHeroKey } from "$lib/stores/view";
   import { isMobile } from "$lib/stores/mobile";
@@ -189,7 +190,7 @@
 </script>
 
 {#if !externalScroll && artists.length > 0}
-  <LibraryHeader count={`${artists.length} ${$_("sidebar.artists")}`} {choices} {sort} onSort={(sort) => setSort("artists", sort)} />
+  <LibraryHeader count={$counted(artists.length, "sidebar.artists")} {choices} {sort} onSort={(sort) => setSort("artists", sort)} />
 {/if}
 
 <VirtualizedGrid
