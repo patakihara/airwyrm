@@ -2,9 +2,11 @@ package com.audionplayer.audion
 
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import android.support.v4.media.MediaBrowserCompat.MediaItem
 import android.support.v4.media.MediaDescriptionCompat
 import androidx.core.content.FileProvider
+import androidx.media.utils.MediaConstants
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -177,7 +179,7 @@ object AudionLibraryBridge {
         }
     }
 
-    /** scope is one of "tracks" / "albums" / "artists" / "playlists" */
+    /** scope is one of "tracks" / "albums" / "artists" / "playlists", or "auralis" for podcasts and books */
     fun search(context: Context, scope: String, query: String): List<MediaItem> {
         val json = safeNativeCall("[]") { searchNative(scope, query) }
         return parseNodes(context, json)
@@ -217,11 +219,31 @@ object AudionLibraryBridge {
                 descriptionBuilder.setIconUri(it)
             }
 
+            extrasOf(node)?.let { descriptionBuilder.setExtras(it) }
+
             val browsable = node.optBoolean("browsable", false)
             val flag = if (browsable) MediaItem.FLAG_BROWSABLE else MediaItem.FLAG_PLAYABLE
             items.add(MediaItem(descriptionBuilder.build(), flag))
         }
         return items
+    }
+
+    /** the heading a podcast or book stands under, and how much of it was heard */
+    private fun extrasOf(node: JSONObject): Bundle? {
+        val extras = Bundle()
+        if (!node.isNull("group")) {
+            extras.putString(MediaConstants.DESCRIPTION_EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, node.getString("group"))
+        }
+        val progress = node.optDouble("progress", 0.0)
+        if (progress > 0) {
+            extras.putInt(
+                MediaConstants.DESCRIPTION_EXTRAS_KEY_COMPLETION_STATUS,
+                if (progress < 1) MediaConstants.DESCRIPTION_EXTRAS_VALUE_COMPLETION_STATUS_PARTIALLY_PLAYED
+                else MediaConstants.DESCRIPTION_EXTRAS_VALUE_COMPLETION_STATUS_FULLY_PLAYED
+            )
+            extras.putDouble(MediaConstants.DESCRIPTION_EXTRAS_KEY_COMPLETION_PERCENTAGE, progress.coerceAtMost(1.0))
+        }
+        return if (extras.isEmpty) null else extras
     }
 
     private fun trackDescription(context: Context, mediaId: String, track: JSONObject): MediaDescriptionCompat {

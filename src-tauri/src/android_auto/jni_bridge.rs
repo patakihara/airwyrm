@@ -14,7 +14,7 @@ use jni::{JNIEnv, JavaVM};
 use crate::audio::player::{AdvanceDirection, PlayerCommand, PlayerStateSync, RepeatMode};
 use crate::audio::worker::{AudioCommand, PlaybackStateSync};
 use crate::db::Database;
-use super::{resolve_children, resolve_leaf, resolve_playback_context, search_scoped, SearchScope};
+use super::{resolve_children, resolve_leaf, resolve_playback_context, search_scoped, with_covers, SearchScope};
 
 /// set once from the tauri setup hook (see lib.rs), read from every jni call below
 /// a plain OnceLock rather than tauri's own state system because
@@ -463,6 +463,11 @@ pub fn init_database_cold_start(app_data_dir: &str) {
         let player = PlayerStateSync::new(player_event_rx, playback.clone());
         set_playback_and_player(playback, player);
         tracing::info!("[android_auto] audio engine cold-started");
+
+        // a car plays podcasts and books, and auralis's songs, without the page too
+        if let Some(db) = DATABASE.get() {
+            crate::auralis::start(dir, db.clone());
+        }
     });
 }
 
@@ -516,6 +521,10 @@ pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_getChild
 ) -> jstring {
     let id = read_jstring(&mut env, &node_id);
 
+    if let Some(json) = crate::auralis::car::children(&id) {
+        return jstring_from(&mut env, &json);
+    }
+
     let Some(db) = get_database() else {
         return jstring_from(&mut env, EMPTY_ARRAY);
     };
@@ -527,7 +536,7 @@ pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_getChild
             return jstring_from(&mut env, EMPTY_ARRAY);
         }
     };
-    let json = match resolve_children(&conn, &id) {
+    let json = match resolve_children(&conn, &id).map(|nodes| with_covers(&conn, nodes)) {
         Ok(nodes) => serde_json::to_string(&nodes).unwrap_or_else(|_| EMPTY_ARRAY.to_string()),
         Err(e) => {
             tracing::error!("[android_auto] resolve_children({id}) failed: {e}");
@@ -593,7 +602,8 @@ pub extern "system" fn Java_com_audion_app_AudionLibraryBridge_getItemNative<'lo
 
 /// Java_com_audionplayer_audion_AudionLibraryBridge_searchNative
 /// scope is one of "tracks" / "albums" / "artists" / "playlists",
-/// matching the 4 library chips (anything else returns an empty array)
+/// matching the 4 library chips, or "auralis" for podcasts and books
+/// (anything else returns an empty array)
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_searchNative<'local>(
     mut env: JNIEnv<'local>,
@@ -603,6 +613,11 @@ pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_searchNa
 ) -> jstring {
     let scope_str = read_jstring(&mut env, &scope);
     let query_str = read_jstring(&mut env, &query);
+
+    if scope_str == "auralis" {
+        let json = crate::auralis::car::search(&query_str);
+        return jstring_from(&mut env, &json);
+    }
 
     let scope = match scope_str.as_str() {
         "tracks" => SearchScope::Tracks,
@@ -626,7 +641,7 @@ pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_searchNa
             return jstring_from(&mut env, EMPTY_ARRAY);
         }
     };
-    let json = match search_scoped(&conn, scope, &query_str) {
+    let json = match search_scoped(&conn, scope, &query_str).map(|nodes| with_covers(&conn, nodes)) {
         Ok(nodes) => serde_json::to_string(&nodes).unwrap_or_else(|_| EMPTY_ARRAY.to_string()),
         Err(e) => {
             tracing::error!("[android_auto] search_scoped failed: {e}");

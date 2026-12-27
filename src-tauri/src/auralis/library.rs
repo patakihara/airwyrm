@@ -13,7 +13,6 @@ use reqwest::Method;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::{Emitter, Manager};
 
 use super::plays::Listens;
 use super::{Auralis, auralis, downloads, lists, media_base, refusal};
@@ -100,7 +99,7 @@ pub async fn auralis_sync_library(downloads: Option<String>) -> Result<Synced, S
     let print = super::base64url(&Sha256::digest(format!("{SHAPE}{}{answer}", me.saved().server)));
     let music: Music = serde_json::from_value(answer).map_err(|_| "Auralis sent an odd answer")?;
     let count = music.albums.iter().map(|a| a.tracks.len()).sum();
-    let db = me.app.state::<Database>().inner().clone();
+    let db = me.db.clone();
     let known = me.saved().library;
     let new = print.clone();
     let (changed, covers) = tauri::async_runtime::spawn_blocking(move || {
@@ -117,7 +116,7 @@ pub async fn auralis_sync_library(downloads: Option<String>) -> Result<Synced, S
     .await
     .map_err(|e| e.to_string())??;
     // The songs stand without the playlists, which an older server may not have and which stay as they were.
-    let lists = lists::mine(&me.app.state::<Database>())?.sync(true).await.unwrap_or_else(|e| {
+    let lists = lists::mine(&me.db)?.sync(true).await.unwrap_or_else(|e| {
         tracing::warn!("[AURALIS] playlists not synced: {e}");
         lists::Looked { changed: false, importing: false }
     });
@@ -127,7 +126,7 @@ pub async fn auralis_sync_library(downloads: Option<String>) -> Result<Synced, S
         return Err("Not signed in to Auralis".into());
     }
     if let (true, Some(folder)) = (changed || lists.changed, downloads) {
-        let db = me.app.state::<Database>().inner().clone();
+        let db = me.db.clone();
         let joined = tauri::async_runtime::spawn_blocking(move || downloads::rejoin_all(&db, &folder)).await;
         if let Err(e) = joined.map_err(|e| e.to_string()).and_then(|joined| joined) {
             tracing::warn!("[AURALIS] downloads not joined with their songs: {e}");
@@ -267,7 +266,7 @@ async fn save_covers(me: &'static Auralis, covers: Vec<(i64, String)>) {
         .count()
         .await;
     if saved > 0 {
-        let _ = me.app.emit("auralis-covers", saved);
+        me.emit("auralis-covers", saved);
     }
 }
 
@@ -284,8 +283,7 @@ async fn save_cover(me: &Auralis, album: i64, item: &str) -> Option<()> {
         return None;
     }
     let bytes = response.bytes().await.ok()?;
-    let db = me.app.state::<Database>();
-    let conn = db.conn.lock().ok()?;
+    let conn = me.db.conn.lock().ok()?;
     // Gone meanwhile, its id may be another album's soon.
     conn.query_row("SELECT 1 FROM albums WHERE id = ?1", [album], |_| Ok(())).optional().ok()??;
     let file = cover_storage::save_album_art(album, &bytes).ok()?;
@@ -295,8 +293,7 @@ async fn save_cover(me: &Auralis, album: i64, item: &str) -> Option<()> {
 /// Takes everything synced out again. What was saved as a file stays, as the phone's own.
 pub fn clear(me: &Auralis) -> Result<(), String> {
     me.update(|s| s.library = None);
-    let db = me.app.state::<Database>();
-    let mut conn = db.conn.lock().map_err(|e| e.to_string())?;
+    let mut conn = me.db.conn.lock().map_err(|e| e.to_string())?;
     let mut all = || -> rusqlite::Result<()> {
         let tx = conn.transaction()?;
         wipe(&tx)?;

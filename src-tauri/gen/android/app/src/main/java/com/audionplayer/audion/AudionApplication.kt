@@ -16,10 +16,11 @@ class AudionApplication : Application() {
             // launching an activity, and the jni bridge needs the lib loaded
             // by the time that service's first native call happens
             System.loadLibrary("audion_lib")
+            // first, since Auralis starts with the database and what it says before this is lost
+            AuralisPlayer.start(applicationContext)
             // cold-starts the database so browsing works even on that same
             // direct-start path, before tauri's own setup hook ever runs
             AudionLibraryBridge.initDatabase(this)
-            AuralisPlayer.start(applicationContext)
             // see initAudioContext's doc comment
             AudionLibraryBridge.initAudioContext(applicationContext)
         } catch (e: Exception) {

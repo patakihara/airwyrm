@@ -189,8 +189,8 @@ function inTurn<T>(name: string, command: string, given?: Record<string, unknown
 export const setLoudness = (loudness: { album: boolean; preamp: number; preventClipping: boolean }) =>
     invoke<void>('auralis_queue_loudness', { loudness });
 
-/** How fast music plays. The player knows the speed of a book or a podcast itself. */
-export const setMusicSpeed = (speed: number) => invoke<void>('auralis_queue_music_speed', { speed });
+/** How fast music plays, and what is spoken where Auralis has said no speed for it. */
+export const setSpeeds = (speeds: { spoken: number; music: number }) => invoke<void>('auralis_queue_speeds', speeds);
 
 /** What there is to show now; null without a session. */
 export const readSnapshot = () => invoke<Snapshot | null>('auralis_queue_now');

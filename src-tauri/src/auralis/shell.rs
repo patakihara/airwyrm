@@ -28,7 +28,7 @@ use serde_json::json;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::files::{file_of, read_kept, write_private};
-use super::line::{Media, Session, Speed, Whole};
+use super::line::{Media, Of, OfKind, Session, Speed, Whole};
 use super::log::{self, Log, Next, SESSION};
 use super::plays::{Listens, Play};
 use super::queue::{Adopted, Effect, Event, Handed, Kept, Page, Planned, Player, Snapshot, Song, Tap, World};
@@ -93,8 +93,9 @@ pub trait Outside: World + Send + 'static {
     fn took_back(&self);
     /// Tells the page that this queue broke and let go of the engine, so that Audion's goes on with what plays.
     fn broke(&self);
-    /// Has the page do this tap without this queue, which has no session and no server to get one from.
-    fn give_up(&self, tap: Tap);
+    /// Has the page do this tap without this queue, which has no session and no server to get one from. Without a page,
+    /// answers with the library's song that Audion's queue can play instead.
+    fn give_up(&self, tap: Tap) -> Option<i64>;
     /// Whoever is signed in hears this song, or it is over.
     fn heard(&self, play: Play, over: bool);
 }
@@ -184,7 +185,7 @@ pub struct Shell<O> {
     talk: mpsc::UnboundedSender<Word>,
     /// The player's `changes`, for the task to say with its answers.
     changes: Arc<AtomicU64>,
-    /// None until it was first looked, unless Audion's queue plays then.
+    /// None until it was first looked.
     owns: Option<bool>,
     aside: bool,
     passing: Option<Passing>,
@@ -257,13 +258,11 @@ pub fn way() -> (Sender<Message>, Receiver<Message>) {
     channel::unbounded()
 }
 
-/// The two that run the player: `Shell` on a thread of its own, and `Talk` as a task. Audion's queue has the engine when
-/// it `plays_already`.
+/// The two that run the player: `Shell` on a thread of its own, and `Talk` as a task.
 pub fn new<O: Outside>(
     outside: O,
     dir: PathBuf,
     (say, inbox): (Sender<Message>, Receiver<Message>),
-    plays_already: bool,
 ) -> (Shell<O>, Talk) {
     let (talk, words) = mpsc::unbounded_channel();
     let changes = Arc::new(AtomicU64::new(0));
@@ -275,7 +274,7 @@ pub fn new<O: Outside>(
         inbox,
         talk,
         changes: changes.clone(),
-        owns: plays_already.then_some(false),
+        owns: None,
         aside: false,
         passing: None,
         overheard: None,
@@ -694,16 +693,24 @@ impl<O: Outside> Shell<O> {
         let chosen = std::mem::take(&mut self.early).into_iter().map(|(_, tap)| tap).rfind(|tap| {
             matches!(tap, Tap::PlayList { .. } | Tap::PlayNow { .. } | Tap::PlayItem { .. })
         });
-        if let Some(tap) = chosen {
-            self.outside.give_up(tap);
+        if let Some(track) = chosen.and_then(|tap| self.outside.give_up(tap)) {
+            // Or what is pressed next would still come here.
+            self.set_aside(true);
+            self.outside.play_as_own(track);
         }
     }
 
     // ── Outside the page ────────────────────────────────────────────────────
 
     fn pressed(&mut self, press: Press) {
-        if let Press::Track(track) = press {
-            return self.play_track(track);
+        match press {
+            Press::Track(track) => return self.play_track(track),
+            // From where the person is in it, which the server knows.
+            Press::Item { media, show } => {
+                let of = show.map(|show| Of { kind: OfKind::Show, media: Some(show), list: None, at: None, sort: None, unplayed: None });
+                return self.chosen_outside(Tap::PlayItem { media, from: None, of });
+            }
+            _ => {}
         }
         // Audion's queue has come to play since it was pressed.
         if self.owns != Some(true) || self.aside {
@@ -747,8 +754,13 @@ impl<O: Outside> Shell<O> {
             self.set_aside(true);
             return self.outside.play_as_own(track);
         };
-        let takes_back = self.aside;
-        self.tapped(Tap::PlayList { songs, from, page, shuffle: None });
+        self.chosen_outside(Tap::PlayList { songs, from, page, shuffle: None });
+    }
+
+    /// Plays what was chosen without the page, which hears of it when its own queue had the engine.
+    fn chosen_outside(&mut self, tap: Tap) {
+        let takes_back = self.aside && self.owns == Some(true);
+        self.tapped(tap);
         if takes_back {
             self.outside.took_back();
         }
@@ -1134,6 +1146,8 @@ mod tests {
         faults: usize,
         /// The taps the page was given for Audion's queue.
         given: Vec<Tap>,
+        /// Without a page, the library's song that Audion's queue plays instead.
+        instead: Option<i64>,
         /// What the engine says before it answers that nothing follows, and whether it is changing to the next song.
         says: Vec<Event>,
         changes: bool,
@@ -1261,8 +1275,10 @@ mod tests {
         fn broke(&self) {
             self.does("broke".into());
         }
-        fn give_up(&self, tap: Tap) {
-            self.0.lock().unwrap().given.push(tap);
+        fn give_up(&self, tap: Tap) -> Option<i64> {
+            let mut state = self.0.lock().unwrap();
+            state.given.push(tap);
+            state.instead
         }
     }
 
@@ -1285,13 +1301,9 @@ mod tests {
         }
 
         fn of(app: App, folder: &Folder) -> Bench {
-            Bench::taking_over(app, folder, false)
-        }
-
-        fn taking_over(app: App, folder: &Folder, own_plays: bool) -> Bench {
             let way = way();
             app.0.lock().unwrap().inbox = Some(way.0.clone());
-            let (shell, talk) = new(app.clone(), folder.0.clone(), way, own_plays);
+            let (shell, talk) = new(app.clone(), folder.0.clone(), way);
             let mut bench = Bench { app, shell, talk };
             bench.shell.look();
             bench
@@ -1874,24 +1886,6 @@ mod tests {
     }
 
     #[test]
-    fn a_song_that_plays_before_this_starts_is_audion_s_until_a_tap() {
-        let folder = Folder::new();
-        let app = App::default();
-        app.is(true, Some("kara"));
-        let mut bench = Bench::taking_over(app, &folder, true);
-        assert_eq!(bench.app.done(), ["not ours"]);
-        bench.answers(session());
-        // The buttons and the engine's word are for the queue that plays, which is only heard and told of.
-        assert_eq!(bench.presses("pause"), [""; 0]);
-        assert_eq!(bench.presses("next"), [""; 0]);
-        bench.overhears("x", 1.0);
-        bench.shell.hear(Message::Overheard(None));
-        assert_eq!(bench.app.heard(), ["x for 1, playing", "x for 1, over"]);
-        assert_eq!((bench.app.done(), bench.signs()), (vec![], vec![]));
-        assert_eq!(bench.taps(Tap::Next), ["ours", "stop", "loop(false)", "play b from 0"]);
-    }
-
-    #[test]
     fn a_fault_in_one_thing_done_leaves_the_rest_working() {
         let folder = Folder::new();
         let mut bench = Bench::playing(&folder);
@@ -2425,6 +2419,42 @@ mod tests {
         bench.app.is(false, None);
         bench.looks();
         assert_eq!(bench.presses("play track:9"), ["audion plays 9"]);
+    }
+
+    #[test]
+    fn a_song_tapped_in_a_car_with_no_session_and_no_server_is_audion_s_to_play_and_to_pause() {
+        let mut bench = Bench::new(&Folder::new());
+        {
+            let mut state = bench.app.0.lock().unwrap();
+            (state.album, state.instead) = (["x", "y", "z"].map(listed).to_vec(), Some(1));
+        }
+        bench.asks(&away());
+        bench.hears_the_server();
+        let done = bench.presses("play track:1");
+        assert_eq!(done[done.len() - 2..], ["not ours", "audion plays 1"]);
+        assert!(!bench.app.0.lock().unwrap().here);
+        assert_eq!(bench.presses("pause"), [""; 0]);
+    }
+
+    #[test]
+    fn an_episode_tapped_in_a_car_plays_from_the_saved_place_and_the_server_hears_of_its_show() {
+        let folder = Folder::new();
+        let mut bench = Bench::playing(&folder);
+        let server = Fake::new();
+        let mut tale = Entry { start_at: 30.0, ..spoken("tale") };
+        tale.item.named.media = Media { source: "abs".into(), id: "tale".into() };
+        let mut session = with_spoken(session(), Some(tale), vec![]);
+        session.active = super::super::line::QueueType::Spoken;
+        *server.session.lock().unwrap() = serde_json::to_value(session).unwrap();
+        bench.sets_aside();
+        let done = bench.presses("play abs:tale of abs:show");
+        assert_eq!(done, ["ours", "stop", "loop(false)", "tell the page"]);
+        let told = Log::open(&folder.0, "kara").next_batch();
+        let is_of_show = |of: &Of| of.kind == OfKind::Show && of.media.as_ref().is_some_and(|show| show.key() == "abs:show");
+        assert!(told.iter().any(|command| matches!(&command.told, Told::Add { of: Some(of), .. } if is_of_show(of))), "{told:?}");
+        bench.asks(&server);
+        bench.hears_the_server();
+        assert_eq!(bench.app.done(), ["play tale@0 from 30"]);
     }
 
     // ── The network ─────────────────────────────────────────────────────────

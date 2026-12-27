@@ -258,8 +258,8 @@ pub enum Planned {
 /// What to do, in this order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
-    /// Play this from this second, in the place of all the engine holds. A book or an episode has a `speed`, and music
-    /// plays at that of all music.
+    /// Play this from this second, in the place of all the engine holds. `speed` is that kept for a
+    /// book or a show, once the server has said it.
     Play { sound: Sound, from: f64, speed: Option<f64> },
     /// Play the book or the episode that plays now this fast.
     Speed(f64),
@@ -562,7 +562,7 @@ pub struct Player {
     stops_after: bool,
     /// Whether the engine was told to play its song over and over.
     looping: bool,
-    /// How fast the engine was last told to play a book or an episode. None once it was told to play music.
+    /// The `Speed` that the engine was last told of. None once it plays what has none.
     pace: Option<f64>,
     /// How many songs in a row failed.
     failed: usize,
@@ -852,9 +852,9 @@ impl Change {
     }
 }
 
-/// How fast `entry` plays, unless it is music.
+/// How fast `entry` plays. None for music, and where the server has not said.
 fn pace_of(entry: &Entry) -> Option<f64> {
-    (entry.queue == QueueType::Spoken).then(|| entry.speed.as_ref().map_or(1.0, |speed| speed.rate))
+    entry.speed.as_ref().map(|speed| speed.rate)
 }
 
 impl Player {

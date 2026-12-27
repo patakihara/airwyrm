@@ -331,6 +331,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
 
     override fun onCreate() {
         super.onCreate()
+        AuralisPlayer.menu = this
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         registerReceiver(becomingNoisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, android.os.Handler(android.os.Looper.getMainLooper()))
@@ -523,9 +524,12 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         // to a single reasonable list length rather than 4x the per-scope limit
         result.detach()
         serviceScope.launch {
-            val merged = listOf("tracks", "albums", "artists", "playlists")
+            val own = listOf("tracks", "albums", "artists", "playlists")
                 .flatMap { scope -> AudionLibraryBridge.search(applicationContext, scope, query) }
                 .take(30)
+            // the best few podcasts and books come first, or the songs would leave no room for them
+            val spoken = AudionLibraryBridge.search(applicationContext, "auralis", query)
+            val merged = spoken.take(5) + own + spoken.drop(5).take(15)
             grantArtUriPermissions(merged)
             withContext(Dispatchers.Main) {
                 result.sendResult(merged)
@@ -734,13 +738,16 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
                     // fired when a track is tapped in auto's browse/search ui
                     // (not onPlay() => that's only for the transport play button)
+                    if (mediaId == null || AuralisPlayer.takes("play $mediaId")) return
+                    // a podcast or a book that auralis's queue does not play is the page's, see car.rs
+                    if (mediaId.startsWith("abs:")) {
+                        evaluateJs("window.__auralisPlayFromCar?.(${JSONObject.quote(mediaId)})")
+                        return
+                    }
                     // validate against our own "track:<id>" scheme before it ever reaches evaluateJs,
                     //  since this string becomes
                     // literal js source below
-                    if (mediaId == null || !mediaId.matches(Regex("^track:\\d+$"))) {
-                        return
-                    }
-                    if (!AuralisPlayer.takes("play $mediaId")) playTrack(mediaId)
+                    if (mediaId.matches(Regex("^track:\\d+$"))) playTrack(mediaId)
                 }
             })
 
@@ -1023,6 +1030,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
 
     override fun onDestroy() {
         if (AuralisPlayer.service === this) AuralisPlayer.service = null
+        if (AuralisPlayer.menu === this) AuralisPlayer.menu = null
         try {
             unregisterReceiver(becomingNoisyReceiver)
         } catch (_: IllegalArgumentException) {}

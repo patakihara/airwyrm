@@ -18,7 +18,7 @@ const MAY_STRAY: f64 = 1.5;
 const MAY_STRAY_FOR: Duration = Duration::from_secs(1);
 
 /// Something pressed outside the page, or what becomes of the sound there.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Press {
     Play,
     Pause,
@@ -32,11 +32,21 @@ pub enum Press {
     Repeat(Repeat),
     /// A song of the library, by its id there.
     Track(i64),
+    /// A book or an episode, as a car names it, and the show whose list it was tapped in.
+    Item { media: Media, show: Option<Media> },
     /// Another app, or a call, has the sound. It gives it back only when that is `for_now`.
     FocusLost { for_now: bool },
     FocusGained,
     /// The headphones are gone.
     Unplugged,
+}
+
+/// How the ref of a book, a show or an episode begins.
+const SPOKEN: &str = "abs:";
+
+fn spoken(key: &str) -> Option<Media> {
+    let (source, id) = key.split_once(':').filter(|(_, id)| key.starts_with(SPOKEN) && !id.is_empty())?;
+    Some(Media { source: source.into(), id: id.into() })
 }
 
 impl Press {
@@ -45,6 +55,14 @@ impl Press {
         let (what, more) = name.split_once(' ').unwrap_or((name, ""));
         Some(match (what, more) {
             ("play", "") => Press::Play,
+            ("play", item) if item.starts_with(SPOKEN) => {
+                let (media, show) = item.split_once(" of ").map_or((item, None), |(media, show)| (media, Some(show)));
+                let show = match show {
+                    Some(show) => Some(spoken(show)?),
+                    None => None,
+                };
+                Press::Item { media: spoken(media)?, show }
+            }
             ("pause", "") => Press::Pause,
             ("playPause", "") => Press::PlayPause,
             ("next", "") => Press::Next,
@@ -82,7 +100,7 @@ impl Press {
             Press::Seek(to) => Tap::Seek { to },
             Press::Shuffle(on) => Tap::Shuffle { on },
             Press::Repeat(mode) => Tap::Repeat { mode },
-            Press::Track(_) | Press::FocusLost { .. } | Press::FocusGained | Press::Unplugged => return None,
+            Press::Track(_) | Press::Item { .. } | Press::FocusLost { .. } | Press::FocusGained | Press::Unplugged => return None,
         })
     }
 }
@@ -178,9 +196,9 @@ impl Desk {
     }
 
     /// Whether `press` is for this queue. `owns` is whether it could have the engine.
-    pub fn takes(&self, press: Press, plays: bool, owns: bool) -> bool {
+    pub fn takes(&self, press: &Press, plays: bool, owns: bool) -> bool {
         match press {
-            Press::Track(_) => owns && !self.elsewhere.load(Relaxed),
+            Press::Track(_) | Press::Item { .. } => owns && !self.elsewhere.load(Relaxed),
             _ => self.writes(plays),
         }
     }
@@ -222,6 +240,7 @@ mod tests {
 
     #[test]
     fn each_press_is_read_by_its_name_and_any_other_is_not() {
+        let abs = |id: &str| Media { source: "abs".into(), id: id.into() };
         let names = [
             ("play", Press::Play),
             ("pause", Press::Pause),
@@ -236,6 +255,8 @@ mod tests {
             ("repeat one", Press::Repeat(Repeat::One)),
             ("repeat all", Press::Repeat(Repeat::Queue)),
             ("play track:7", Press::Track(7)),
+            ("play abs:b/1", Press::Item { media: abs("b/1"), show: None }),
+            ("play abs:e of abs:s", Press::Item { media: abs("e"), show: Some(abs("s")) }),
             ("focusLost", Press::FocusLost { for_now: false }),
             ("focusLost forNow", Press::FocusLost { for_now: true }),
             ("focusGained", Press::FocusGained),
@@ -244,7 +265,8 @@ mod tests {
         for (name, press) in names {
             assert_eq!(Press::read(name), Some(press));
         }
-        for name in ["", "love", "seek", "seek x", "seek NaN", "shuffle", "play album:7", "play track:x", "next 2"] {
+        let others = ["", "love", "seek", "seek x", "seek NaN", "shuffle", "play album:7", "play track:x", "next 2"];
+        for name in others.into_iter().chain(["play abs:", "play show:abs:s", "play abs:e of x", "play jellyfin:a"]) {
             assert_eq!(Press::read(name), None, "{name}");
         }
     }
@@ -321,19 +343,19 @@ mod tests {
     #[test]
     fn one_alone_shows_what_plays_and_has_the_buttons() {
         let desk = Desk::default();
-        assert!(desk.writes(true) && desk.takes(Press::Next, true, true));
+        assert!(desk.writes(true) && desk.takes(&Press::Next, true, true));
         // The switch is off, or Audion's queue plays.
-        assert!(!desk.writes(false) && !desk.takes(Press::Next, false, true));
+        assert!(!desk.writes(false) && !desk.takes(&Press::Next, false, true));
         // The page controls another device.
         desk.elsewhere.store(true, Relaxed);
-        assert!(!desk.writes(true) && !desk.takes(Press::Next, true, true) && !desk.takes(Press::Track(1), true, true));
+        assert!(!desk.writes(true) && !desk.takes(&Press::Next, true, true) && !desk.takes(&Press::Track(1), true, true));
     }
 
     #[test]
     fn a_song_tapped_in_a_car_is_taken_while_audion_s_queue_plays_too() {
         let desk = Desk::default();
-        assert!(desk.takes(Press::Track(1), false, true));
-        assert!(!desk.takes(Press::Track(1), false, false));
+        assert!(desk.takes(&Press::Track(1), false, true));
+        assert!(!desk.takes(&Press::Track(1), false, false));
     }
 
     #[test]

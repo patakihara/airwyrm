@@ -25,7 +25,7 @@ import {
 import { shuffleArray } from '$lib/stores/player/queue';
 import { _scrobblePrev, adoptPlayback, broadcastState, syncPlayerQueue } from '$lib/stores/player/playback';
 import { _startReckoning, _stopReckoning } from '$lib/stores/player/reckoning';
-import { musicSpeed, spokenSpeed } from '$lib/stores/player/speed';
+import { speeds, spokenSpeed } from '$lib/stores/player/speed';
 import { isWindowHidden } from '$lib/stores/offstage';
 import { isOnline } from '$lib/stores/network';
 import { searchQuery } from '$lib/stores/search';
@@ -40,7 +40,7 @@ import { chapterEnd, opening, queueOwned, registerQueueOwner, snapshot as onPage
 import { coverPath, isCover, trackPath } from './paths';
 import {
     handedOver, handOver, libraryTracks, onBroke, onGivesUp, onSnapshot, onTaken, ownPlays, readSnapshot, sayOnline, setAside, setElsewhere, setLoudness, setOutOfSight,
-    setMusicSpeed, tap, type Handed, type Page, type Repeat, type Row, type Snapshot, type Song, type Tap,
+    setSpeeds, tap, type Handed, type Page, type Repeat, type Row, type Snapshot, type Song, type Tap,
 } from './player';
 import { songTrack } from './provider';
 
@@ -900,7 +900,7 @@ export async function initAuralisQueue(): Promise<void> {
         const loudness = { album: replayGainMode === 'album', preamp: replayGainPreampDb, preventClipping: replayGainPreventClipping };
         void setLoudness(loudness).catch((e) => console.warn('[Auralis] The loudness settings did not arrive:', e));
     });
-    musicSpeed.subscribe((now) => void setMusicSpeed(now).catch((e) => console.warn('[Auralis] The speed of music did not arrive:', e)));
+    speeds.subscribe((now) => void setSpeeds(now).catch((e) => console.warn('[Auralis] The speeds did not arrive:', e)));
     try {
         session.set(await invoke<Session>('auralis_status'));
     } catch (e) {

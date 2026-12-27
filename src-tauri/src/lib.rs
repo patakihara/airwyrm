@@ -1077,7 +1077,8 @@ pub fn run() {
                     tracing::info!("Library watcher started");
                 });
             }
-            auralis::start(app.handle());
+            auralis::start(app_dir.clone(), database.clone());
+            auralis::attach(app.handle().clone());
             app.manage(commands::listenbrainz::ListenBrainzState::new());
             {
                 let subsonic_state = commands::subsonic::SubsonicState::new();
@@ -1742,7 +1743,7 @@ pub fn run() {
                     auralis::outside::auralis_queue_hand_over,
                     auralis::outside::auralis_queue_handed_over,
                     auralis::outside::auralis_queue_loudness,
-                    auralis::outside::auralis_queue_music_speed,
+                    auralis::outside::auralis_queue_speeds,
                     auralis::outside::auralis_speed,
                     auralis::auralis_online,
                     auralis::auralis_elsewhere,
@@ -2076,7 +2077,7 @@ pub fn run() {
                     auralis::outside::auralis_queue_hand_over,
                     auralis::outside::auralis_queue_handed_over,
                     auralis::outside::auralis_queue_loudness,
-                    auralis::outside::auralis_queue_music_speed,
+                    auralis::outside::auralis_queue_speeds,
                     auralis::outside::auralis_speed,
                     auralis::auralis_online,
                     auralis::auralis_elsewhere,

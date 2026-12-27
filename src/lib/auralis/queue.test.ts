@@ -687,8 +687,14 @@ describe('books and podcasts', () => {
         expect([get(player.playbackSpeed), rust.speeds.splice(0)]).toEqual([2, [{ of, rate: 2 }]]);
         await told(reading({ begun: 9, speed: { of: { source: 'abs', id: 'b2' }, rate: 1 } }));
         expect(get(player.playbackSpeed)).toBe(1);
+        // An older Auralis says none, and one is remembered here.
+        await told(reading({ begun: 10 }));
+        player.setSpeed(1.75);
+        await told(reading({ begun: 11 }));
+        expect([get(player.playbackSpeed), rust.speeds]).toEqual([1.75, []]);
+        player.setSpeed(1);
         // Music goes on at its own.
-        await told(snapshot({ begun: 10, speed: { of, rate: 2 } }));
+        await told(snapshot({ begun: 12, speed: { of, rate: 2 } }));
         expect(get(player.playbackSpeed)).toBe(1);
         player.setSpeed(1.25);
         expect([get(player.playbackSpeed), rust.speeds]).toEqual([1.25, []]);

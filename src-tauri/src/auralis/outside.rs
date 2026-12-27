@@ -8,7 +8,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::{Emitter, Manager, State};
+use tauri::{Manager, State};
 use tokio::sync::oneshot;
 
 use super::library::{COVER, TRACK, stream_url};
@@ -288,23 +288,38 @@ fn commands(effect: Effect) -> Vec<AudioCommand> {
     }
 }
 
-/// How fast music plays, by the page's settings, and over how many seconds one song fades into the next.
+/// How fast things play, by the page's settings, and over how many seconds one song fades into the next.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Manner {
+    spoken: f32,
     music: f32,
     pub(super) crossfade: u32,
 }
 
-impl Default for Manner {
-    fn default() -> Manner {
-        Manner { music: 1.0, crossfade: 0 }
+/// How fast music plays, and what is `spoken` while Auralis has said no speed for it, as an older one never does.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Speeds {
+    spoken: f32,
+    music: f32,
+}
+
+impl Default for Speeds {
+    fn default() -> Speeds {
+        Speeds { spoken: 1.0, music: 1.0 }
+    }
+}
+
+impl From<Speeds> for Manner {
+    fn from(Speeds { spoken, music }: Speeds) -> Manner {
+        Manner { spoken, music, crossfade: 0 }
     }
 }
 
 impl Manner {
-    /// Each book and podcast has a speed of its own, `spoken`, and their files never fade into each other.
-    fn commands(self, spoken: Option<f64>) -> [AudioCommand; 2] {
-        let (speed, crossfade) = spoken.map_or((self.music, self.crossfade), |speed| (speed as f32, 0));
+    /// Each book and show has a speed `kept` for it, and their files never fade into each other.
+    fn commands(self, is_spoken: bool, kept: Option<f64>) -> [AudioCommand; 2] {
+        let spoken = kept.map_or(self.spoken, |speed| speed as f32);
+        let (speed, crossfade) = if is_spoken { (spoken, 0) } else { (self.music, self.crossfade) };
         [AudioCommand::SetSpeed(speed), AudioCommand::SetCrossfadeSeconds(crossfade)]
     }
 }
@@ -321,7 +336,7 @@ pub(super) fn heard(event: &AudioEvent) -> Option<Event> {
 
 impl Here {
     pub(super) fn new(me: &'static Auralis) -> Here {
-        let db = me.app.state::<Database>().open_secondary_connection();
+        let db = me.db.open_secondary_connection();
         if let Err(e) = &db {
             tracing::error!("[AURALIS] the queue finds no files on this device: {e}");
         }
@@ -346,7 +361,7 @@ impl Here {
     }
 
     fn tell_engine(&self, command: AudioCommand) {
-        if let Some(engine) = self.me.app.try_state::<PlaybackStateSync>() {
+        if let Some(engine) = self.me.engine() {
             let _ = engine.send(command);
         }
     }
@@ -354,7 +369,7 @@ impl Here {
     /// Has the audio cache keep a stream that is about to be opened, and notes that a file of it is in use.
     fn use_cache(&mut self, sound: &Sound) {
         let Some(Cached { url, id }) = self.cached.remove(&sound.path) else { return };
-        let app = self.me.app.clone();
+        let Some(app) = self.me.app.get().cloned() else { return };
         briefly(move || {
             let (db, sync) = (app.state::<Database>(), app.try_state::<SyncState>());
             if let Some(sync) = sync {
@@ -438,7 +453,7 @@ impl Outside for Here {
         *self.me.queue_plays.write().unwrap() = here;
         if !here && self.me.plays_spoken.swap(false, Relaxed) {
             // How fast it plays from here on, the page says.
-            let [_, crossfade] = self.me.manner.lock().unwrap().commands(None);
+            let [_, crossfade] = self.me.manner.lock().unwrap().commands(false, None);
             self.tell_engine(crossfade);
         }
     }
@@ -447,11 +462,12 @@ impl Outside for Here {
         if let Effect::Play { sound, .. } | Effect::Load(sound) = &effect {
             self.use_cache(sound);
         }
-        let Some(engine) = self.me.app.try_state::<PlaybackStateSync>() else { return };
+        let Some(engine) = self.me.engine() else { return };
         let plays = matches!(effect, Effect::Play { .. } | Effect::Resume);
-        if let Effect::Play { speed, .. } = effect {
-            if self.me.plays_spoken.swap(speed.is_some(), Relaxed) || speed.is_some() {
-                self.me.manner.lock().unwrap().commands(speed).into_iter().for_each(|command| self.tell_engine(command));
+        if let Effect::Play { sound, speed, .. } = &effect {
+            let is_spoken = sound.part.is_some();
+            if self.me.plays_spoken.swap(is_spoken, Relaxed) || is_spoken {
+                self.me.manner.lock().unwrap().commands(is_spoken, *speed).into_iter().for_each(|command| self.tell_engine(command));
             }
         }
         for command in commands(effect) {
@@ -466,8 +482,7 @@ impl Outside for Here {
 
     fn settle(&mut self) -> bool {
         let (say, settled) = crossbeam::channel::bounded(1);
-        let engine = self.me.app.try_state::<PlaybackStateSync>();
-        let sent = engine.is_some_and(|engine| engine.send(AudioCommand::Settle(say)).is_ok());
+        let sent = self.me.engine().is_some_and(|engine| engine.send(AudioCommand::Settle(say)).is_ok());
         sent && settled.recv_timeout(ENGINE_ANSWERS).unwrap_or(false)
     }
 
@@ -485,7 +500,7 @@ impl Outside for Here {
     }
 
     fn show(&self, shown: Option<Box<Snapshot>>) {
-        let _ = self.me.app.emit("auralis-queue", shown);
+        self.me.emit("auralis-queue", shown);
     }
 
     fn sign(&mut self, sign: Option<Sign>) {
@@ -508,15 +523,22 @@ impl Outside for Here {
     }
 
     fn took_back(&self) {
-        let _ = self.me.app.emit("auralis-queue-taken", ());
+        self.me.emit("auralis-queue-taken", ());
     }
 
     fn broke(&self) {
-        let _ = self.me.app.emit("auralis-queue-broke", ());
+        self.me.emit("auralis-queue-broke", ());
     }
 
-    fn give_up(&self, tap: Tap) {
-        let _ = self.me.app.emit("auralis-queue-gives-up", tap);
+    fn give_up(&self, tap: Tap) -> Option<i64> {
+        if self.me.app.get().is_some() {
+            self.me.emit("auralis-queue-gives-up", tap);
+            return None;
+        }
+        // A car's, without the page: Audion's queue has the song if this phone does.
+        let Tap::PlayList { songs, from, .. } = tap else { return None };
+        let found = tracks_of(self.db.as_ref()?, &[songs.get(from)?.media.key()]);
+        found.inspect_err(|e| tracing::warn!("[AURALIS] {e}")).ok()?.first().map(|track| track.id)
     }
 
     fn heard(&self, play: Play, over: bool) {
@@ -525,7 +547,7 @@ impl Outside for Here {
 }
 
 /// Has Android show something, or play a song the old way. Elsewhere the page does all that.
-fn tell(what: Value) {
+pub(super) fn tell(what: Value) {
     #[cfg(target_os = "android")]
     super::android::tell(&what.to_string());
     #[cfg(not(target_os = "android"))]
@@ -580,10 +602,18 @@ pub fn auralis_queue_loudness(loudness: Loudness) -> Result<(), String> {
     Ok(())
 }
 
-/// How fast music plays.
+/// How fast music plays, and what is spoken while Auralis has said no speed for it.
 #[tauri::command]
-pub fn auralis_queue_music_speed(speed: f32) -> Result<(), String> {
-    auralis()?.manner.lock().unwrap().music = speed;
+pub fn auralis_queue_speeds(spoken: f32, music: f32) -> Result<(), String> {
+    let me = auralis()?;
+    {
+        let mut manner = me.manner.lock().unwrap();
+        *manner = Manner { spoken, music, ..*manner };
+    }
+    let speeds = Speeds { spoken, music };
+    if me.saved().speeds != speeds {
+        me.update(|s| s.speeds = speeds);
+    }
     Ok(())
 }
 
@@ -910,13 +940,14 @@ mod tests {
 
     #[test]
     fn a_book_has_a_speed_of_its_own_and_never_fades() {
-        let manner = Manner { music: 1.0, crossfade: 6 };
+        let manner = Manner { spoken: 1.25, music: 1.0, crossfade: 6 };
         assert!(matches!(
-            manner.commands(Some(1.5)),
+            manner.commands(true, Some(1.5)),
             [AudioCommand::SetSpeed(1.5), AudioCommand::SetCrossfadeSeconds(0)]
         ));
+        assert!(matches!(manner.commands(true, None), [AudioCommand::SetSpeed(1.25), _]));
         assert!(matches!(
-            manner.commands(None),
+            manner.commands(false, None),
             [AudioCommand::SetSpeed(1.0), AudioCommand::SetCrossfadeSeconds(6)]
         ));
     }

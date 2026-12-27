@@ -9,7 +9,11 @@
 //
 // id scheme:
 //   root                     => the 3 tabs: home, recents, library
-//   cat:home                 => home sections (favorites / top artists / top albums)
+//                               signed in to auralis: home, podcasts, books, library (auto shows 4 at most)
+//   cat:home                 => home sections (favorites / top artists / top albums),
+//                               signed in to auralis with what to continue and recents before them
+//   cat:home:continue, cat:podcasts, cat:books, show:<ref>
+//                            => auralis's own, see auralis::car, which answers before this module is asked
 //   cat:home:favorites       => liked tracks                         (leaves: track:<id>)
 //   cat:home:top_artists     => this month's most-played artists     (leaves: artist:<name>)
 //   cat:home:top_albums      => this month's most-played albums      (leaves: album:<id>)
@@ -24,9 +28,10 @@
 //   playlist:<id>            => that playlist's tracks               (leaves: track:<id>)
 //   track:<id>               => leaf, not browsable, resolved via resolve_leaf() to play it
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
+use crate::auralis::car;
 use crate::db::{albums, likes, playlists, stats, tracks};
 use crate::db::models::{Album, Artist, Playlist, Track};
 
@@ -52,20 +57,32 @@ pub struct BrowseNode {
     pub art_path: Option<String>,
 }
 
-/// top of the tree (the 3 tabs)
-fn root_children() -> Vec<BrowseNode> {
-    vec![
-        BrowseNode { id: "cat:home".into(), title: "Home".into(), subtitle: None, browsable: true, art_path: None },
-        BrowseNode { id: "cat:recents".into(), title: "Recents".into(), subtitle: None, browsable: true, art_path: None },
-        BrowseNode { id: "cat:library".into(), title: "Library".into(), subtitle: None, browsable: true, art_path: None },
-    ]
+fn category(id: &str, title: &str) -> BrowseNode {
+    BrowseNode { id: id.into(), title: title.into(), subtitle: None, browsable: true, art_path: None }
 }
 
-fn home_children() -> Vec<BrowseNode> {
-    vec![
-        BrowseNode { id: "cat:home:top_artists".into(), title: "Top Artists".into(), subtitle: None, browsable: true, art_path: None },
-        BrowseNode { id: "cat:home:top_albums".into(), title: "Most Played Albums".into(), subtitle: None, browsable: true, art_path: None },
-    ]
+/// top of the tree (the 3 tabs, or 4 with auralis's podcasts and books)
+fn root_children(has_auralis: bool) -> Vec<BrowseNode> {
+    let mut tabs = vec![category("cat:home", "Home")];
+    if has_auralis {
+        tabs.extend([category(car::PODCASTS, "Podcasts"), category(car::BOOKS, "Books")]);
+    } else {
+        tabs.push(category("cat:recents", "Recents"));
+    }
+    tabs.push(category("cat:library", "Library"));
+    tabs
+}
+
+fn home_children(has_auralis: bool) -> Vec<BrowseNode> {
+    let mut sections = vec![];
+    if has_auralis {
+        sections.extend([category(car::CONTINUE, "Continue Listening"), category("cat:recents", "Recents")]);
+    }
+    sections.extend([
+        category("cat:home:top_artists", "Top Artists"),
+        category("cat:home:top_albums", "Most Played Albums"),
+    ]);
+    sections
 }
 
 fn library_children() -> Vec<BrowseNode> {
@@ -127,10 +144,10 @@ fn playlist_node(p: &Playlist) -> BrowseNode {
 /// so the caller decides how to translate a query failure into an empty vs. retried browse response
 pub fn resolve_children(conn: &Connection, node_id: &str) -> rusqlite::Result<Vec<BrowseNode>> {
     if node_id == "root" {
-        return Ok(root_children());
+        return Ok(root_children(car::is_signed_in()));
     }
     if node_id == "cat:home" {
-        return Ok(home_children());
+        return Ok(home_children(car::is_signed_in()));
     }
     if node_id == "cat:library" {
         return Ok(library_children());
@@ -196,6 +213,28 @@ pub fn resolve_children(conn: &Connection, node_id: &str) -> rusqlite::Result<Ve
     Ok(vec![])
 }
 
+/// gives songs and albums the cover their album has on this device, unless they have one that can be shown =>
+/// the list of albums comes without, and auralis's songs name theirs by an address only the page knows
+pub fn with_covers(conn: &Connection, mut nodes: Vec<BrowseNode>) -> Vec<BrowseNode> {
+    let cover = |node: &BrowseNode| -> rusqlite::Result<Option<String>> {
+        let (kind, id) = node.id.split_once(':').unwrap_or_default();
+        let sql = match kind {
+            "album" => "SELECT art_path FROM albums WHERE id = ?1",
+            "track" => "SELECT a.art_path FROM tracks t JOIN albums a ON a.id = t.album_id WHERE t.id = ?1",
+            _ => return Ok(None),
+        };
+        conn.prepare_cached(sql)?.query_row([id], |row| row.get(0)).optional().map(Option::flatten)
+    };
+    let shows = |art: &str| art.starts_with("http") || std::path::Path::new(art).exists();
+    for node in nodes.iter_mut().filter(|node| !node.art_path.as_deref().is_some_and(shows)) {
+        node.art_path = cover(node).unwrap_or_else(|e| {
+            tracing::warn!("[android_auto] no cover for {}: {e}", node.id);
+            None
+        });
+    }
+    nodes
+}
+
 /// which library chip a search is scoped to, matching the 4 chips in cat:library
 pub enum SearchScope {
     Tracks,
@@ -252,4 +291,43 @@ pub fn resolve_playback_context(conn: &Connection, track: &Track) -> rusqlite::R
         }
     }
     Ok((vec![track.clone()], 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn songs_and_albums_have_the_cover_of_the_album() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::schema::init_schema(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO albums (id, name, art_path) VALUES (1, 'One', '/covers/1.jpg'), (2, 'Two', NULL);
+             INSERT INTO tracks (id, path, title, content_hash, album_id) VALUES
+               (1, '/a', 'a', '1', 1), (2, '/b', 'b', '2', 2), (3, '/c', 'c', '3', NULL);",
+        )
+        .unwrap();
+        let node = |id: &str, art: Option<&str>| BrowseNode { art_path: art.map(Into::into), ..category(id, "x") };
+        let nodes = vec![
+            node("album:1", None),
+            node("track:1", Some("auralis-cover://jellyfin:one")),
+            node("track:1", Some("https://elsewhere/art")),
+            node("track:2", None),
+            node("track:3", Some("/gone.jpg")),
+            node("artist:album:1", None),
+        ];
+        let covers: Vec<_> = with_covers(&conn, nodes).into_iter().map(|node| node.art_path).collect();
+        let covers: Vec<_> = covers.iter().map(Option::as_deref).collect();
+        let one = Some("/covers/1.jpg");
+        assert_eq!(covers, [one, one, Some("https://elsewhere/art"), None, None, None]);
+    }
+
+    #[test]
+    fn podcasts_and_books_take_the_place_of_recents_which_moves_to_home() {
+        let ids = |nodes: Vec<BrowseNode>| nodes.into_iter().map(|node| node.id).collect::<Vec<_>>().join(" ");
+        assert_eq!(ids(root_children(false)), "cat:home cat:recents cat:library");
+        assert_eq!(ids(root_children(true)), "cat:home cat:podcasts cat:books cat:library");
+        assert!(!ids(home_children(false)).contains("cat:recents"));
+        assert!(ids(home_children(true)).starts_with("cat:home:continue cat:recents "));
+    }
 }
