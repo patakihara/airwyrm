@@ -126,7 +126,7 @@ struct List {
     /// What is being fetched, and how many bytes there are of its current file.
     #[serde(skip)]
     loading: Option<(Media, u64)>,
-    /// How often each failed, and until when it rests.
+    /// How often each failed, by its folder, and until when it rests.
     #[serde(skip)]
     rests: HashMap<String, (u32, Instant)>,
 }
@@ -373,10 +373,20 @@ impl Shelf {
         listed.unwrap_or(Listed { items: vec![], held: false })
     }
 
-    /// Changes the item `media` and keeps that. False when it is not there any more.
-    fn change(&self, me: &Auralis, media: &Media, change: impl FnOnce(&mut Item) -> bool) -> bool {
+    /// Changes the item with this folder and keeps that. False when it is not there any more. Another person's item of the
+    /// same name has another folder, and so has one asked for anew.
+    fn change(&self, me: &Auralis, folder: &str, change: impl FnOnce(&mut Item) -> bool) -> bool {
+        self.change_where(me, |item| item.folder == folder, change)
+    }
+
+    fn change_where(
+        &self,
+        me: &Auralis,
+        is_it: impl Fn(&Item) -> bool,
+        change: impl FnOnce(&mut Item) -> bool,
+    ) -> bool {
         let is_there = self.with(me, |list, _| {
-            let item = list.items.iter_mut().find(|item| item.media == *media);
+            let item = list.items.iter_mut().find(|item| is_it(item));
             let is_changed = item.map(change);
             if is_changed == Some(true) {
                 self.save(list);
@@ -430,7 +440,7 @@ impl Shelf {
             });
             return;
         }
-        self.change(me, media, |item| match what {
+        self.change_where(me, |item| item.media == *media, |item| match what {
             Noted::Whole(whole) => item.renew(whole.clone()),
             Noted::Skips(skips) => std::mem::replace(&mut item.skips, skips.to_vec()) != skips,
             Noted::Place(at) => {
@@ -448,8 +458,8 @@ impl Shelf {
         let added = self.with(me, |list, _| {
             for wish in wishes {
                 let Wish { media, title, sub, art, song } = wish;
-                list.rests.remove(&media.key());
                 if let Some(item) = list.items.iter_mut().find(|item| item.media == media) {
+                    list.rests.remove(&item.folder);
                     if item.step == Step::Failed {
                         (item.step, item.error) = (Step::Waiting, None);
                     }
@@ -528,7 +538,7 @@ impl Shelf {
                 return Err(None);
             }
             let now = Instant::now();
-            let until = |item: &Item| list.rests.get(&item.media.key()).map(|(_, until)| *until).filter(|until| *until > now);
+            let until = |item: &Item| list.rests.get(&item.folder).map(|(_, until)| *until).filter(|until| *until > now);
             let waiting = || list.items.iter().filter(|item| item.step == Step::Waiting);
             match waiting().find(|item| until(item).is_none()) {
                 Some(item) => Ok(item.clone()),
@@ -564,7 +574,7 @@ impl Shelf {
         if let Some(song) = &item.song {
             return self.finish_song(me, &item, song, &folder.join(part_name(0))).await;
         }
-        self.change(me, &item.media, |item| {
+        self.change(me, &item.folder, |item| {
             (item.step, item.error) = (Step::Done, None);
             true
         });
@@ -582,7 +592,7 @@ impl Shelf {
             None => false,
         };
         let mut described = None;
-        self.change(me, &item.media, |item| {
+        self.change(me, &item.folder, |item| {
             // Begun with other files, it begins anew.
             let is_same = item.whole.as_ref().is_some_and(|old| {
                 old.tracks.len() == whole.tracks.len()
@@ -627,7 +637,7 @@ impl Shelf {
         let end = [known.kind.as_deref(), planned.as_deref()].into_iter().flatten().map(ending).find(|end| !end.is_empty());
         let name = end.map_or_else(|| n.to_string(), |end| format!("{n}.{end}"));
         std::fs::rename(&part, folder.join(&name)).map_err(on_disk)?;
-        let is_there = self.change(me, &item.media, |item| {
+        let is_there = self.change(me, &item.folder, |item| {
             if let Some(part) = item.files.get_mut(n) {
                 *part = Part { name: Some(name), ..known };
             }
@@ -676,7 +686,7 @@ impl Shelf {
             status => return Err(Stop::Later(format!("the server answered {}", status.as_u16()))),
         };
         let begun = Part { name: None, size, version, kind: kind.or(known.kind) };
-        self.change(me, &item.media, |item| {
+        self.change(me, &item.folder, |item| {
             if let Some(part) = item.files.get_mut(n) {
                 *part = begun.clone();
             }
@@ -752,7 +762,7 @@ impl Shelf {
             Stop::Later(error) => {
                 tracing::warn!("[AURALIS] a download waits: {error}");
                 let failed = self.with(me, |list, _| {
-                    let (failed, until) = list.rests.entry(item.media.key()).or_insert((0, Instant::now()));
+                    let (failed, until) = list.rests.entry(item.folder.clone()).or_insert((0, Instant::now()));
                     *until = Instant::now() + rest(*failed);
                     *failed += 1;
                     *failed
@@ -821,9 +831,10 @@ pub(super) async fn refresh(me: &'static Auralis) {
         // The app starts with things of its own to ask.
         tokio::time::sleep(Duration::from_secs(30)).await;
         let kept = me.shelf.with(me, |list, _| {
-            list.items.iter().filter(|item| item.is_done()).map(|item| item.media.clone()).collect::<Vec<_>>()
+            let done = list.items.iter().filter(|item| item.is_done());
+            done.map(|item| (item.folder.clone(), item.media.clone())).collect::<Vec<_>>()
         });
-        for media in kept.unwrap_or_default() {
+        for (folder, media) in kept.unwrap_or_default() {
             let answer = match ask(me, &media).await {
                 Ok(answer) => answer,
                 // Gone from the server, it plays from here still.
@@ -833,7 +844,7 @@ pub(super) async fn refresh(me: &'static Auralis) {
             let Some((named, whole)) = read(&answer) else { continue };
             let place = Position::deserialize(&answer["place"]).ok();
             let skips = if whole.youtube == Some(true) { skips_of(me, &named).await } else { vec![] };
-            me.shelf.change(me, &media, |item| {
+            me.shelf.change(me, &folder, |item| {
                 let mut changed = item.media != named;
                 if changed {
                     item.rename(named);
