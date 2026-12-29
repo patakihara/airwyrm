@@ -1,6 +1,6 @@
 /**
  * The person's mixes, which play one chapter or episode of each of their books and podcasts in turn, and the digests,
- * which do so with new episodes. Auralis keeps some by itself, and those are there for everyone.
+ * which do so with the new episodes of podcasts. Auralis keeps some by itself, and those are there for everyone.
  */
 import { derived, get, writable } from 'svelte/store';
 import { togglePlay } from '$lib/stores/player';
@@ -56,8 +56,9 @@ session.subscribe((s) => {
 export function mixWords(mix: Mix, t: Translate): string {
     const { kind, count, counts } = mix;
     if (count === 0) return t(`auralis.mix.${!isReadyMade(mix) ? 'empty' : kind === 'digest' ? 'noneNew' : 'noneBegun'}`);
-    if (kind === 'digest') return t('auralis.episodeCount', { values: { count } });
     return [
+        // A server from before its digests were of podcasts has episodes in them.
+        counts.episode && t('auralis.episodeCount', { values: { count: counts.episode } }),
         counts.book && t('auralis.mix.books', { values: { count: counts.book } }),
         counts.show && t('auralis.mix.podcasts', { values: { count: counts.show } }),
     ].filter(Boolean).join(', ');

@@ -400,7 +400,7 @@ export const follow = (show: MediaRef, on: boolean) =>
 /** Which of a podcast's episodes come first in a digest. */
 export type EpisodeOrder = 'oldest' | 'newest';
 
-/** A mix of books and podcasts, or a digest, which is one of new episodes. */
+/** A mix of books and podcasts, or a digest, which is one of podcasts that plays their new episodes. */
 export interface Mix {
     id: string;
     kind: 'mix' | 'digest';
@@ -416,7 +416,7 @@ export interface Mix {
     covers: string[];
 }
 
-/** A title of a mix, or an episode of a digest. */
+/** A title of a mix. An older server's digests have episodes. */
 export interface MixItem {
     ref: MediaRef;
     kind: 'book' | 'show' | 'episode';

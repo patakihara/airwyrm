@@ -1,6 +1,6 @@
 /**
- * What Home recommends that the library lacks, as the server's shelves say: songs that play at once, albums, books
- * and podcasts to ask for, each with what it is suggested for.
+ * What Home recommends, as the server's shelves say: songs that play at once, books of the library's that were not begun,
+ * and albums, books and podcasts it lacks to ask for, each with what it is suggested for.
  */
 import { derived, get } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
@@ -11,6 +11,7 @@ import { artUrl, once, recommended, refKey, session, type Feature, type PickShel
 import { askFor, made, outside, rowOf, rowWords, type Outside } from './found';
 import { day, length, words } from './format';
 import { kept } from './kept';
+import { playItem } from './play';
 import { songTrack } from './provider';
 import { asked as underWay } from './requests';
 
@@ -25,7 +26,7 @@ export interface Pick {
     status: string;
     /** `ask` makes the request, `watch` opens the requests it is among. */
     act: 'play' | 'ask' | 'watch';
-    /** Plays the song and the shelf's after it, or asks for the book or podcast. */
+    /** Plays the song and the shelf's after it, or the book, or asks for the book or podcast. */
     go: () => unknown;
     open: () => unknown;
 }
@@ -98,19 +99,20 @@ const KINDS = { albums: 'album', books: 'book', podcasts: 'show' } as const;
 const openAlbum = ({ title, art, ref: { target } }: { title: string; art: string | null; ref: RequestRef }) =>
     goToOutsideAlbum({ id: target.ids.youtubeAlbumId ?? target.ids.mbid, title, artist: target.creator ?? '', cover_url: artUrl(art) ?? undefined });
 
-/** The picks that are asked for, with how their requests stand. */
+/** The picks that are asked for, with how their requests stand. A book the library has plays instead. */
 function asking(which: Outside, from: Partial<PickShelf>, list: Request[] | null, mine: Record<string, string>): Pick[] {
     const { albums = [], books = [], shows = [] } = from;
     const all = which === 'albums' ? albums : which === 'books' ? books : shows;
     return outside(which, { albums, books, podcasts: shows } as unknown as SearchAnswer, list, mine).map((row, i) => {
         const going = !!row.status && row.status !== 'failed';
         const { item } = row;
+        const own = which === 'books' && !row.status && item;
         return {
-            key: rowOf(row.ref), kind: KINDS[which], title: row.title, art: row.art,
+            key: own ? refKey(own) : rowOf(row.ref), kind: KINDS[which], title: row.title, art: row.art,
             sub: row.ref.target.creator ?? '', why: all[i].because,
             status: rowWords(row),
-            act: going ? 'watch' : 'ask',
-            go: () => (!going ? askForPick(row.ref) : row.show ? goToShow(row.show) : goToRequests()),
+            act: own ? 'play' : going ? 'watch' : 'ask',
+            go: () => (own ? playItem(refKey(own)) : !going ? askForPick(row.ref) : row.show ? goToShow(row.show) : goToRequests()),
             open: () => (item ? goToItem(refKey(item)) : which === 'albums' ? openAlbum(row) : row.show ? goToShow(row.show) : goToDiscover(row.title)),
         };
     });

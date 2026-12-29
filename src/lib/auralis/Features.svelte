@@ -1,12 +1,14 @@
 <script lang="ts">
-  /** Books to ask for, told of at length: a row of Home. */
+  /** Books to ask for, and books of the library's to begin, told of at length: a row of Home. */
   import { _ } from 'svelte-i18n';
   import { longpress } from '$lib/actions/longpress';
   import Icon from '$lib/components/Icon.svelte';
   import { contextMenu } from '$lib/stores/ui';
+  import { isPlaying, togglePlay } from '$lib/stores/player';
   import { goToDiscover } from '$lib/stores/view';
   import Cover from './Cover.svelte';
   import NewMark from './NewMark.svelte';
+  import { playingKey } from './play';
   import { actionIcon, actionWords, whyWords, type Featured } from './picks';
 
   export let books: Featured[];
@@ -17,7 +19,9 @@
       items: [
         { label: actionWords(book, $_), icon: actionIcon(book), action: () => void book.go() },
         { type: 'separator' },
-        { label: $_('recs.searchInDiscover'), icon: 'search', action: () => void book.open() },
+        book.act === 'play'
+          ? { label: $_('auralis.goToBook'), icon: 'headphones', action: () => void book.open() }
+          : { label: $_('recs.searchInDiscover'), icon: 'search', action: () => void book.open() },
         ...(book.sub ? [{ label: $_('auralis.moreBy', { values: { name: book.sub } }), icon: 'user', action: () => goToDiscover(book.sub) }] : []),
       ],
     });
@@ -29,6 +33,8 @@
     <h2><NewMark />{$_('auralis.booksForYou')}</h2>
     <div class="cards">
       {#each books as book (book.key)}
+        {@const here = $playingKey === book.key}
+        {@const word = here && $isPlaying ? $_('common.pause') : actionWords(book, $_)}
         <article
           use:longpress={{ onLongPress: ({ clientX, clientY }) => menu(book, clientX, clientY) }}
           on:contextmenu|preventDefault={(e) => menu(book, e.clientX, e.clientY)}
@@ -52,8 +58,8 @@
             {:else}
               <span class="note">{whyWords(book.why, $_)}</span>
             {/if}
-            <button class="go" on:click|stopPropagation={() => void book.go()} aria-label={`${actionWords(book, $_)}: ${book.title}`} title={actionWords(book, $_)}>
-              <Icon name={actionIcon(book)} size={20} />
+            <button class="go" on:click|stopPropagation={() => void (here ? togglePlay() : book.go())} aria-label={`${word}: ${book.title}`} title={word}>
+              <Icon name={here && $isPlaying ? 'pause' : actionIcon(book)} size={20} />
             </button>
           </div>
         </article>

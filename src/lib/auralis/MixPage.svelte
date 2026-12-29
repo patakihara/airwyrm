@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** A mix with its titles, or a digest with its episodes, laid out as a book's page is. */
+  /** A mix or a digest with its titles, laid out as a book's page is. */
   import { onDestroy } from 'svelte';
   import { _ } from 'svelte-i18n';
   import EmptyState from '$lib/components/EmptyState.svelte';

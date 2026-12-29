@@ -433,7 +433,7 @@
     {/if}
 {/snippet}
 
-<!-- What the library lacks: a song plays, a book or a podcast is asked for -->
+<!-- A song or a book of the library’s plays, another book or a podcast is asked for -->
 {#snippet pickShelf(shelf: Shelf)}
     <section class="home-section">
         <h2 class="section-title"><NewMark />{shelfTitle(shelf, $_)}</h2>
