@@ -145,6 +145,8 @@ pub(crate) struct Auralis {
     manner: Mutex<outside::Manner>,
     /// Whether that queue has the engine play as books and podcasts do.
     plays_spoken: AtomicBool,
+    /// Whether what the page shows as playing is a book or an episode. It goes by this while Audion's own queue plays.
+    page_spoken: AtomicBool,
     /// What is kept on this device.
     shelf: offline::Shelf,
 }
@@ -466,6 +468,7 @@ pub fn start(dir: PathBuf, db: Database) {
         desk: remote::Desk::default(),
         manner: Mutex::new(outside::Manner::new(saved.speeds, saved.boosts)),
         plays_spoken: AtomicBool::new(false),
+        page_spoken: AtomicBool::new(false),
         shelf: offline::Shelf::new(&dir),
         app: OnceLock::new(),
         db,

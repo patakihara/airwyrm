@@ -43,9 +43,10 @@
   // Exclusive DAC mode
   let exclusiveCapability: ExclusiveCapability | null = null;
   let telemetry: AudioTelemetry | null = null;
+  // Songs are near full scale as they are: more than twice as loud has the limiter work all the time.
   const BOOSTS = [
-    { of: 'boostSpoken', id: 'setting-boost', label: 'settings.boostSpoken' },
-    { of: 'boostMusic', id: 'setting-boost-music', label: 'settings.boostMusic' },
+    { of: 'boostSpoken', id: 'setting-boost', label: 'settings.boostSpoken', most: 300 },
+    { of: 'boostMusic', id: 'setting-boost-music', label: 'settings.boostMusic', most: 200 },
   ] as const;
 
   let exclusiveBusy = false;
@@ -449,7 +450,7 @@
 
     <!-- 5. Volume boost, Safety Limiter -->
     {#if $appSettings.audioBackend !== 'html5'}
-      {#each BOOSTS as { of, id, label } (of)}
+      {#each BOOSTS as { of, id, label, most } (of)}
         <SettingRow
           {id}
           label={$_(label)}
@@ -462,7 +463,7 @@
             <input
               type="range"
               min="100"
-              max="300"
+              max={most}
               step="25"
               class="setting-slider"
               disabled={dspBypassedByExclusive}

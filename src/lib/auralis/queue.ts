@@ -41,7 +41,7 @@ import { chapterEnd, opening, queueOwned, registerQueueOwner, snapshot as onPage
 import { coverPath, isCover, trackPath } from './paths';
 import {
     handedOver, handOver, libraryTracks, onBroke, onGivesUp, onSnapshot, onTaken, ownPlays, readSnapshot, sayOnline, setAside, setElsewhere, setLoudness, setOutOfSight,
-    setBoosts, setSpeeds, tap, type Handed, type Page, type Repeat, type Row, type Snapshot, type Song, type Tap,
+    setBoosts, setPageSpoken, setSpeeds, tap, type Handed, type Page, type Repeat, type Row, type Snapshot, type Song, type Tap,
 } from './player';
 import { songTrack } from './provider';
 
@@ -957,6 +957,12 @@ export async function initAuralisQueue(): Promise<void> {
         if (now === boosted) return;
         boosted = now;
         void setBoosts({ spoken: boostSpoken / 100, music: boostMusic / 100 }).catch((e) => console.warn('[Auralis] The boosts did not arrive:', e));
+    });
+    let spoken = false;
+    currentTrack.subscribe((track) => {
+        if (!!track?.spoken === spoken) return;
+        spoken = !spoken;
+        void setPageSpoken(spoken).catch((e) => console.warn('[Auralis] What plays did not arrive:', e));
     });
     speeds.subscribe((now) => void setSpeeds(now).catch((e) => console.warn('[Auralis] The speeds did not arrive:', e)));
     try {

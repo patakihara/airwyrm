@@ -469,6 +469,17 @@ impl World for Here {
     }
 }
 
+impl Auralis {
+    /// Tells the engine how loud what plays now is to be.
+    fn say_boost(&self) {
+        let Some(engine) = self.engine() else { return };
+        // Held until it is sent: of two who say it at once, the later one has what holds by then.
+        let manner = self.manner.lock().unwrap();
+        let is_spoken = if super::queue_plays() { &self.plays_spoken } else { &self.page_spoken };
+        let _ = engine.send(manner.boost(is_spoken.load(Relaxed)));
+    }
+}
+
 impl Outside for Here {
     fn who(&self) -> Who {
         let saved = self.me.saved();
@@ -483,11 +494,10 @@ impl Outside for Here {
         *self.me.queue_plays.write().unwrap() = here;
         if !here && self.me.plays_spoken.swap(false, Relaxed) {
             // How fast it plays from here on, the page says.
-            let manner = *self.me.manner.lock().unwrap();
-            let [_, crossfade] = manner.commands(false, None);
+            let [_, crossfade] = self.me.manner.lock().unwrap().commands(false, None);
             self.tell_engine(crossfade);
-            self.tell_engine(manner.boost(false));
         }
+        self.me.say_boost();
     }
 
     fn engine(&mut self, effect: Effect) {
@@ -498,12 +508,11 @@ impl Outside for Here {
         let plays = matches!(effect, Effect::Play { .. } | Effect::Resume);
         if let Effect::Play { sound, speed, .. } = &effect {
             let is_spoken = sound.part.is_some();
-            let manner = *self.me.manner.lock().unwrap();
             if self.me.plays_spoken.swap(is_spoken, Relaxed) || is_spoken {
-                manner.commands(is_spoken, *speed).into_iter().for_each(|command| self.tell_engine(command));
+                self.me.manner.lock().unwrap().commands(is_spoken, *speed).into_iter().for_each(|command| self.tell_engine(command));
             }
             // Said each time, as nobody else says it where a car started the app without its page.
-            self.tell_engine(manner.boost(is_spoken));
+            self.me.say_boost();
         }
         for command in commands(effect) {
             if let Err(e) = engine.send(command) {
@@ -657,15 +666,22 @@ pub fn auralis_queue_speeds(spoken: f32, music: f32) -> Result<(), String> {
 pub fn auralis_queue_boosts(spoken: f32, music: f32) -> Result<(), String> {
     let me = auralis()?;
     let boosts = Boosts { spoken, music };
-    let boost = {
-        let mut manner = me.manner.lock().unwrap();
-        manner.boosts = boosts;
-        manner.boost(me.plays_spoken.load(Relaxed))
-    };
+    me.manner.lock().unwrap().boosts = boosts;
     if me.saved().boosts != boosts {
         me.update(|s| s.boosts = boosts);
     }
-    me.engine().map_or(Ok(()), |engine| engine.send(boost))
+    me.say_boost();
+    Ok(())
+}
+
+/// Whether what the page shows as playing is a book or an episode, for the boost while Audion's own queue plays.
+#[tauri::command]
+pub fn auralis_page_plays(spoken: bool) -> Result<(), String> {
+    let me = auralis()?;
+    if me.page_spoken.swap(spoken, Relaxed) != spoken {
+        me.say_boost();
+    }
+    Ok(())
 }
 
 /// How fast a book or a show plays from now on, on every device.

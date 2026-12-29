@@ -206,6 +206,9 @@ export const setSpeeds = (speeds: { spoken: number; music: number }) => invoke<v
 /** How many times as loud as their files books and podcasts play, and music. */
 export const setBoosts = (boosts: { spoken: number; music: number }) => invoke<void>('auralis_queue_boosts', boosts);
 
+/** Whether what plays is a book or an episode: while Audion's own queue plays, only the page knows. */
+export const setPageSpoken = (spoken: boolean) => invoke<void>('auralis_page_plays', { spoken });
+
 /** What there is to show now; null without a session. */
 export const readSnapshot = () => invoke<Snapshot | null>('auralis_queue_now');
 
