@@ -22,6 +22,8 @@ export interface Pick {
     sub: string;
     art: string | null;
     why: Why;
+    /** Whether it is a book the library has. */
+    own?: boolean;
     /** How its request stands; empty when there is none. */
     status: string;
     /** `ask` makes the request, `watch` opens the requests it is among. */
@@ -111,6 +113,7 @@ function asking(which: Outside, from: Partial<PickShelf>, list: Request[] | null
             key: own ? refKey(own) : rowOf(row.ref), kind: KINDS[which], title: row.title, art: row.art,
             sub: row.ref.target.creator ?? '', why: all[i].because,
             status: rowWords(row),
+            own: !!own,
             act: own ? 'play' : going ? 'watch' : 'ask',
             go: () => (own ? playItem(refKey(own)) : !going ? askForPick(row.ref) : row.show ? goToShow(row.show) : goToRequests()),
             open: () => (item ? goToItem(refKey(item)) : which === 'albums' ? openAlbum(row) : row.show ? goToShow(row.show) : goToDiscover(row.title)),

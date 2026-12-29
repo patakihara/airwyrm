@@ -458,7 +458,7 @@
                         on:pause={togglePlay}
                         on:click={() => pick.open()}
                     >
-                        <svelte:fragment slot="cover"><Cover art={pick.art} kind={pick.kind} /><NewMark corner /></svelte:fragment>
+                        <svelte:fragment slot="cover"><Cover art={pick.art} kind={pick.kind} />{#if !pick.own}<NewMark corner />{/if}</svelte:fragment>
                         <svelte:fragment slot="extra-info">
                             {#if pick.status}
                                 <span class="pick-note status" role="status">{pick.status}</span>

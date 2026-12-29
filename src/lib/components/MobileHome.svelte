@@ -521,7 +521,7 @@
                 >
                     <div class="card-art">
                         <Cover art={pick.art} kind={pick.kind} />
-                        <NewMark corner />
+                        {#if !pick.own}<NewMark corner />{/if}
                         <button
                             type="button"
                             class="card-play-btn"

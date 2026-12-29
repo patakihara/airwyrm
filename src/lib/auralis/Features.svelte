@@ -19,7 +19,7 @@
       items: [
         { label: actionWords(book, $_), icon: actionIcon(book), action: () => void book.go() },
         { type: 'separator' },
-        book.act === 'play'
+        book.own
           ? { label: $_('auralis.goToBook'), icon: 'headphones', action: () => void book.open() }
           : { label: $_('recs.searchInDiscover'), icon: 'search', action: () => void book.open() },
         ...(book.sub ? [{ label: $_('auralis.moreBy', { values: { name: book.sub } }), icon: 'user', action: () => goToDiscover(book.sub) }] : []),
@@ -30,7 +30,7 @@
 
 {#if books.length}
   <section>
-    <h2><NewMark />{$_('auralis.booksForYou')}</h2>
+    <h2>{$_('auralis.booksForYou')}</h2>
     <div class="cards">
       {#each books as book (book.key)}
         {@const here = $playingKey === book.key}
@@ -41,7 +41,7 @@
         >
           <button class="open" on:click={() => void book.open()} aria-label={book.title}></button>
           <div class="top">
-            <span class="art"><Cover art={book.art} kind="book" /></span>
+            <span class="art"><Cover art={book.art} kind="book" />{#if !book.own}<NewMark corner />{/if}</span>
             <div class="about">
               <h3>{book.title}</h3>
               <p class="line">{book.line}</p>
@@ -91,7 +91,8 @@
   .open { position: absolute; inset: 0; border: none; border-radius: inherit; background: none; cursor: pointer; }
   .open:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
   .top { display: flex; align-items: flex-start; gap: 12px; }
-  .art { flex-shrink: 0; width: 104px; height: 104px; overflow: hidden; border-radius: var(--radius-sm); }
+  /* A tap on the cover goes through to what opens the book. */
+  .art { position: relative; flex-shrink: 0; width: 104px; height: 104px; overflow: hidden; border-radius: var(--radius-sm); pointer-events: none; }
   .about { flex: 1; min-width: 0; padding-top: 2px; }
   h3 { margin: 0 0 4px; font-size: var(--font-size-md); font-weight: var(--font-weight-bold); line-height: 1.3; color: var(--text-primary); -webkit-line-clamp: 3; line-clamp: 3; }
   .line { font-size: var(--font-size-sm); }
