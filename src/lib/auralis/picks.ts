@@ -108,11 +108,11 @@ function asking(which: Outside, from: Partial<PickShelf>, list: Request[] | null
     return outside(which, { albums, books, podcasts: shows } as unknown as SearchAnswer, list, mine).map((row, i) => {
         const going = !!row.status && row.status !== 'failed';
         const { item } = row;
-        const own = which === 'books' && !row.status && item;
+        const own = which === 'books' && item;
         return {
             key: own ? refKey(own) : rowOf(row.ref), kind: KINDS[which], title: row.title, art: row.art,
             sub: row.ref.target.creator ?? '', why: all[i].because,
-            status: rowWords(row),
+            status: own ? '' : rowWords(row),
             own: !!own,
             act: own ? 'play' : going ? 'watch' : 'ask',
             go: () => (own ? playItem(refKey(own)) : !going ? askForPick(row.ref) : row.show ? goToShow(row.show) : goToRequests()),

@@ -504,13 +504,13 @@
 <!-- A song or a book of the library’s plays, another book or a podcast is asked for -->
 {#snippet pickShelf(shelf: Shelf)}
     <section class="carousel-section">
-        <h2 class="section-title"><NewMark />{shelfTitle(shelf, $_)}</h2>
+        <h2 class="section-title">{#if !shelf.picks.some((pick) => pick.own)}<NewMark />{/if}{shelfTitle(shelf, $_)}</h2>
         {#if shelf.songs}
             <SongRows songs={shelf.songs} columns />
         {:else}
         <div class="carousel-container">
             {#each shelf.picks as pick (pick.key)}
-                {@const here = $currentTrack?.external_id === pick.key}
+                {@const here = $playingKey === pick.key || $currentTrack?.external_id === pick.key}
                 <div
                     class="spotify-card"
                     role="button"
