@@ -3,7 +3,7 @@ import { derived, writable } from 'svelte/store';
 import type { Album, Track } from '$lib/api/tauri';
 import { albums, tracks } from '$lib/stores/library';
 import { goToAlbumDetail, goToDiscover, goToOutsideAlbum } from '$lib/stores/view';
-import { artUrl, refKey, search, topPlayed, type FoundAlbum, type MediaRef, type TopAlbum, type TopPeriod, type TopSong } from './api';
+import { artUrl, once, refKey, search, topPlayed, type FoundAlbum, type MediaRef, type TopAlbum, type TopPeriod, type TopSong } from './api';
 import { folded } from './artist';
 import { kept } from './kept';
 import { songTrack } from './provider';
@@ -82,19 +82,19 @@ export const top = derived(
         if (!got) return null;
         const own = new Map($tracks.flatMap((t) => (t.external_id ? [[t.external_id, t] as const] : [])));
         return {
-            songs: got.songs.map((song) => {
+            songs: once(got.songs.map((song) => {
                 const key = song.ref ? refKey(song.ref) : `${song.title}\n${song.artists[0]}`;
                 const { ref, duration } = song;
                 const track = ref && (own.get(key) ?? songTrack({ ...song, ref, duration: duration ?? 0, availability: { kind: 'streamable' } }));
                 return { ...song, key, track };
-            }),
-            albums: got.albums.map((album) => {
+            }), ({ key }) => key),
+            albums: once(got.albums.map((album) => {
                 const mine = album.ref && ownAlbum(album.ref, album.title, album.artist, $tracks, $albums);
                 return {
                     ...album, key: `${album.title}\n${album.artist}`,
                     open: () => (mine ? goToAlbumDetail(mine) : void openOutside(album.title, album.artist, album.art)),
                 };
-            }),
+            }), ({ key }) => key),
         };
     },
 );

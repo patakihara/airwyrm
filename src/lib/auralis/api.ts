@@ -179,10 +179,16 @@ export const item = (key: string) => read<Item>(`/api/items/${encodeURIComponent
 export const followingOf = async (ref: string) =>
     said((await read<{ items: Card[] }>(`/api/items/${encodeURIComponent(ref)}/following`)).items);
 
+/** Each of `all` once, by its key: a list on a page that holds one twice can leave the whole page dead. */
+export const once = <T>(all: T[], keyOf: (one: T) => string): T[] => {
+    const seen = new Set<string>();
+    return all.filter((one) => !seen.has(keyOf(one)) && seen.add(keyOf(one)));
+};
+
 /** What to go on with: books and episodes under way, and the next ones, each once though two shelves have it. */
 export const upNext = async () => {
     const { shelves } = await read<{ shelves: { id: string; items: Card[] }[] }>('/api/feed');
-    return [...new Map(shelves.flatMap((s) => said(s.items)).map((card) => [refKey(card.ref), card])).values()];
+    return once(shelves.flatMap((s) => said(s.items)), (card) => refKey(card.ref));
 };
 
 /** Why the server would not play a song from outside the library. */

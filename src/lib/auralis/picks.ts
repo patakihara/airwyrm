@@ -7,7 +7,7 @@ import type { Track } from '$lib/api/tauri';
 import { playTracks } from '$lib/stores/player';
 import { setHomeRows } from '$lib/stores/homeLayout';
 import { goToDiscover, goToItem, goToOutsideAlbum, goToRequests, goToShow } from '$lib/stores/view';
-import { artUrl, recommended, refKey, session, type Feature, type PickShelf, type Request, type RequestRef, type SearchAnswer, type Why } from './api';
+import { artUrl, once, recommended, refKey, session, type Feature, type PickShelf, type Request, type RequestRef, type SearchAnswer, type Why } from './api';
 import { askFor, made, outside, rowOf, rowWords, type Outside } from './found';
 import { day, length, words } from './format';
 import { kept } from './kept';
@@ -122,7 +122,7 @@ export const picks = derived([feed.value, underWay, made], ([all, list, mine]): 
         const others = [...asked('albums'), ...asked('books'), ...asked('podcasts')];
         return {
             key: `${shelf.id} ${shelf.because?.title ?? ''}`, section: sectionOf(shelf), because: shelf.because,
-            picks: [...songPicks(shelf), ...others], songs: others.length ? null : shelf.songs,
+            picks: once([...songPicks(shelf), ...others], ({ key }) => key), songs: others.length ? null : once(shelf.songs, (s) => refKey(s.ref)),
         };
     }),
 );
@@ -153,7 +153,7 @@ const featured = derived([feed.value, underWay, made], ([all, list, mine]): Feat
 const FEATURES = ['features1', 'features2', 'features3'];
 export const isFeatures = (id: string) => FEATURES.includes(id);
 export const features = derived(featured, (all): Record<string, Featured[]> =>
-    Object.fromEntries(FEATURES.map((id, i) => [id, all.slice(i * 2, i * 2 + 2)])));
+    Object.fromEntries(FEATURES.map((id, i) => [id, once(all, ({ key }) => key).slice(i * 2, i * 2 + 2)])));
 
 type Translate = (key: string, options?: { values?: Record<string, string> }) => string;
 
