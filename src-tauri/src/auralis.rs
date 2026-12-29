@@ -91,6 +91,7 @@ struct Saved {
     autoplays: Option<bool>,
     /// The page's, for when something plays without it.
     speeds: outside::Speeds,
+    boosts: outside::Boosts,
 }
 
 impl Saved {
@@ -463,7 +464,7 @@ pub fn start(dir: PathBuf, db: Database) {
         queue_plays: RwLock::new(saved.owns_queue()),
         loudness: Mutex::default(),
         desk: remote::Desk::default(),
-        manner: Mutex::new(saved.speeds.into()),
+        manner: Mutex::new(outside::Manner::new(saved.speeds, saved.boosts)),
         plays_spoken: AtomicBool::new(false),
         shelf: offline::Shelf::new(&dir),
         app: OnceLock::new(),

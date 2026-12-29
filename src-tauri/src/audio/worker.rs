@@ -31,6 +31,8 @@ pub enum AudioCommand {
     SeekAbsolute(f64),
     SetVolume(f32),
     SetSpeed(f32),
+    /// how many times as loud everything is
+    SetBoost(f32),
     SetEq(EqSettings),
     SetRepeatOne(bool),
     SetReplayGainEnabled(bool),
@@ -128,6 +130,7 @@ impl PlaybackStateSync {
             let mut engine_opt: Option<AudioEngine> = None;
             let mut eq_settings = EqSettings::default();
             let mut speed = 1.0f32;
+            let mut boost = 1.0f32;
 
             let mut event_rx: Receiver<AudioEvent> = crossbeam::channel::never();
             // carries both play()- and preload()-generation results from the gated pipeline
@@ -404,6 +407,10 @@ impl PlaybackStateSync {
                             speed = *v;
                             continue;
                         }
+                        if let (AudioCommand::SetBoost(v), None) = (&cmd, &engine_opt) {
+                            boost = *v;
+                            continue;
+                        }
                         if let AudioCommand::Where(reply) = cmd {
                             let place = engine_opt.as_ref().and_then(|engine| {
                                 let position = engine.position_secs()?;
@@ -429,6 +436,7 @@ impl PlaybackStateSync {
                                         engine_opt = Some(e);
                                         if let Some(engine) = &mut engine_opt {
                                             engine.set_speed(speed);
+                                            engine.set_boost(boost);
                                         }
                                         if let Ok(mut cached) = device_list_clone.lock() {
                                             *cached = dl;
@@ -562,6 +570,11 @@ impl PlaybackStateSync {
                             AudioCommand::SetSpeed(v) => {
                                 speed = v;
                                 engine.set_speed(v);
+                            }
+                            AudioCommand::SetBoost(v) => {
+                                boost = v;
+                                engine.set_boost(v);
+                                publish_engine_telemetry(engine);
                             }
                             AudioCommand::SetEq(s) => {
                                 eq_settings = s.clone();

@@ -203,6 +203,9 @@ export const setLoudness = (loudness: { album: boolean; preamp: number; preventC
 /** How fast music plays, and what is spoken where Auralis has said no speed for it. */
 export const setSpeeds = (speeds: { spoken: number; music: number }) => invoke<void>('auralis_queue_speeds', speeds);
 
+/** How many times as loud as their files books and podcasts play, and music. */
+export const setBoosts = (boosts: { spoken: number; music: number }) => invoke<void>('auralis_queue_boosts', boosts);
+
 /** What there is to show now; null without a session. */
 export const readSnapshot = () => invoke<Snapshot | null>('auralis_queue_now');
 

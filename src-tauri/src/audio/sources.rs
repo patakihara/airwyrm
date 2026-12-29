@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 use std::num::NonZero;
 use crossbeam::channel::Receiver;
@@ -177,10 +177,18 @@ impl<S: Source<Item = f32>> Source for EqSource<S> {
 // but Source::next() hands us one interleaved sample at a time
 // so we buffer a frame in, and drain a processed frame out, one sample per call either way
 
+/// how long a changed boost takes to get from none to twice as loud, so that it doesn't click
+const BOOST_RAMP_SECS: f32 = 0.05;
+
 pub struct LimiterSource<S: Source<Item = f32>> {
     pub inner: S,
     limiter: Limiter,
     enabled: Arc<AtomicBool>,
+    /// how many times as loud it is to be, as f32 bits. While that is more than once the limiter runs whatever
+    /// `enabled` says, as nothing else keeps the peaks below full scale
+    boost: Arc<AtomicU32>,
+    /// how many times as loud it is by now
+    gain: f32,
     // current effective state
     // lags 'enabled' by however long it takes to drain whatever's still buffered in the limiter
     // so toggling doesn't click/drop audio
@@ -199,13 +207,15 @@ impl<S: Source<Item = f32>> LimiterSource<S> {
     /// enabled is shared with whoever exposes the on/off toggle
     /// (see audio_set_limiter_enabled)
     /// LimiterSource just reacts to it
-    pub fn new(inner: S, enabled: Arc<AtomicBool>) -> Self {
+    pub fn new(inner: S, enabled: Arc<AtomicBool>, boost: Arc<AtomicU32>) -> Self {
         let channels = inner.channels().get() as usize;
         let sample_rate = inner.sample_rate();
         let bypassed = !enabled.load(Ordering::Relaxed);
         Self {
             limiter: Limiter::new(channels, sample_rate),
             enabled,
+            boost,
+            gain: 1.0,
             bypassed,
             inner,
             channels,
@@ -216,6 +226,18 @@ impl<S: Source<Item = f32>> LimiterSource<S> {
             out_pos: 0,
             out_len: 0,
             inner_exhausted: false,
+        }
+    }
+
+    /// makes the frame that just came in louder, a step nearer to what is asked for
+    fn boost_frame(&mut self) {
+        let wanted = f32::from_bits(self.boost.load(Ordering::Relaxed));
+        if self.gain != wanted {
+            let step = 1.0 / (BOOST_RAMP_SECS * self.sample_rate.get() as f32);
+            self.gain += (wanted - self.gain).clamp(-step, step);
+        }
+        if self.gain != 1.0 {
+            self.in_frame.iter_mut().for_each(|sample| *sample *= self.gain);
         }
     }
 
@@ -246,7 +268,9 @@ impl<S: Source<Item = f32>> Iterator for LimiterSource<S> {
             return Some(s);
         }
 
-        let want_enabled = self.enabled.load(Ordering::Relaxed);
+        let want_enabled = self.enabled.load(Ordering::Relaxed)
+            || self.gain != 1.0
+            || f32::from_bits(self.boost.load(Ordering::Relaxed)) != 1.0;
 
         // already fully bypassed and staying that way => zero overhead
         if self.bypassed && !want_enabled {
@@ -286,6 +310,7 @@ impl<S: Source<Item = f32>> Iterator for LimiterSource<S> {
                     self.in_fill += 1;
                     if self.in_fill == self.channels {
                         self.in_fill = 0;
+                        self.boost_frame();
                         let mut out = std::mem::take(&mut self.out_frame);
                         let ready = self.limiter.push_frame(&self.in_frame, &mut out);
                         self.out_frame = out;

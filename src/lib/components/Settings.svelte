@@ -302,6 +302,15 @@
     },
     {
       sectionId: "audio",
+      targetElementId: "setting-boost",
+      tab: "sound",
+      tabLabel: "Sound",
+      title: "Volume Boost",
+      subtitle: "Books and podcasts, or music, louder than the device's own maximum",
+      keywords: ["volume", "boost", "louder", "quiet", "loud", "amplify", "podcast", "music"],
+    },
+    {
+      sectionId: "audio",
       targetElementId: "setting-replay-gain",
       tab: "sound",
       tabLabel: "Sound",

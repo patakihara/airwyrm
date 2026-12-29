@@ -43,6 +43,11 @@
   // Exclusive DAC mode
   let exclusiveCapability: ExclusiveCapability | null = null;
   let telemetry: AudioTelemetry | null = null;
+  const BOOSTS = [
+    { of: 'boostSpoken', id: 'setting-boost', label: 'settings.boostSpoken' },
+    { of: 'boostMusic', id: 'setting-boost-music', label: 'settings.boostMusic' },
+  ] as const;
+
   let exclusiveBusy = false;
   let exclusiveError: string | null = null;
   $: exclusiveUnsupported = exclusiveCapability !== null && !exclusiveCapability.supported;
@@ -442,8 +447,34 @@
       </SettingRow>
     {/if}
 
-    <!-- 5. Safety Limiter -->
+    <!-- 5. Volume boost, Safety Limiter -->
     {#if $appSettings.audioBackend !== 'html5'}
+      {#each BOOSTS as { of, id, label } (of)}
+        <SettingRow
+          {id}
+          label={$_(label)}
+          description={$_('settings.boostDesc')}
+          disabled={dspBypassedByExclusive}
+          disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"
+          controlLayout="stack"
+        >
+          <div class="setting-slider-row">
+            <input
+              type="range"
+              min="100"
+              max="300"
+              step="25"
+              class="setting-slider"
+              disabled={dspBypassedByExclusive}
+              value={$appSettings[of]}
+              on:input={(e) => appSettings.setBoost(of, parseInt(e.currentTarget.value, 10))}
+              aria-label={$_(label)}
+            />
+            <span class="slider-value-display">{$appSettings[of] === 100 ? $_('settings.off') : `${$appSettings[of]}%`}</span>
+          </div>
+        </SettingRow>
+      {/each}
+
       <SettingRow
         id="setting-limiter"
         label={$_('settings.limiter', { default: 'Safety Limiter' })}

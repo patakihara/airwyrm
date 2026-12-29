@@ -82,6 +82,9 @@ impl Failure {
     }
 }
 
+/// the most that sound can be boosted, in times as loud
+const MAX_BOOST: f32 = 3.0;
+
 struct HeldPreload {
     path: String,
     replay_gain_db: Option<f32>,
@@ -102,6 +105,8 @@ pub struct AudioEngine {
     pub device_channels: NonZero<u16>,
     pub replay_gain_enabled: Arc<AtomicBool>,
     pub limiter_enabled: Arc<AtomicBool>,
+    /// how many times as loud everything is, as f32 bits, from 1 to MAX_BOOST
+    boost: Arc<AtomicU32>,
     pub skip_silence_enabled: Arc<AtomicBool>,
     pub automix_enabled: Arc<AtomicBool>,
     /// user preference; `exclusive_active` is the verified state
@@ -450,6 +455,7 @@ impl AudioEngine {
         let speed = Arc::new(AtomicU32::new(1.0f32.to_bits()));
         let replay_gain_enabled = Arc::new(AtomicBool::new(true));
         let limiter_enabled = Arc::new(AtomicBool::new(LIMITER_ENABLED_DEFAULT));
+        let boost = Arc::new(AtomicU32::new(1.0f32.to_bits()));
         let skip_silence_enabled = Arc::new(AtomicBool::new(false));
         let automix_enabled = Arc::new(AtomicBool::new(false));
 
@@ -498,7 +504,7 @@ impl AudioEngine {
             attach_chain(&output, clocked_src)?;
         } else {
             let eq_src = EqSource::new(clocked_src, eq_settings, eq_rx);
-            let limited_src = LimiterSource::new(eq_src, Arc::clone(&limiter_enabled));
+            let limited_src = LimiterSource::new(eq_src, Arc::clone(&limiter_enabled), Arc::clone(&boost));
             attach_chain(&output, limited_src)?;
         }
 
@@ -515,6 +521,7 @@ impl AudioEngine {
                 device_channels,
                 replay_gain_enabled,
                 limiter_enabled,
+                boost,
                 skip_silence_enabled,
                 automix_enabled,
                 exclusive_requested,
@@ -987,6 +994,15 @@ impl AudioEngine {
         tracing::info!("[AUDIO] Limiter enabled: {}", enabled);
     }
 
+    pub fn boost(&self) -> f32 {
+        f32::from_bits(self.boost.load(Ordering::Relaxed))
+    }
+
+    pub fn set_boost(&mut self, boost: f32) {
+        let boost = if boost.is_finite() { boost.clamp(1.0, MAX_BOOST) } else { 1.0 };
+        self.boost.store(boost.to_bits(), Ordering::Relaxed);
+    }
+
     pub fn set_skip_silence_enabled(&mut self, enabled: bool) {
         self.skip_silence_enabled.store(enabled, Ordering::Relaxed);
         tracing::info!("[AUDIO] Skip silence enabled: {}", enabled);
@@ -1022,7 +1038,7 @@ impl AudioEngine {
         t.output_fallback_reason = self.output_fallback_reason.clone();
         t.is_external_dac = self.is_external_dac;
         t.resampler_active = t.sample_rate != t.device_sample_rate;
-        t.limiter_enabled = self.limiter_enabled.load(Ordering::Relaxed) && !self.exclusive_active;
+        t.limiter_enabled = (self.limiter_enabled.load(Ordering::Relaxed) || self.boost() > 1.0) && !self.exclusive_active;
         t.exclusive_requested = self.exclusive_requested;
         t.exclusive_active = self.exclusive_active;
         t.exclusive_supported = output::exclusive_capability().supported;
@@ -1370,6 +1386,7 @@ impl AudioEngine {
 
         new_engine.set_volume(volume);
         new_engine.set_speed(speed);
+        new_engine.set_boost(self.boost());
         new_engine.replay_gain_enabled.store(replay_gain_enabled, Ordering::Relaxed);
         new_engine.limiter_enabled.store(limiter_enabled, Ordering::Relaxed);
         new_engine.skip_silence_enabled.store(self.skip_silence_enabled.load(Ordering::Relaxed), Ordering::Relaxed);

@@ -48,6 +48,9 @@ export interface AppSettings {
      * native backend only
      * off means audio is passed through untouched, so RG/EQ boosts can clip */
     limiterEnabled: boolean;
+    /** How loud books and podcasts play, and music, in percent of their files: 100 is no boost. */
+    boostSpoken: number;
+    boostMusic: number;
     skipSilence: boolean;
     automixEnabled: boolean;
     smartShuffle: boolean;
@@ -105,6 +108,8 @@ const defaultSettings: AppSettings = {
     replayGainPreampDb: 0,
     replayGainPreventClipping: true,
     limiterEnabled: true,
+    boostSpoken: 100,
+    boostMusic: 100,
     skipSilence: false,
     automixEnabled: false,
     smartShuffle: false,
@@ -248,6 +253,14 @@ function createSettingsStore() {
         setLimiterEnabled(enabled: boolean) {
             update(state => {
                 const newState = { ...state, limiterEnabled: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setBoost(of: 'boostSpoken' | 'boostMusic', percent: number) {
+            update(state => {
+                const newState = { ...state, [of]: percent };
                 saveSettings(newState);
                 return newState;
             });
