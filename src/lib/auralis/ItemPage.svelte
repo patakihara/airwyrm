@@ -359,7 +359,6 @@
                   <span class="truncate">{e.title}</span>
                   <small>
                     {#if wasPlayed(e)}<span class="check" role="img" aria-label={$_('auralis.played')}><Icon name="check-circle" size={14} /></span>{/if}
-                    {#if $downloadOf.get(episode)?.state === 'done'}<span class="check" role="img" aria-label={$_('auralis.downloads.isHere')}><Icon name="downloaded" size={14} /></span>{/if}
                     <span class="truncate">
                       {[day(e.publishedAt), length(e.duration),
                         !now && underWay(e) && e.duration ? $_('auralis.left', { values: { time: length(e.duration * (1 - underWay(e)!)) } }) : '']
@@ -369,6 +368,7 @@
                   <EpisodeBar episode={e} {now} />
                 </span>
               </button>
+              {#if $session.owns_queue}<DownloadButton row it={{ ref: e.ref, kind: 'episode', title: e.title, sub: it.title, art: it.art }} />{/if}
               <button class="go" class:busy={$opening === episode} on:click={() => toEpisode(episode)}
                 aria-label={$_(now && $isPlaying ? 'auralis.pauseNamed' : 'auralis.playNamed', { values: { title: e.title } })}>
                 <Icon name={now && $isPlaying ? 'pause' : 'play'} size={20} />
@@ -513,7 +513,7 @@
   .done .name > :first-child { color: var(--text-secondary); }
   .more, .go { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 44px; height: 44px; border: none; background: none; color: var(--text-subdued); cursor: pointer; }
   .go { color: var(--text-primary); }
-  .row:has(+ .go) { min-height: 68px; }
+  li:has(> .go) > .row { min-height: 68px; }
   .now .go { color: var(--accent-primary); }
   .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   :global(html.layout-mobile) .top { height: calc(56px + var(--safe-area-top, 0px)); margin-bottom: calc(-56px - var(--safe-area-top, 0px)); padding-top: var(--safe-area-top, 0px); }
