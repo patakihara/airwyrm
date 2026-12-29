@@ -25,6 +25,7 @@
     ...(HEARTS ? [{ value: 'liked-songs' as const, labelKey: 'settings.startupLikedSongs', default: 'Liked Songs' }] : []),
     { value: 'audiobooks', labelKey: 'auralis.audiobooks', default: 'Audiobooks' },
     { value: 'podcasts', labelKey: 'auralis.podcasts', default: 'Podcasts' },
+    { value: 'mixes', labelKey: 'auralis.mixes', default: 'Mixes' },
     { value: 'discover', labelKey: 'settings.startupDiscover', default: 'Discover' },
     { value: 'plugins', labelKey: 'settings.startupPlugins', default: 'Plugins' },
     { value: 'listenbrainz', labelKey: 'settings.startupListenBrainz', default: 'ListenBrainz' },

@@ -27,6 +27,7 @@
         goToListenBrainz,
         goToAudiobooks,
         goToPodcasts,
+        goToMixes,
         goToRequests,
         goToDownloads,
         goToDiscover,
@@ -34,6 +35,7 @@
     } from "$lib/stores/view";
     import { session } from "$lib/auralis/api";
     import { requests, waiting } from "$lib/auralis/requests";
+    import { mixes } from "$lib/auralis/mixes";
     import { books, podcasts } from "$lib/auralis/spoken";
     import { subsonicConnected } from "$lib/stores/subsonic";
     import {
@@ -903,6 +905,18 @@
                         <Icon name="mic-2" size={24} />
                         <span>{$_('auralis.podcasts')}</span>
                         <span class="nav-count">{$podcasts?.length ?? ""}</span>
+                    </button>
+                </li>
+                <li>
+                    <button
+                        class="nav-item"
+                        class:active={isActive("mixes")}
+                        title={$_('auralis.mixes')}
+                        on:click={() => navigateAndClose(goToMixes)}
+                    >
+                        <Icon name="blend" size={24} />
+                        <span>{$_('auralis.mixes')}</span>
+                        <span class="nav-count">{$mixes?.length ?? ""}</span>
                     </button>
                 </li>
                 <li>

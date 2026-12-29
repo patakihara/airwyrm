@@ -101,7 +101,8 @@
     File,
     Activity,
     RotateCcw,
-    RotateCw
+    RotateCw,
+    Blend
   } from 'lucide-svelte';
   import Github from './icons/Github.svelte';
   import Notch from './icons/Notch.svelte';
@@ -194,6 +195,7 @@
     | 'speaker'
     | 'headphone'
     | 'headphones'
+    | 'blend'
     | 'settings'
     | 'folder'
     | 'trash'
@@ -319,6 +321,7 @@
     speaker: Speaker,
     headphone: Headphones,
     headphones: Headphones,
+    blend: Blend,
     settings: Settings,
     folder: Folder,
     trash: Trash2,

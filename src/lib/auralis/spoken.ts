@@ -8,6 +8,7 @@ import type { ContextMenuItem } from '$lib/stores/ui';
 import { addToast } from '$lib/stores/toast';
 import { item, library, refKey, session, upNext, type Card } from './api';
 import { download, downloadOf, removeDownloads } from './downloads';
+import { addToMix } from './mixes';
 import { tellSorts, underWay as begunOf, wasPlayed } from './episodes';
 import { queueOwned, queueOwner } from './owner';
 import { playItem } from './play';
@@ -111,6 +112,13 @@ export function downloadItems(card: Keepable, t: Translate): ContextMenuItem[] {
     return mine.state === 'failed' ? [keep, remove] : [remove];
 }
 
+/** Puts a book or a podcast of the library's on a mix. For anything else nothing. */
+export function mixItems({ ref, kind, title = '' }: Keepable, t: Translate): ContextMenuItem[] {
+    const mine = kind === 'book' ? get(books) : kind === 'show' ? get(podcasts) : null;
+    const card = mine?.find((one) => refKey(one.ref) === refKey(ref));
+    return card ? [addToMix(ref, title || card.title, t)] : [];
+}
+
 /** What a book, a podcast or an episode offers on a long press or a right click. With `again`, what a begun book does on its own page. */
 export function itemMenu(card: Keepable & { again?: () => void; progress?: number | null; show?: Card['ref'] | null; marks?: Marks | null }, t: Translate): ContextMenuItem[] {
     const key = refKey(card.ref);
@@ -141,5 +149,5 @@ export function itemMenu(card: Keepable & { again?: () => void; progress?: numbe
         ...(marks.played ? [{ label: t('auralis.markUnplayed'), icon: 'x', action: () => marks.set(false) } as ContextMenuItem] : []),
     ];
     if (card.again) return [{ label: t('auralis.startAgain'), icon: 'rotate-ccw', action: card.again }, ...queue];
-    return [play, ...queue, ...mark, ...downloadItems(card, t), { type: 'separator' }, page, ...show];
+    return [play, ...queue, ...mark, ...mixItems(card, t), ...downloadItems(card, t), { type: 'separator' }, page, ...show];
 }

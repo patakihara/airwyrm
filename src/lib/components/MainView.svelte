@@ -12,6 +12,7 @@
         goToLikedSongs,
         goToAudiobooks,
         goToPodcasts,
+        goToMixes,
         goToRequests,
         goToDownloads,
         goToSettings,
@@ -65,6 +66,8 @@
     import { session } from "$lib/auralis/api";
     import { waiting } from "$lib/auralis/requests";
     import ItemPage from "$lib/auralis/ItemPage.svelte";
+    import MixGrid from "$lib/auralis/MixGrid.svelte";
+    import MixPage from "$lib/auralis/MixPage.svelte";
     import Requests from "$lib/auralis/Requests.svelte";
     import Downloads from "$lib/auralis/Downloads.svelte";
     import SpokenGrid from "$lib/auralis/SpokenGrid.svelte";
@@ -179,7 +182,7 @@
 
     // Discover shows what the library has among the rest of what it finds.
     $: isSearching = $searchQuery.length > 0 && $currentView.type !== "discover";
-    $: isLibraryView = ["library-all", "tracks", "albums", "artists", "playlists", "audiobooks", "podcasts", "requests", "downloads"].includes(
+    $: isLibraryView = ["library-all", "tracks", "albums", "artists", "playlists", "audiobooks", "podcasts", "mixes", "requests", "downloads"].includes(
         $currentView.type,
     );
 
@@ -193,6 +196,7 @@
         ...($session.signed_in ? [
             { type: "audiobooks", label: $_("auralis.audiobooks"), open: goToAudiobooks },
             { type: "podcasts", label: $_("auralis.podcasts"), open: goToPodcasts },
+            { type: "mixes", label: $_("auralis.mixes"), open: goToMixes },
         ] : []),
         ...(HEARTS ? [{ type: "liked-songs", label: $_("library.likedShort", { default: "Liked" }), open: goToLikedSongs }] : []),
         ...($session.signed_in ? [{ type: "requests", label: $_("auralis.requests"), open: goToRequests }] : []),
@@ -243,6 +247,7 @@
             case "playlists":
             case "audiobooks":
             case "podcasts":
+            case "mixes":
             case "requests":
             case "downloads":
                 return $_("sidebar.library");
@@ -1237,6 +1242,15 @@
                             <SpokenGrid which="podcasts" />
                         </div>
                     </div>
+                {:else if $currentView.type === "mixes"}
+                    <div class="view-container">
+                        <header class="view-header">
+                            <h1>{$_("auralis.mixes")}</h1>
+                        </header>
+                        <div class="view-content">
+                            <MixGrid />
+                        </div>
+                    </div>
                 {:else if $currentView.type === "requests"}
                     <div class="view-container">
                         <header class="view-header">
@@ -1258,6 +1272,10 @@
                 {:else if $currentView.type === "item"}
                     <div class="view-container no-padding">
                         <ItemPage key={$currentView.itemKey ?? ""} outside={$currentView.show ?? null} />
+                    </div>
+                {:else if $currentView.type === "mix"}
+                    <div class="view-container no-padding">
+                        <MixPage id={$currentView.itemKey ?? ""} />
                     </div>
                 {:else if $currentView.type === "subsonic"}
                     <div class="view-container no-padding">

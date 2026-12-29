@@ -12,6 +12,7 @@ import { follow, listsRead, look } from './lists';
 import { ownsQueue } from './owner';
 import { AURALIS } from './paths';
 import { loadRequests, moves, requests } from './requests';
+import { loadMixes } from './mixes';
 import { loadNext, loadSpoken } from './spoken';
 
 /** How long an open app waits before it asks again, when it comes back into view. */
@@ -107,6 +108,7 @@ export function initAuralisLibrary(): void {
         if (document.hidden || !get(session).signed_in) return;
         void loadRequests();
         void loadNext();
+        void loadMixes();
         if (Date.now() - last > STALE) refresh();
         // A playlist may have been imported or changed on the website meanwhile.
         else void look();

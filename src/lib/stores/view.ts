@@ -22,9 +22,11 @@ export type ViewType =
     | 'discover'
     | 'audiobooks'
     | 'podcasts'
+    | 'mixes'
     | 'requests'
     | 'downloads'
     | 'item'
+    | 'mix'
     | 'subsonic'
     | 'subsonic-album'
     | 'subsonic-artist';
@@ -47,7 +49,7 @@ export interface ViewState {
     query?: string;    // For discovery search
     subsonicId?: string;   // For subsonic album/artist detail views
     subsonicName?: string; // Display name for subsonic detail views
-    itemKey?: string;      // For a book's, a podcast's or an episode's page
+    itemKey?: string;      // For a book's, a podcast's or an episode's page, or a mix's
     show?: FoundShow;      // For the page of a podcast or channel the library lacks
 }
 
@@ -82,9 +84,11 @@ const KNOWN_VIEW_TYPES: ReadonlySet<ViewType> = new Set<ViewType>([
     'discover',
     'audiobooks',
     'podcasts',
+    'mixes',
     'requests',
     'downloads',
     'item',
+    'mix',
     'subsonic',
     'subsonic-album',
     'subsonic-artist',
@@ -228,7 +232,7 @@ export function goToLibraryAll(): void {
 }
 
 /** The pages whose own header reaches the top of the phone's screen, with their back button in it. */
-export const PAGES_WITH_HEADER: string[] = ['album-detail', 'artist-detail', 'playlist-detail', 'item'];
+export const PAGES_WITH_HEADER: string[] = ['album-detail', 'artist-detail', 'playlist-detail', 'item', 'mix'];
 
 export function goToTracks(): void {
     currentView.set({ type: 'tracks' });
@@ -292,6 +296,14 @@ export function goToAudiobooks(): void {
 
 export function goToPodcasts(): void {
     currentView.set({ type: 'podcasts' });
+}
+
+export function goToMixes(): void {
+    currentView.set({ type: 'mixes' });
+}
+
+export function goToMix(id: string): void {
+    currentView.set({ type: 'mix', itemKey: id });
 }
 
 export function goToRequests(): void {

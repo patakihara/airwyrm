@@ -288,7 +288,7 @@ export interface SearchAnswer {
 export const markPlayed = (key: string, played: boolean) =>
     reorders(send<{ ok: true }>(played ? 'PUT' : 'DELETE', `/api/played/${encodeURIComponent(key)}`));
 
-async function send<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
+async function send<T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
     const answer = await invoke<{ status: number; body: T & { error?: string } }>('auralis_request', { method, path, body });
     if (answer.status >= 200 && answer.status < 300) return answer.body;
     if (answer.body?.error === 'too_many_requests') {
@@ -383,3 +383,52 @@ export const chooseRelease = (id: string, candidate: string) => send<Request>('P
 
 export const follow = (show: MediaRef, on: boolean) =>
     send<unknown>(on ? 'PUT' : 'DELETE', `/api/subscriptions/${encodeURIComponent(refKey(show))}`);
+
+// ── Mixes ───────────────────────────────────────────────────────────────────
+
+/** Which of a podcast's episodes come first in a digest. */
+export type EpisodeOrder = 'oldest' | 'newest';
+
+/** A mix of books and podcasts, or a digest, which is one of new episodes. */
+export interface Mix {
+    id: string;
+    kind: 'mix' | 'digest';
+    name: string;
+    theDigest: boolean;
+    /** Whether Auralis keeps it by itself. An older server leaves it out. */
+    fixed?: boolean;
+    /** A digest's. */
+    order: EpisodeOrder | null;
+    count: number;
+    counts: Record<'book' | 'show' | 'episode', number>;
+    /** At most four. */
+    covers: string[];
+}
+
+/** A title of a mix, or an episode of a digest. */
+export interface MixItem {
+    ref: MediaRef;
+    kind: 'book' | 'show' | 'episode';
+    title: string;
+    sub: string | null;
+    art: string | null;
+    publishedAt: number | null;
+    duration: number | null;
+    progress: number | null;
+    finished: boolean;
+    /** What a title plays at its turn, by the title of that. Left out with nothing left. */
+    next?: { ref: MediaRef; chapter?: number; title: string };
+}
+
+export interface MixPage extends Mix { items: MixItem[] }
+
+const listPath = (id: string, rest = '') => `/api/lists/${encodeURIComponent(id)}${rest}`;
+/** All of the person's lists, those of other kinds too. */
+export const readLists = async () => (await read<{ lists: Mix[] }>('/api/lists')).lists;
+export const listOf = (id: string) => read<MixPage>(listPath(id));
+export const makeMix = (name: string) => send<Mix>('POST', '/api/lists', { kind: 'mix', name });
+export const changeList = (id: string, change: { name?: string; order?: EpisodeOrder }) => send<unknown>('PATCH', listPath(id), change);
+export const deleteList = (id: string) => send<unknown>('DELETE', listPath(id));
+export const addToList = (id: string, ref: MediaRef) => send<unknown>('POST', listPath(id, '/items'), { ref });
+/** All that is on it from then on, in this order. */
+export const putOnList = (id: string, refs: MediaRef[]) => send<unknown>('PUT', listPath(id, '/items'), { refs });

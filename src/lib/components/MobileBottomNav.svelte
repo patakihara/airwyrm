@@ -5,6 +5,7 @@
         currentView,
         goToAudiobooks,
         goToPodcasts,
+        goToMixes,
         goToDiscover,
         goToHome,
         goToLibraryAll,
@@ -25,7 +26,7 @@
     let pluginSlot: HTMLDivElement;
 
     // Track which library sub-view was last active
-    let lastLibraryView: "library-all" | "tracks" | "albums" | "artists" | "playlists" | "audiobooks" | "podcasts" =
+    let lastLibraryView: "library-all" | "tracks" | "albums" | "artists" | "playlists" | "audiobooks" | "podcasts" | "mixes" =
        
         "library-all";
 
@@ -38,7 +39,8 @@
             type === "artists" ||
             type === "playlists" ||
             type === "audiobooks" ||
-            type === "podcasts"
+            type === "podcasts" ||
+            type === "mixes"
         ) {
             lastLibraryView = type as typeof lastLibraryView;
         }
@@ -66,9 +68,11 @@
             viewType === "liked-songs" ||
             viewType === "audiobooks" ||
             viewType === "podcasts" ||
+            viewType === "mixes" ||
             viewType === "requests" ||
             viewType === "downloads" ||
             viewType === "item" ||
+            viewType === "mix" ||
             viewType === "subsonic" ||
             viewType === "subsonic-album" ||
             viewType === "subsonic-artist"
@@ -107,6 +111,9 @@
                         break;
                     case "podcasts":
                         goToPodcasts();
+                        break;
+                    case "mixes":
+                        goToMixes();
                         break;
                     default:
                         goToTracks();

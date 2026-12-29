@@ -35,7 +35,9 @@
     import Cover from "$lib/auralis/Cover.svelte";
     import { refKey, type Card } from "$lib/auralis/api";
     import { forgotten, loadHome, quick } from "$lib/auralis/home";
-    import { goToItem } from "$lib/stores/view";
+    import { goToItem, goToMix, goToMixes } from "$lib/stores/view";
+    import { loadMixes, mixes, mixShelf, mixWords } from "$lib/auralis/mixes";
+    import MixCover from "$lib/auralis/MixCover.svelte";
     import type { Track, Album, Playlist } from "$lib/api/tauri";
 
     // Resolve pinned items to real entities so nothing stale or missing is shown
@@ -123,7 +125,10 @@
     $: hasRecentSection = recentCollections.length > 0 || recentTracks.length > 0;
 
     // What was played last of these, as Home has it, and then the rest by title.
-    onMount(() => void loadHome());
+    onMount(() => {
+        void loadHome();
+        void loadMixes();
+    });
     const ROWS = 3;
     $: played = [...$quick, ...($forgotten ?? [])].map(({ key }) => key);
     const latest = (cards: Card[] | null, played: string[]): Card[] => {
@@ -328,6 +333,27 @@
             </section>
         {/each}
 
+        {#if $mixShelf.length > 0}
+            <section class="lib-section">
+                <div class="section-header">
+                    <h2>{$_("auralis.mixes")}</h2>
+                    <button type="button" class="section-link" on:click={goToMixes}>
+                        {$_("common.seeAll", { default: "See all" })}
+                    </button>
+                </div>
+                {#each $mixShelf.slice(0, ROWS) as mix (mix.id)}
+                    <button type="button" class="collection-row" on:click={() => goToMix(mix.id)}>
+                        <span class="row-thumb"><MixCover covers={mix.covers} size={20} /></span>
+                        <span class="row-meta">
+                            <span class="row-title">{mix.name}</span>
+                            <span class="row-sub">{mixWords(mix, $_)}</span>
+                        </span>
+                        <Icon name="chevron-right" size={18} className="row-chevron" />
+                    </button>
+                {/each}
+            </section>
+        {/if}
+
         <section class="lib-section">
             <div class="section-header">
                 <h2>{$_("sidebar.library")}</h2>
@@ -378,6 +404,14 @@
                 <span class="row-meta">
                     <span class="row-title">{$_("auralis.podcasts")}</span>
                     <span class="row-sub">{$podcasts?.length ?? ""}</span>
+                </span>
+                <Icon name="chevron-right" size={18} className="row-chevron" />
+            </button>
+            <button type="button" class="collection-row" on:click={goToMixes}>
+                <span class="row-thumb" aria-hidden="true"><Icon name="blend" size={20} /></span>
+                <span class="row-meta">
+                    <span class="row-title">{$_("auralis.mixes")}</span>
+                    <span class="row-sub">{$mixes?.length ?? ""}</span>
                 </span>
                 <Icon name="chevron-right" size={18} className="row-chevron" />
             </button>

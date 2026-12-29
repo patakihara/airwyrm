@@ -16,7 +16,7 @@
   import { clock, day, length, words } from './format';
   import { chapterAt, itemTime, opening, playItem, playingKey, playListen, seekItem, stepByTime } from './play';
   import { queueOwned, snapshot } from './owner';
-  import { itemMenu, loadNext, playCard } from './spoken';
+  import { books, itemMenu, loadNext, mixItems, playCard, podcasts } from './spoken';
   import { coverOf, downloaded, downloadOf, followDownloads } from './downloads';
   import Also from './Also.svelte';
   import Cover from './Cover.svelte';
@@ -197,11 +197,12 @@
     begun = now ?? begun ?? null;
   }
 
-  function bookMenu(ev: MouseEvent) {
+  function pageMenu(ev: MouseEvent) {
     ev.stopPropagation();
     const { left: x, bottom: y } = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-    contextMenu.set({ visible: true, x, y, items: itemMenu({ ...it!, again: () => void toListen() }, $_) });
+    contextMenu.set({ visible: true, x, y, items: [...(startsAgain ? itemMenu({ ...it!, again: () => void toListen() }, $_) : []), ...mixItems(it!, $_)] });
   }
+  $: isMine = !outside && !!(show ? $podcasts : $books)?.some(({ ref }) => refKey(ref) === key);
   $: startsAgain = it?.kind === 'book' && it.progress !== null && it.listens !== undefined && $session.owns_queue;
 
   function onScroll() {
@@ -275,8 +276,8 @@
                   <button class="round" aria-label={$_('auralis.timeBack')} on:click={() => stepByTime(-1)}><Icon name="time-back" size={22} /></button>
                   <button class="round" aria-label={$_('auralis.timeForward')} on:click={() => stepByTime(1)}><Icon name="time-forward" size={22} /></button>
                 {/if}
-                {#if startsAgain}
-                  <button class="round" aria-label={$_('playlist.moreOptions')} on:click={bookMenu}><Icon name="more-vertical" size={22} /></button>
+                {#if startsAgain || isMine}
+                  <button class="round" aria-label={$_('playlist.moreOptions')} on:click={pageMenu}><Icon name="more-vertical" size={22} /></button>
                 {/if}
               </div>
               <button class="fab" disabled={$opening !== null} on:click={toggle} aria-label={playWord} title={playWord}>
@@ -289,8 +290,8 @@
                 <button class="round" aria-label={$_('auralis.timeBack')} on:click={() => stepByTime(-1)}><Icon name="time-back" size={22} /></button>
                 <button class="round" aria-label={$_('auralis.timeForward')} on:click={() => stepByTime(1)}><Icon name="time-forward" size={22} /></button>
               {/if}
-              {#if startsAgain}
-                <button class="round" aria-label={$_('playlist.moreOptions')} on:click={bookMenu}><Icon name="more-vertical" size={22} /></button>
+              {#if startsAgain || isMine}
+                <button class="round" aria-label={$_('playlist.moreOptions')} on:click={pageMenu}><Icon name="more-vertical" size={22} /></button>
               {/if}
             {/if}
           </div>

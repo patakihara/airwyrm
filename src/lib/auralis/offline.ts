@@ -69,7 +69,7 @@ export async function initOffline(): Promise<void> {
         while (!isHere() && Date.now() - start < STARTS) await new Promise((done) => setTimeout(done, 100));
         if (Date.now() - start > STARTS || get(books) || get(podcasts)) return;
         if (get(searchQuery) || get(mobileSearchOpen)) return;
-        const isFirst = !get(navigationHistory).canGoBack && ['home', 'library-all', 'audiobooks', 'podcasts'].includes(get(currentView).type);
+        const isFirst = !get(navigationHistory).canGoBack && ['home', 'library-all', 'audiobooks', 'podcasts', 'mixes'].includes(get(currentView).type);
         if (isFirst) goToDownloads();
     });
 }

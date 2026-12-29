@@ -16,7 +16,7 @@ import type { ViewType } from '$lib/stores/view';
  */
 export type StartupPage = Exclude<
     ViewType,
-    'album-detail' | 'artist-detail' | 'playlist-detail' | 'tracks-multiselect' | 'item'
+    'album-detail' | 'artist-detail' | 'playlist-detail' | 'tracks-multiselect' | 'item' | 'mix'
 > | 'last-visited';
 
 export interface AppSettings {
