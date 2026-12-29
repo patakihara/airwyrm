@@ -41,15 +41,25 @@ export interface PlayedAlbum extends TopAlbum {
 const plain = (s: string) => s.toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').trim();
 export const find = (title: string, artist: string | undefined) => goToDiscover([artist, title].filter(Boolean).join(' '));
 
-/** The album outside the library of that title and artist; the title as it is written goes before one that names an edition. */
+/** Of two that fit alike the lower goes first: an album may be named after a song of its own that came out alone. */
+const alone = (type: string | null) => ['ep', 'single'].indexOf(type?.toLowerCase() ?? '') + 1;
+
+/**
+ * The album outside the library of that title and artist. The title as it is written goes before one that names an
+ * edition, then the same artist before one whose name holds the other, then an album before an EP before a single.
+ */
 async function outsideAlbumOf(title: string, artist: string): Promise<FoundAlbum | undefined> {
     const who = folded(artist);
-    const { albums } = await search(`${artist} ${title}`.trim(), { quiet: true, from: ['albums'] });
-    const theirs = albums.filter((a) => {
-        const by = folded(a.artist ?? a.ref.target.creator ?? '');
-        return !who || (by !== '' && (by.includes(who) || who.includes(by)));
+    if (!who) return undefined;
+    const { albums } = await search(`${artist} ${title}`, { quiet: true, from: ['albums'] });
+    const fits = albums.flatMap((album) => {
+        const by = folded(album.artist ?? album.ref.target.creator ?? '');
+        const exact = folded(album.title) === folded(title);
+        if (!by || !(by.includes(who) || who.includes(by))) return [];
+        if (!exact && folded(plain(album.title)) !== folded(plain(title))) return [];
+        return [{ album, rank: (exact ? 0 : 100) + (by === who ? 0 : 10) + alone(album.type) }];
     });
-    return theirs.find((a) => folded(a.title) === folded(title)) ?? theirs.find((a) => folded(plain(a.title)) === folded(plain(title)));
+    return fits.sort((a, b) => a.rank - b.rank)[0]?.album;
 }
 
 /** Opens the page of an album the library lacks, or searches for it when it is not found. */

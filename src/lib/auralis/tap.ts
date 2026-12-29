@@ -12,14 +12,15 @@ let asked = 0;
 
 /** Ends any wait, as another tap goes somewhere at once. */
 export const tapped = () => ++asked;
+// Going anywhere ends it too, also when Back leads to where the wait began.
+currentView.subscribe(tapped);
 
 /** Has `go` take what `answer` says, or undefined when it says nothing in time, unless the person went elsewhere meanwhile. */
 export async function onceKnown<T>(answer: Promise<T | undefined>, go: (said: T | undefined) => void): Promise<void> {
     const mine = tapped();
-    const from = get(currentView);
     const tooLate = new Promise<undefined>((done) => setTimeout(done, LIMIT));
-    const slow = setTimeout(() => addToast(get(_)('recs.loading', { default: 'Loading…' }), 'info'), PATIENCE);
+    const slow = setTimeout(() => mine === asked && addToast(get(_)('recs.loading', { default: 'Loading…' }), 'info'), PATIENCE);
     const said = await Promise.race([answer.catch(() => undefined), tooLate]);
     clearTimeout(slow);
-    if (mine === asked && get(currentView) === from) go(said);
+    if (mine === asked) go(said);
 }
