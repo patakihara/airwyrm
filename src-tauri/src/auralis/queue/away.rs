@@ -83,6 +83,11 @@ impl Player {
         let playing = self.now.as_ref().map(|now| now.entry.id().to_string());
         let is_queued = |one: &&Entry| !one.autoplay && Some(one.id()) != playing.as_deref();
         let ahead = self.ahead();
+        if entry.autoplay && entry.queue == QueueType::Spoken {
+            // Such as a mix's turn, which is one only as the pick it is. What is queued before it keeps its place, and so
+            // nothing is gone on to then.
+            return !ahead.iter().any(|one| is_queued(&one)) && self.go_to(entry.id(), entry.item.named.again, world);
+        }
         self.say_position(true, world);
         if playing.as_deref() == Some(entry.id()) {
             // Repeat has it come round, and all the others wait still. It plays once more as what it is.

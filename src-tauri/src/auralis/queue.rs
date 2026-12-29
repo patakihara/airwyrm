@@ -191,6 +191,12 @@ pub enum Tap {
         #[serde(default)]
         of: Option<Of>,
     },
+    /// Plays the mix or the digest `list`, from its title or episode `start`, or from the one whose turn it is.
+    PlayMix {
+        list: String,
+        #[serde(default)]
+        start: Option<Media>,
+    },
     /// Goes on with an earlier listen of a book or a show, or starts a book again.
     PlayListen {
         #[serde(rename = "ref")]
@@ -575,23 +581,36 @@ struct Asked {
     picks: bool,
 }
 
-/// A listen that the server was told to play, and has not answered for.
+/// A listen or a mix that the server was told to play, and has not answered for.
 struct Picked {
     /// The command's.
     id: String,
-    /// The book or episode it plays.
-    media: Media,
+    /// The book or episode it plays. None for a mix, of which only the server knows that.
+    media: Option<Media>,
 }
 
-/// A book or episode that a person chose, from there or from where they are in it: a downloaded one, or a `listen`.
+/// A book or episode that a person chose, from there or from where they are in it: a downloaded one, or a `listen`. Or
+/// the mix that it is `of`.
 #[derive(Clone, Debug, PartialEq)]
 struct Chosen {
-    media: Media,
+    /// None for a mix from the title whose turn it is.
+    media: Option<Media>,
     from: Option<f64>,
     of: Option<Of>,
     listen: Option<Listen>,
     /// The command that told the server of it.
     told: Option<String>,
+}
+
+impl Chosen {
+    fn is_mix(&self) -> bool {
+        self.of.as_ref().is_some_and(|of| of.kind == OfKind::List)
+    }
+
+    /// Whether only the server can play it. Told late, it would take the person from where they went on since.
+    fn is_the_servers(&self) -> bool {
+        self.listen.is_some() || self.is_mix()
+    }
 }
 
 /// A book or episode that began here where this device knew the person to be, while the server may know better.
@@ -611,7 +630,7 @@ enum Wanted {
     Next,
     /// The item the server has gone to.
     Current,
-    /// This book or episode, which a person chose. None for the one that the server picks of a show.
+    /// This book or episode, which a person chose. None for the one that the server picks of a show or a mix.
     Item(Option<Media>),
     /// It was given up. What the server went to meanwhile does not play.
     Nothing,
@@ -1201,6 +1220,7 @@ impl Player {
             Tap::PlayNext { songs, page } => self.add(songs, page, How::Next, world),
             Tap::AddToQueue { songs, page } => self.add(songs, page, How::End, world),
             Tap::PlayItem { media, from, of } => self.play_item(media, from, of, world),
+            Tap::PlayMix { list, start } => self.play_mix(list, start, world),
             Tap::PlayListen { media, listen } => self.play_listen(media, listen, world),
             Tap::QueueItem { item, chapters, how } => self.queue_item(item, chapters, how, world),
             Tap::Next => {
@@ -2496,7 +2516,7 @@ impl Player {
         // The server goes to what was picked, which would lose its place to one of the listen left.
         let is_left = |told: &Told| {
             let picked = self.picked.as_ref();
-            matches!(told, Told::Started(named) if picked.is_some_and(|picked| picked.media == named.media))
+            matches!(told, Told::Started(named) if picked.is_some_and(|picked| picked.media.as_ref() == Some(&named.media)))
         };
         let all = told.len();
         let told: Vec<New> = told.into_iter().filter(|(_, told, _)| !is_left(told)).collect();

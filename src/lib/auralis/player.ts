@@ -45,6 +45,8 @@ export interface Row extends Song {
 export interface Origin {
     kind: 'album' | 'playlist' | 'book' | 'show' | 'radio';
     title: string | null;
+    /** The id of a playlist or a mix. */
+    list?: string;
 }
 
 /** What a queue has besides its entries. */
@@ -134,6 +136,8 @@ export type Tap =
     | { type: 'playNext' | 'addToQueue'; songs: Song[]; page?: Page }
     /** With `of` the show itself, the server picks the episode. */
     | { type: 'playItem'; ref: MediaRef; from?: number; of?: OfShow }
+    /** A mix or a digest, from its title or episode `start`, or from the one whose turn it is. */
+    | { type: 'playMix'; list: string; start?: MediaRef }
     | { type: 'playListen'; ref: MediaRef; listen: Pick<Listen, 'id' | 'ref'> }
     | { type: 'queueItem'; item: Song; chapters: Chapter[]; how: 'next' | 'end' }
     | { type: 'next' | 'back' | 'clear' | 'play' | 'pause' | 'stop' }

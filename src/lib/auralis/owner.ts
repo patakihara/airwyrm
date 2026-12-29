@@ -5,7 +5,7 @@
 import { get, writable } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
 import { activeBackend, type PlaybackContext } from '$lib/stores/player/stores';
-import type { Item, Listen } from './api';
+import type { Item, Listen, MediaRef } from './api';
 import type { OfShow, QueueType, Snapshot, Whole } from './player';
 
 /** Play next, or Play last. */
@@ -32,7 +32,9 @@ export interface QueueOwner {
     skip(seconds: number): Promise<void>;
     /** Plays a book, an episode, or what comes next of a show, from `at` seconds or from where the person is. A `listen` has its own place. */
     playItem(key: string, from?: { at?: number; of?: OfShow; listen?: Pick<Listen, 'id' | 'ref'> }): Promise<void>;
-    /** Whether it has the queue, or takes it back to play a book or an episode. */
+    /** Plays the mix or the digest `list`, from its title or episode `start`, or from the one whose turn it is. */
+    playMix(list: string, start?: MediaRef): Promise<void>;
+    /** Whether it has the queue, or takes it back to play a book, an episode or a mix. */
     takesItem(): boolean;
     /** Play next or Play last, for a book or an episode. */
     queueItem(item: Item, how: How): Promise<void>;
@@ -64,7 +66,7 @@ export const snapshot = writable<Snapshot | null>(null);
 /** All of the book or episode that Auralis's queue plays, and where its current chapter ends. */
 export const whole = writable<Whole | null>(null);
 export const chapterEnd = writable<number | null>(null);
-/** The book or episode that was asked for and is still to play. */
+/** The book, the episode or the mix that was asked for and is still to play. */
 export const opening = writable<string | null>(null);
 
 export let queueOwner: QueueOwner;

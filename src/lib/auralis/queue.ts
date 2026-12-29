@@ -716,6 +716,15 @@ const auralis: QueueOwner = {
         if (listen) return tap({ type: 'playListen', ref, listen });
         await tap({ type: 'playItem', ref, ...(at !== undefined && { from: at }), ...(of && { of }) });
     },
+    async playMix(list, start) {
+        if (!get(queueOwned)) {
+            setOwnAside();
+            takeBack(false);
+        }
+        playHere();
+        opening.set(list);
+        await tap({ type: 'playMix', list, ...(start && { start }) });
+    },
     async queueItem({ ref, title, sub, duration, art, chapters }, how) {
         await tap({ type: 'queueItem', item: { ref, title, sub, duration, art }, chapters, how });
     },
@@ -823,6 +832,7 @@ const LATER: Asked = {
         const listen = from?.listen;
         await goOn(() => (listen ? playItem(refKey(listen.ref), { at: from.at }) : playItem(key, from)));
     },
+    playMix: (list, start) => () => (auralis.takesItem() ? auralis.playMix(list, start) : addToast('Can’t reach Auralis to play that', 'error')),
     queueItem: (...given) => async () => void (await (await import('./play')).queueItem(...given)),
     dismissPlayer: () => dismissPlayer,
     toggleShuffle: () => toggleShuffle,
@@ -841,7 +851,7 @@ const LATER: Asked = {
     stopAfterThis: () => () => {},
     later: (then) => then,
 };
-const PLAYS = ['playTrack', 'playTracks', 'playRadio', 'playFromQueue', 'playItem'];
+const PLAYS = ['playTrack', 'playTracks', 'playRadio', 'playFromQueue', 'playItem', 'playMix'];
 
 const owner = new Proxy(auralis, {
     get(_, name: keyof QueueOwner) {

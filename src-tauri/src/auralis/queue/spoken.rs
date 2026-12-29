@@ -454,9 +454,9 @@ impl Player {
             return self.play(world);
         }
         if world.downloaded(&media).is_some() {
-            return self.chooses(Chosen { media, from, of, listen: None, told: None }, world);
+            return self.chooses(Chosen { media: Some(media), from, of, listen: None, told: None }, world);
         }
-        self.asks_for_item(Chosen { media, from, of, listen: None, told: None }, world);
+        self.asks_for_item(Chosen { media: Some(media), from, of, listen: None, told: None }, world);
     }
 
     /// Plays the book or show `media` in another listen of it than the latest, from that one's place. Only the server can
@@ -466,9 +466,24 @@ impl Player {
             return;
         }
         let plays = (listen.media == media).then(|| media.clone());
+        self.asks_if_there(plays, Chosen { media: Some(media), from: None, of: None, listen: Some(listen), told: None }, world);
+    }
+
+    /// Plays the mix `list`, from its title `start` or from the one whose turn it is. What that plays only the server
+    /// knows, and it keeps the queue going from then on.
+    pub(super) fn play_mix(&mut self, list: String, start: Option<Media>, world: &mut dyn World) {
+        if self.session.is_none() {
+            return;
+        }
+        let of = Some(Of { kind: OfKind::List, media: None, list: Some(list), at: None, sort: None, seed: None });
+        self.asks_if_there(None, Chosen { media: start, from: None, of, listen: None, told: None }, world);
+    }
+
+    /// Tells the server of what was `chosen` once it is known to be there, to play `plays`.
+    fn asks_if_there(&mut self, plays: Option<Media>, chosen: Chosen, world: &mut dyn World) {
         self.ask(Wanted::Item(plays), true, world);
         if let Some(asked) = &mut self.asked {
-            asked.chosen = Some(Chosen { media, from: None, of: None, listen: Some(listen), told: None });
+            asked.chosen = Some(chosen);
         }
         self.turn += 1;
         self.effects.push(Effect::ReadSession { after: Duration::ZERO });
@@ -478,15 +493,16 @@ impl Player {
     /// The server has gone to the listen that was picked, and this goes there too: when it is still waited for, and also
     /// once that was given up, as what is on is not in the server's queue any more. Whether it did.
     pub(super) fn comes_to_pick(&mut self, current: Option<&Entry>, awaited: bool, world: &mut dyn World) -> bool {
-        let picked = self.picked.take();
+        // What a mix plays is taken as any item that the server picks.
+        let picked = self.picked.take().and_then(|picked| picked.media);
         let plays = match &self.asked {
             _ if !self.waits_for_item() => None,
             Some(asked) if asked.picks => Some(asked.plays),
             _ => return false,
         };
         let Some((picked, current)) = picked.zip(current).filter(|_| !self.lent) else { return false };
-        let is_there = picked.media == current.item.named.media;
-        let is_left = |now: &Now| now.named().media == picked.media && now.entry.id() != current.id();
+        let is_there = picked == current.item.named.media;
+        let is_left = |now: &Now| now.named().media == picked && now.entry.id() != current.id();
         let is_elsewhere = self.now.as_ref().is_some_and(is_left);
         let awaited = awaited && plays.is_some();
         if !(awaited || is_there && (plays.is_some() || is_elsewhere)) {
@@ -505,7 +521,7 @@ impl Player {
         true
     }
 
-    /// The server will not do the commands `ids`. Of a listen that was picked, that is said.
+    /// The server will not do the commands `ids`. Of a listen or a mix that was picked, that is said.
     pub(super) fn is_dropped(&mut self, ids: &[String], world: &mut dyn World) {
         if self.picked.as_ref().is_none_or(|picked| !ids.contains(&picked.id)) {
             return;
@@ -528,21 +544,22 @@ impl Player {
 
     /// Has the server play what was `chosen`, and say from where. Answers with the command's id.
     pub(super) fn asks_for_item(&mut self, chosen: Chosen, world: &mut dyn World) -> String {
+        let is_mix = chosen.is_mix();
         let Chosen { media, from, of, listen, .. } = chosen;
         self.say_position(!self.playing, world);
-        // The server picks the episode of a show.
-        let is_show = match &listen {
-            Some(listen) => listen.media != media,
-            None => of.as_ref().is_some_and(|of| of.media.as_ref() == Some(&media)),
+        // The server picks the episode of a show, and what a mix plays.
+        let is_open = is_mix || match &listen {
+            Some(listen) => media.as_ref() != Some(&listen.media),
+            None => of.as_ref().is_some_and(|of| of.media == media),
         };
-        let refs = vec![Added { media: media.clone(), item_id: None }];
+        let refs = media.iter().map(|media| Added { media: media.clone(), item_id: None }).collect();
         let from = from.map(|from| (from * 1000.0).round() as u64);
         let id = world.new_id();
         let listen = listen.map(|listen| listen.id);
         let told = Told::Add { refs, how: How::Now, start: None, from, of, shuffle: None, listen };
         self.log_as(vec![(id.clone(), told, None)], world);
         self.changes += 1;
-        self.ask(Wanted::Item((!is_show).then_some(media)), true, world);
+        self.ask(Wanted::Item(media.filter(|_| !is_open)), true, world);
         self.turn += 1;
         self.effects.push(Effect::Wake { after: Duration::from_millis(ANSWER_WITHIN as u64), turn: self.turn });
         id
@@ -679,8 +696,7 @@ impl Player {
     }
 
     pub(super) fn has_waited(&mut self, world: &mut dyn World) {
-        let is_listen = |chosen: &Chosen| chosen.listen.is_some();
-        if !self.asked.as_ref().and_then(|asked| asked.chosen.as_ref()).is_some_and(is_listen) {
+        if !self.asked.as_ref().and_then(|asked| asked.chosen.as_ref()).is_some_and(Chosen::is_the_servers) {
             self.plays_chosen(world);
         }
         let since = self.asked.as_ref().filter(|_| self.waits_for_item()).map(|asked| asked.since);

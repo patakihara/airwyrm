@@ -63,7 +63,8 @@ export function layersOf(s: Snapshot): Layer[] {
     if (picks.length > 0) {
         const by = s.frames[picks[0].row.queue].going;
         const isRadio = by?.kind === 'radio';
-        const going = (isRadio || s.style === 'auralis') && by?.title;
+        // In the two older styles a mix ends with anything else played, as a radio does.
+        const going = (isRadio || by?.kind === 'playlist' || s.style === 'auralis') && by?.title;
         const heading = going
             ? { key: isRadio ? 'auralis.queue.radio' : 'auralis.queue.keepsGoing', values: { title: going } }
             : { key: 'auralis.playsByItself' };

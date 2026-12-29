@@ -15,7 +15,7 @@ fn seconds(place: Option<Position>) -> f64 {
 impl Player {
     /// Plays what was `chosen`, once it is known whether the server is there.
     pub(super) fn chooses(&mut self, chosen: Chosen, world: &mut dyn World) {
-        self.ask(Wanted::Item(Some(chosen.media.clone())), true, world);
+        self.ask(Wanted::Item(chosen.media.clone()), true, world);
         if let Some(asked) = &mut self.asked {
             asked.chosen = Some(chosen);
         }
@@ -35,9 +35,9 @@ impl Player {
         let id = self.asks_for_item(chosen.clone(), world);
         let Some(asked) = &mut self.asked else { return };
         asked.plays = plays;
-        if let Some(listen) = &chosen.listen {
+        if chosen.is_the_servers() {
             asked.picks = true;
-            self.picked = Some(Picked { id, media: listen.media.clone() });
+            self.picked = Some(Picked { id, media: chosen.listen.map(|listen| listen.media) });
             return;
         }
         asked.chosen = Some(Chosen { told: Some(id), ..chosen });
@@ -49,13 +49,15 @@ impl Player {
         let Some(asked) = &mut self.asked else { return };
         let plays = asked.plays;
         let Some(chosen) = asked.chosen.take() else { return };
-        if chosen.listen.is_some() {
+        let Chosen { media: Some(media), from, of, told, .. } = chosen.clone() else {
+            return self.gives_up(Notice::Unreached, world);
+        };
+        if chosen.is_the_servers() {
             return self.gives_up(Notice::Unreached, world);
         }
-        let Chosen { media, from, of, told, .. } = chosen;
         let Some(Downloaded { whole, place, .. }) = world.downloaded(&media) else {
             if told.is_none() {
-                self.asks_for_item(Chosen { media, from, of, listen: None, told }, world);
+                self.asks_for_item(chosen, world);
             } else {
                 self.effects.push(Effect::Wake { after: Duration::from_millis(ANSWER_WITHIN as u64), turn: self.turn });
             }
