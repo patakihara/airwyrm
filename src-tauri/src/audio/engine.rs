@@ -82,6 +82,13 @@ impl Failure {
     }
 }
 
+struct HeldPreload {
+    path: String,
+    replay_gain_db: Option<f32>,
+    /// what its server asks for, as registered for it
+    headers: std::collections::HashMap<String, String>,
+}
+
 pub struct AudioEngine {
     pub paused_flag: Arc<AtomicBool>,
     pub volume_atomic: Arc<AtomicU32>,
@@ -133,6 +140,8 @@ pub struct AudioEngine {
     /// worker.rs's gated_open_result_rx arm matches results against this to tell a preload
     /// result apart from a play() result, the same way it matches play() results against current_generation
     pub gated_preload_generation: u64,
+    /// what comes next, while the stream that plays still needs the line for itself
+    held_preload: Option<HeldPreload>,
     /// the most recently promoted-away "outgoing" track kept alive
     /// (instead of dropped, which is what directive::poll_completed_transition still does for its own callers)
     /// so a device switch mid-crossfade can find it and reconstruct its still-fading-out envelope on the new device
@@ -531,6 +540,7 @@ impl AudioEngine {
                 decision,
                 gated_worker_tx,
                 gated_preload_generation: 0,
+                held_preload: None,
                 fading_out: None,
                 pending_fade_resume: None,
                 paused_at: None,
@@ -628,6 +638,7 @@ impl AudioEngine {
         // so this can't accidentally match a genuinely in-flight preload result
         self.gated_preload_generation = 0;
 
+        self.held_preload = None;
         self.play_abort.store(true, Ordering::Relaxed);
         self.preload_abort.store(true, Ordering::Relaxed);
         let new_play_abort = Arc::new(AtomicBool::new(false));
@@ -659,11 +670,46 @@ impl AudioEngine {
         self.preload_abort.store(true, Ordering::Relaxed);
         let new_preload_abort = Arc::new(AtomicBool::new(false));
         self.preload_abort = Arc::clone(&new_preload_abort);
+        self.gated_preload_generation = 0;
+        self.held_preload = None;
 
+        if super::stream_source::is_http_url(path) && self.needs_the_line() {
+            tracing::debug!("[AUDIO] Preload waits until the current stream is loaded: {}", path);
+            let headers = super::stream_source::lookup_stream_headers(path).unwrap_or_default();
+            self.held_preload = Some(HeldPreload { path: path.to_string(), replay_gain_db, headers });
+            return Ok(());
+        }
         let generation = self.dispatch_gated_open(path, replay_gain_db, new_preload_abort, None);
         self.gated_preload_generation = generation;
         tracing::debug!("[AUDIO] Gated preload dispatched (gen {}): {}", generation, path);
         Ok(())
+    }
+
+    /// whether what plays is a stream with more to load, and not about to end
+    /// a long one on a slow line would otherwise share it with the next, and fall silent
+    fn needs_the_line(&self) -> bool {
+        const NEAR_END: f64 = 60.0;
+        let Some(info) = &self.current_info else { return false };
+        let Some(current) = self.decision.current() else {
+            // it is being opened
+            return super::stream_source::is_http_url(&info.path);
+        };
+        let left = info.duration.zip(self.position_secs()).map(|(whole, at)| whole.as_secs_f64() - at);
+        current.handle.link.is_loading() && left.is_none_or(|left| left > NEAR_END)
+    }
+
+    /// loads what preload() held back, once there is room for it, or `now` as the current track has ended
+    pub fn load_held(&mut self, now: bool) {
+        if self.held_preload.is_none() || (!now && self.needs_the_line()) {
+            return;
+        }
+        if let Some(HeldPreload { path, replay_gain_db, headers }) = self.held_preload.take() {
+            // they are kept for a minute only
+            super::stream_source::register_stream_headers(&path, headers);
+            tracing::debug!("[AUDIO] Preload dispatched, held until now: {}", path);
+            self.gated_preload_generation =
+                self.dispatch_gated_open(&path, replay_gain_db, Arc::clone(&self.preload_abort), None);
+        }
     }
 
     /// drops what preload() got ready, or is still opening
@@ -675,6 +721,7 @@ impl AudioEngine {
         if let Some(old_next) = self.decision.clear_next() {
             old_next.handle.retire();
         }
+        self.held_preload = None;
         self.preload_abort.store(true, Ordering::Relaxed);
         self.preload_abort = Arc::new(AtomicBool::new(false));
         self.gated_preload_generation = 0;
@@ -840,6 +887,7 @@ impl AudioEngine {
             slot.handle.retire();
         }
 
+        self.held_preload = None;
         self.play_abort.store(true, Ordering::Relaxed);
         self.preload_abort.store(true, Ordering::Relaxed);
         self.play_abort = Arc::new(AtomicBool::new(false));
@@ -1238,7 +1286,12 @@ impl AudioEngine {
         // promotion that populated fading_out/decision.current() in the first place, so
         // there's nothing dangling to re-preload here; that's handled below instead
         let discarded_preload = self.decision.next_slot()
-            .map(|slot| (slot.handle.path.clone(), slot.handle.replay_gain_db()));
+            .map(|slot| (slot.handle.path.clone(), slot.handle.replay_gain_db()))
+            .or_else(|| {
+                let held = self.held_preload.take()?;
+                super::stream_source::register_stream_headers(&held.path, held.headers);
+                Some((held.path, held.replay_gain_db))
+            });
 
         // stop the old device's gated decode threads, this AudioEngine instance is about to
         // be replaced wholesale by *self = new_engine below regardless, but without this
@@ -1249,7 +1302,7 @@ impl AudioEngine {
         // the handle before this
         let (old_current, old_next) = self.decision.clear();
         for slot in old_current.into_iter().chain(old_next).chain(self.fading_out.take()) {
-            let _ = slot.handle.seek_tx.send(Duration::MAX);
+            slot.handle.retire();
         }
 
         // the old sink has to go before an exclusive open: WASAPI returns

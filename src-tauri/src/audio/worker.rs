@@ -334,6 +334,7 @@ impl PlaybackStateSync {
                     recv(crossfade_tick) -> _ => {
 
                         if let Some(engine) = engine_opt.as_mut() {
+                            engine.load_held(false);
                             engine.maybe_auto_crossfade();
                             // the tick may just have caused DecisionThread to fire an auto-crossfade
                             // poll once to see if that fire has ALSO become live on the shared clock
@@ -954,6 +955,7 @@ impl PlaybackStateSync {
                                             continue;
                                         }
 
+                                        engine.load_held(true);
                                         match directive::decide_natural_end_action(
                                             engine.decision.next_slot().is_some(),
                                             engine.gated_preload_generation,

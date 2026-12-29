@@ -19,6 +19,7 @@ use super::gated::{GatedSource, SharedClock, UNSCHEDULED};
 use super::mod_types::{AudioEvent, AudioTelemetry, DecodedSource, ReadySource};
 use super::opus::OpusSource;
 use super::resampler::RubatoResampler;
+use super::stream_source::StreamLink;
 use super::symphonia::SymphoniaSource;
 
 /// picks SymphoniaSource or OpusSource for 'path' based on file extension
@@ -136,6 +137,8 @@ pub struct GatedTrackHandle {
     pub seek_tx: Sender<Duration>,
     pub repeat_one_tx: Sender<bool>,
     pub telemetry: AudioTelemetry,
+    /// its stream, when it has one
+    pub link: StreamLink,
 }
 
 impl GatedTrackHandle {
@@ -144,6 +147,8 @@ impl GatedTrackHandle {
         self.retired.store(true, Ordering::Release);
         self.target_frame.store(UNSCHEDULED, Ordering::Release);
         let _ = self.seek_tx.send(Duration::MAX);
+        // last, as the read this breaks off looks whether it was told to stop
+        self.link.leave();
     }
 
     /// needed by engine.rs::set_output_device to re-dispatch a discarded preload against the rebuilt engine with the same replay-gain adjustment it was originally opened with
@@ -272,6 +277,7 @@ pub fn open_gated_track(
         seek_tx,
         repeat_one_tx,
         telemetry,
+        link: StreamLink::of_this_open(),
     };
 
     Ok((gated, handle))

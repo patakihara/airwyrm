@@ -17,6 +17,7 @@ use crossbeam::channel::{unbounded, Receiver, Sender};
 use super::dual_track::{open_gated_track, GatedTrackHandle};
 use super::gated::{GatedSource, SharedClock};
 use super::mod_types::{AudioEvent, ReadySource};
+use super::stream_source::StreamLink;
 
 /// mirrors worker::OpenTask's shape and fields
 /// difference is 'clock' (this pipeline's shared sample clock, not needed by the queue based path)
@@ -62,7 +63,7 @@ pub fn spawn_gated_open_worker() -> (Sender<GatedOpenTask>, Receiver<GatedOpenRe
             }
 
             let generation = task.generation;
-            let result = open_gated_track(
+            let result = StreamLink::default().while_opening(Arc::clone(&task.abort), || open_gated_track(
                 &task.path,
                 task.replay_gain_db,
                 task.generation,
@@ -76,7 +77,7 @@ pub fn spawn_gated_open_worker() -> (Sender<GatedOpenTask>, Receiver<GatedOpenRe
                 task.initial_seek,
                 task.event_tx,
                 task.clock,
-            );
+            ));
 
             if task.abort.load(Ordering::Relaxed) {
                 continue; // superseded while we were opening => discard, same as OpenTask

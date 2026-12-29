@@ -211,6 +211,76 @@ fn infer_stream_extra_headers(url: &reqwest::Url) -> Vec<(&'static str, &'static
     }
 }
 
+/// Where the stream of a track is, for who plays the track: whether it still loads, and a way to end it. The sound is
+/// read where the device asks for it, so a read that waits for a slow stream holds up all other sound. A track that is
+/// left has to end its wait and its download itself.
+#[derive(Clone, Default)]
+pub struct StreamLink(Arc<Link>);
+
+#[derive(Default)]
+struct Link {
+    left: AtomicBool,
+    /// While the track is opened: whether something else was asked for meanwhile.
+    opening: Mutex<Option<Arc<AtomicBool>>>,
+    stream: Mutex<Option<LinkedStream>>,
+}
+
+struct LinkedStream {
+    loaded: Loaded,
+    cursor: Arc<AtomicU64>,
+    byte_len: Option<u64>,
+    is_over: Box<dyn Fn() -> bool + Send + Sync>,
+    end: Box<dyn Fn() + Send + Sync>,
+}
+
+thread_local! {
+    /// The track that this thread opens. The stream is opened far below it, by whichever decoder takes it.
+    static OPENS: std::cell::RefCell<Option<StreamLink>> = const { std::cell::RefCell::new(None) };
+}
+
+impl StreamLink {
+    /// Runs `open`, whose streams are this track's. It fails soon once `abort` is set.
+    pub fn while_opening<T>(&self, abort: Arc<AtomicBool>, open: impl FnOnce() -> T) -> T {
+        let set = |to: Option<Arc<AtomicBool>>| *self.0.opening.lock().unwrap_or_else(|e| e.into_inner()) = to;
+        set(Some(abort));
+        let before = OPENS.replace(Some(self.clone()));
+        let opened = open();
+        OPENS.set(before);
+        set(None);
+        opened
+    }
+
+    /// The link of the track this thread opens, or one of no track.
+    pub fn of_this_open() -> StreamLink {
+        OPENS.with_borrow(Clone::clone).unwrap_or_default()
+    }
+
+    /// The track is not to play any more: its download ends, and whoever waits for it hears so.
+    pub fn leave(&self) {
+        self.0.left.store(true, Ordering::Release);
+        if let Some(stream) = &*self.stream() {
+            (stream.end)();
+        }
+    }
+
+    fn is_left(&self) -> bool {
+        self.0.left.load(Ordering::Acquire)
+            || self.0.opening.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|abort| abort.load(Ordering::Relaxed))
+    }
+
+    /// Whether something is still to load of what is ahead in the track.
+    pub fn is_loading(&self) -> bool {
+        self.stream().as_ref().is_some_and(|stream| {
+            let at = stream.cursor.load(Ordering::Relaxed);
+            !(stream.is_over)() && Some(stream.loaded.end_and_writing(at).0) != stream.byte_len
+        })
+    }
+
+    fn stream(&self) -> std::sync::MutexGuard<'_, Option<LinkedStream>> {
+        self.0.stream.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 static STREAM_TEMP_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn set_stream_temp_dir(dir: PathBuf) {
@@ -1708,6 +1778,9 @@ pub struct HttpMediaSource {
     /// Whether the server gives parts of the file.
     ranges: bool,
     cursor_pos: u64,
+    /// The same, for `link`.
+    cursor: Arc<AtomicU64>,
+    link: StreamLink,
     /// Whether what is read next is at a place that was not loaded yet, and is to load some way ahead first.
     jumped: bool,
     cache_target: Option<CachePersistTarget>,
@@ -1729,7 +1802,7 @@ impl HttpMediaSource {
         };
         let over = reader.cancellation_token();
         let enough = if std::mem::take(&mut self.jumped) { AHEAD } else { 1 };
-        while !over.is_cancelled() {
+        while !over.is_cancelled() && !self.link.is_left() {
             let (end, writing) = self.loaded.end_and_writing(self.cursor_pos);
             if end - self.cursor_pos >= enough || Some(end) == self.byte_len {
                 return;
@@ -1758,6 +1831,9 @@ impl Read for HttpMediaSource {
             self.load();
             there = self.loaded.read(self.cursor_pos, buf);
         }
+        if there.is_none() && self.link.is_left() {
+            return Err(std::io::Error::other("the track was left"));
+        }
         let n = match (there, self.reader.as_mut()) {
             (Some(n), _) => n,
             // It is over: the reader knows whether it ended or broke off.
@@ -1768,6 +1844,7 @@ impl Read for HttpMediaSource {
             (None, None) => 0,
         };
         self.cursor_pos += n as u64;
+        self.cursor.store(self.cursor_pos, Ordering::Relaxed);
         Ok(n)
     }
 }
@@ -1803,6 +1880,7 @@ impl Seek for HttpMediaSource {
             self.jumped = false;
         }
         self.cursor_pos = target;
+        self.cursor.store(target, Ordering::Relaxed);
         Ok(target)
     }
 }
@@ -2049,6 +2127,15 @@ fn open_media_source_ex(
 
     let progressive = mode == StreamOpenMode::Progressive;
     let byte_len = reader.content_length();
+    let (link, cursor) = (StreamLink::of_this_open(), Arc::new(AtomicU64::new(0)));
+    let (over, end) = (reader.cancellation_token(), reader.cancellation_token());
+    *link.stream() = Some(LinkedStream {
+        loaded: loaded.clone(),
+        cursor: Arc::clone(&cursor),
+        byte_len,
+        is_over: Box::new(move || over.is_cancelled()),
+        end: Box::new(move || end.cancel()),
+    });
     let (seekable, seek_gate, cache_target, cache_url) = if progressive {
         let seekable = Arc::new(AtomicBool::new(false));
         let gate = SeekGate {
@@ -2070,6 +2157,8 @@ fn open_media_source_ex(
             progressive,
             ranges,
             cursor_pos: 0,
+            cursor,
+            link,
             jumped: true,
             cache_target,
             cache_url,

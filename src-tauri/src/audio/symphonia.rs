@@ -568,6 +568,10 @@ pub struct SymphoniaSource {
     pub frames_since_jump: u64,
     /// Whether the last jump went past the end of the file.
     pub past_end: bool,
+    /// How long a stream is in bytes. None for a file on this device, which can be read through in no time.
+    stream_len: Option<u64>,
+    /// Whether a second of it takes the same room everywhere, once that was looked at.
+    is_even: Option<bool>,
 }
 
 impl SymphoniaSource {
@@ -593,6 +597,7 @@ impl SymphoniaSource {
             mut diagnostics,
         } = opened;
 
+        let stream_len = source.byte_len().filter(|_| super::stream_source::is_http_url(path));
         let mss = MediaSourceStream::new(source, Default::default());
 
         let mut hint = Hint::new();
@@ -711,7 +716,32 @@ impl SymphoniaSource {
             jumped_to: Duration::ZERO,
             frames_since_jump: 0,
             past_end: false,
+            stream_len,
+            is_even: None,
         })
+    }
+
+    /// Whether the place of a second in this stream can be told from the length of both. An MP3 says nowhere where
+    /// its seconds are, so an accurate jump reads all that comes before the place, and a stream has to load that first.
+    fn can_reckon(&mut self) -> bool {
+        const LOOKED_AT: usize = 8;
+        let (Some(len), Some(whole), "MP3") = (self.stream_len, self.duration, self.codec_name.as_str()) else { return false };
+        if let Some(is_even) = self.is_even {
+            return is_even;
+        }
+        let rates: Vec<f64> = std::iter::from_fn(|| self.format.next_packet().ok().flatten())
+            .filter(|packet| packet.dur.get() > 0)
+            .take(LOOKED_AT)
+            .map(|packet| packet.data.len() as f64 * self.sample_rate.get() as f64 / packet.dur.get() as f64)
+            .collect();
+        if rates.len() < LOOKED_AT || whole.is_zero() {
+            return false;
+        }
+        // The file also holds its tags.
+        let average = len as f64 / whole.as_secs_f64();
+        let is_even = rates.iter().all(|rate| (rate / average - 1.0).abs() < 0.02);
+        self.is_even = Some(is_even);
+        is_even
     }
 
     pub fn seek(&mut self, pos: Duration) {
@@ -724,6 +754,8 @@ impl SymphoniaSource {
         };
         let seek_mode = if self.use_coarse_seek {
             tracing::debug!("[AUDIO] seek: using Coarse mode (non-audio streams present)");
+            SeekMode::Coarse
+        } else if self.can_reckon() {
             SeekMode::Coarse
         } else {
             SeekMode::Accurate

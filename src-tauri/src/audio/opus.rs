@@ -34,8 +34,11 @@ use super::symphonia::{resolve_replay_gain, tell_failure};
 // we always request the max here and let the resampler match the device output rate
 const OPUS_DECODE_RATE: u32 = 48_000;
 
+// the longest packet there is, 120 ms, in frames
+const LONGEST_PACKET: i64 = OPUS_DECODE_RATE as i64 * 12 / 100;
+
 // how long before the place of a jump to begin decoding, in frames:
-// the 80 ms a decoder needs to settle (RFC 7845 4.6) and the longest packet, 120 ms
+// the 80 ms a decoder needs to settle (RFC 7845 4.6) and the longest packet
 const SEEK_ROOM: i64 = OPUS_DECODE_RATE as i64 / 5;
 
 // symphonia's WebM reader may count a cluster it sought from zero and not from the cluster's own time,
@@ -378,6 +381,8 @@ impl OpusSource {
                 / (OPUS_DECODE_RATE as i128 * self.time_base.numer.get() as i128)) as i64
         };
         let (land_by, step) = (ticks(land_by), ticks(5 * OPUS_DECODE_RATE as i64));
+        // the reader gives the first packet that begins at or after the place asked for, as WebM says no lengths
+        let mut back = ticks(LONGEST_PACKET) + 1;
         if land_by <= SURE_TICKS {
             return false;
         }
@@ -385,7 +390,6 @@ impl OpusSource {
             return false;
         }
         let (Some(first_ts), Some(format)) = (self.first_ts, self.format.as_mut()) else { return false };
-        let mut back = 0;
         while land_by - back > SURE_TICKS {
             let to = SeekTo::Timestamp {
                 ts: Timestamp::new(first_ts + land_by - back),
@@ -393,7 +397,8 @@ impl OpusSource {
             };
             match format.seek(SeekMode::Accurate, to) {
                 Ok(landed) if (SURE_TICKS..=land_by).contains(&(landed.actual_ts.get() - first_ts)) => return true,
-                Ok(_) => {}
+                // it keeps what it found, and would find that again wherever it goes next
+                Ok(_) => drop(format.next_packet()),
                 Err(e) => tracing::debug!("[AUDIO] opus seek: {}", e),
             }
             // wherever that left the reader, it is not where `at` says
