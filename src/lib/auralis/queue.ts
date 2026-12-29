@@ -958,10 +958,12 @@ export async function initAuralisQueue(): Promise<void> {
         boosted = now;
         void setBoosts({ spoken: boostSpoken / 100, music: boostMusic / 100 }).catch((e) => console.warn('[Auralis] The boosts did not arrive:', e));
     });
-    let spoken = false;
+    // Said at the start too: the player may have what an earlier page said.
+    let spoken: boolean | undefined;
     currentTrack.subscribe((track) => {
-        if (!!track?.spoken === spoken) return;
-        spoken = !spoken;
+        const now = !!track?.spoken;
+        if (now === spoken) return;
+        spoken = now;
         void setPageSpoken(spoken).catch((e) => console.warn('[Auralis] What plays did not arrive:', e));
     });
     speeds.subscribe((now) => void setSpeeds(now).catch((e) => console.warn('[Auralis] The speeds did not arrive:', e)));
