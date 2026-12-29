@@ -1571,7 +1571,9 @@
       "newest": "Newest first",
       "oldest": "Oldest first",
       "random": "Random",
-      "none": "No episodes match"
+      "none": "No episodes match",
+      "toEnd": "To the bottom",
+      "toStart": "To the top"
     },
     "notLoaded": "This couldn’t be loaded",
     "tryAgain": "Try again",

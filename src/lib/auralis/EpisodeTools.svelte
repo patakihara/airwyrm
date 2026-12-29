@@ -14,6 +14,8 @@
   export let given: EpisodeSort | undefined;
   /** Reads the podcast again. */
   export let reload: () => Promise<void>;
+  /** Goes to the last episode of the list. Null while there is no need to. */
+  export let toEnd: (() => void) | null = null;
   /** What the list draws, and in what order. */
   export let shown: Episode[] = [];
   export let sort: EpisodeSort = 'newest';
@@ -80,6 +82,9 @@
     <Icon name="arrow-up-down" size={16} />
     <span>{$_(`auralis.episodes.${sort}`)}</span>
   </button>
+  {#if toEnd}
+    <button type="button" class="sort" on:click={toEnd}><Icon name="arrow-down" size={16} /><span>{$_('auralis.episodes.toEnd')}</span></button>
+  {/if}
 </div>
 <p class="count" role="status">
   {#if shown.length === 0 && episodes.length > 0}

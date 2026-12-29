@@ -73,6 +73,9 @@
   let error = '';
   /** The title has gone under the bar at the top, and then the play button has. */
   let scrolled = false;
+  let pane: HTMLElement;
+  /** From how many episodes on a list is long enough for a way to its other end. */
+  const LONG = 10;
   let past = false;
   let bar: HTMLElement;
   let title: HTMLElement;
@@ -234,7 +237,7 @@
   <EmptyState icon="cloud-off" title={$_('auralis.notLoaded')} description={error}
     actionLabel={$_('auralis.tryAgain')} onAction={() => load(key)} secondaryLabel={$_('auralis.downloads.title')} onSecondary={goToDownloads} />
 {:else}
-  <div class="page item-page" on:scroll={onScroll}>
+  <div class="page item-page" bind:this={pane} on:scroll={onScroll}>
     <div class="top" class:visible={scrolled} bind:this={bar}>
       <button class="top-btn" on:click={goBack} aria-label={$_('common.back', { default: 'Back' })}><Icon name="arrow-left" size={22} /></button>
       <span class="top-title" class:revealed={scrolled}>{it?.title ?? ''}</span>
@@ -343,7 +346,8 @@
           <div class="about"><p role="status">{$_('discover.searching')}</p></div>
         {/if}
       {:else if show}
-        <EpisodeTools show={key} episodes={it.episodes} given={it.sort} reload={() => load(key, true)} bind:shown bind:sort />
+        <EpisodeTools show={key} episodes={it.episodes} given={it.sort} reload={() => load(key, true)} bind:shown bind:sort
+          toEnd={shown.length > LONG ? () => pane.scrollTo({ top: pane.scrollHeight }) : null} />
         <ol>
           {#each shown as e (refKey(e.ref))}
             {@const episode = refKey(e.ref)}
@@ -380,6 +384,9 @@
               }}><Icon name="more-vertical" size={20} /></button>
             </li>
           {/each}
+          {#if shown.length > LONG}
+            <li class="up"><button type="button" on:click={() => pane.scrollTo({ top: 0 })}><Icon name="arrow-up" size={16} />{$_('auralis.episodes.toStart')}</button></li>
+          {/if}
         </ol>
       {:else if it.chapters.length > 1}
         <h2>{$_('auralis.chapters')}</h2>
@@ -500,7 +507,9 @@
   .no { display: flex; justify-content: center; flex-shrink: 0; width: 24px; color: var(--text-subdued); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
   .go.busy { opacity: 0.4; }
   .plain { min-height: 56px; padding: var(--spacing-xs) var(--spacing-sm); }
-  .plain:hover { background: none; }
+  .plain:hover, .up:hover { background: none; }
+  .up { justify-content: center; padding: var(--spacing-sm); }
+  .up button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 var(--spacing-md); border: none; border-radius: var(--radius-full); background: var(--bg-surface); color: var(--text-primary); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); cursor: pointer; }
   .state { min-height: 44px; display: flex; align-items: center; color: var(--accent-primary); font-weight: var(--font-weight-semibold); }
   .state.failed { color: var(--error-color); }
   .name { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; font-size: 0.9375rem; font-weight: var(--font-weight-medium); }
