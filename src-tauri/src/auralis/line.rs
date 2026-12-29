@@ -8,6 +8,8 @@ use serde_json::Value;
 
 /// With no more than this many entries still to come, the player asks the server for what follows them.
 const FEW: usize = 20;
+/// As many of Autoplay's picks the server keeps for a queue.
+const PICKS: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -60,6 +62,11 @@ pub struct Media {
 impl Media {
     pub fn key(&self) -> String {
         format!("{}:{}", self.source, self.id)
+    }
+
+    /// Whether it is an episode of a show that is not followed, which plays from that show's feed.
+    pub fn is_from_feed(&self) -> bool {
+        self.source == "abs" && self.id.starts_with("feed-")
     }
 }
 
@@ -165,7 +172,7 @@ pub enum OriginKind {
     Playlist,
     Show,
     Book,
-    /// Songs like the one it is named by, without end.
+    /// Songs like the one it is named by, or episodes of shows like it, without end.
     Radio,
     #[serde(other)]
     Unknown,
@@ -747,6 +754,17 @@ impl Session {
             self.repeat == Repeat::Queue && last == QueueType::Music && self.queues.music.more.all() == 0;
         let near = self.upcoming.len() <= FEW && !self.upcoming.iter().any(|entry| entry.autoplay);
         self.current().is_some() && near && !goes_round
+    }
+
+    /// Whether a radio keeps going the books and podcasts that play.
+    pub fn plays_spoken_radio(&self) -> bool {
+        self.active == QueueType::Spoken && self.queues.spoken.plays_radio()
+    }
+
+    /// Whether that has some of its picks, and is still to get the others.
+    pub fn lacks_picks(&self) -> bool {
+        let picks = self.upcoming.iter().filter(|entry| entry.autoplay).count();
+        self.plays_spoken_radio() && picks > 0 && picks < PICKS
     }
 
     /// What `queue` is on as an entry, from where the person is in it.

@@ -479,6 +479,18 @@ impl Player {
         self.asks_if_there(None, Chosen { media: start, from: None, of, listen: None, told: None }, world);
     }
 
+    /// Plays the episode or the show `media`, or goes on with it, and then its radio. Only the server has that, so with
+    /// none there nothing changes. The episode that is on already plays on without a break.
+    pub(super) fn play_spoken_radio(&mut self, media: Media, world: &mut dyn World) {
+        if self.session.is_none() {
+            return;
+        }
+        let is_on = self.now.as_ref().is_some_and(|now| now.named().media == media && now.stage != Stage::Ended);
+        let of = Some(Of { kind: OfKind::Radio, media: Some(media.clone()), list: None, at: None, sort: None, seed: None });
+        self.asks_if_there(None, Chosen { media: Some(media), from: None, of, listen: None, told: None }, world);
+        self.asked.iter_mut().for_each(|asked| asked.is_on = is_on);
+    }
+
     /// Tells the server of what was `chosen` once it is known to be there, to play `plays`.
     fn asks_if_there(&mut self, plays: Option<Media>, chosen: Chosen, world: &mut dyn World) {
         self.ask(Wanted::Item(plays), true, world);
@@ -493,7 +505,7 @@ impl Player {
     /// The server has gone to the listen that was picked, and this goes there too: when it is still waited for, and also
     /// once that was given up, as what is on is not in the server's queue any more. Whether it did.
     pub(super) fn comes_to_pick(&mut self, current: Option<&Entry>, awaited: bool, world: &mut dyn World) -> bool {
-        // What a mix plays is taken as any item that the server picks.
+        // What a mix or a radio plays is taken as any item that the server picks.
         let picked = self.picked.take().and_then(|picked| picked.media);
         let plays = match &self.asked {
             _ if !self.waits_for_item() => None,
@@ -521,15 +533,12 @@ impl Player {
         true
     }
 
-    /// The server will not do the commands `ids`. Of a listen or a mix that was picked, that is said.
+    /// The server will not do the commands `ids`. Of what was picked, that is said.
     pub(super) fn is_dropped(&mut self, ids: &[String], world: &mut dyn World) {
-        if self.picked.as_ref().is_none_or(|picked| !ids.contains(&picked.id)) {
-            return;
-        }
-        let is_mix = self.picked.as_ref().is_some_and(|picked| picked.media.is_none());
+        let Some(Picked { refused, .. }) = self.picked.take_if(|picked| ids.contains(&picked.id)) else { return };
         self.has_no_pick(world);
         if self.waits_for_item() && self.asked.as_ref().is_some_and(|asked| asked.picks) {
-            self.gives_up(if is_mix { Notice::MixDone } else { Notice::Gone }, world);
+            self.gives_up(refused, world);
         }
     }
 
@@ -548,7 +557,7 @@ impl Player {
         let is_mix = chosen.is_mix();
         let Chosen { media, from, of, listen, .. } = chosen;
         self.say_position(!self.playing, world);
-        // The server picks the episode of a show, and what a mix plays.
+        // The server picks the episode of a show, and what a mix or a radio plays.
         let is_open = is_mix || match &listen {
             Some(listen) => media.as_ref() != Some(&listen.media),
             None => of.as_ref().is_some_and(|of| of.media == media),
@@ -634,14 +643,16 @@ impl Player {
     }
 
     pub(super) fn gives_up(&mut self, notice: Notice, world: &mut dyn World) {
+        let mut is_passed = false;
         if let Some(asked) = &mut self.asked {
+            is_passed = std::mem::take(&mut asked.is_passed);
             (asked.what, asked.plays, asked.chosen) = (Wanted::Nothing, false, None);
             if let Some(picked) = self.picked.as_ref().filter(|_| std::mem::take(&mut asked.picks)) {
                 self.effects.push(Effect::TakeBack(picked.id.clone()));
             }
         }
-        // What played meanwhile had come to its end.
-        if self.now.as_ref().is_some_and(|now| now.stage == Stage::Ended) && self.go_on(world) {
+        // What played meanwhile had come to its end, or was to be left.
+        if (is_passed || self.now.as_ref().is_some_and(|now| now.stage == Stage::Ended)) && self.go_on(world) {
             self.playing = true;
             self.begin(world);
         }
@@ -787,7 +798,9 @@ impl Player {
         match plan {
             Planned::Whole(whole) => {
                 world.notes(&media, Noted::Whole(&whole));
-                self.whole = Some(*whole);
+                // The advertisements put in may be others than in the file on this device, and so the length.
+                let kept = if media.is_from_feed() { world.downloaded(&media).map(|kept| kept.whole) } else { None };
+                self.whole = Some(kept.unwrap_or(*whole));
             }
             Planned::Unreached => record.failed = true,
             Planned::Refused => {}

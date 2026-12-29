@@ -4,7 +4,7 @@ import type { Track } from '$lib/api/tauri';
 import type { PlaybackContext } from '$lib/stores/player';
 import { addToast } from '$lib/stores/toast';
 import type { ContextMenuItem } from '$lib/stores/ui';
-import type { Item } from './api';
+import { session, type Item, type MediaRef } from './api';
 import type { Words } from './layers';
 import { putInOwn } from './own';
 import { ownsQueue, queueOwner, snapshot, type How } from './owner';
@@ -13,9 +13,9 @@ import type { QueueType, Snapshot } from './player';
 import { isIn, saidOf } from './said';
 
 /** svelte-i18n's `$_`. */
-type Translate = (key: string, options?: { default?: string; values?: Record<string, string | number> }) => string;
+export type Translate = (key: string, options?: { default?: string; values?: Record<string, string | number> }) => string;
 
-type Action = Extract<ContextMenuItem, { label: string }>;
+export type Action = Extract<ContextMenuItem, { label: string }>;
 
 /** How long the player may take to say where something went. After that nothing is said of it. */
 const SAID_WITHIN = 5000;
@@ -60,7 +60,7 @@ export async function putInQueue(tracks: Track[], how: How, t: Translate, contex
 export const putItemInQueue = (it: Item, how: How, t: Translate): Promise<void> =>
     put(() => queueItem(it, how), 'spoken', how, t('auralis.queue.named', { values: { title: it.title } }), 1, t);
 
-interface Look {
+export interface Look {
     /** What the menu makes of a label, such as with how many songs are selected. */
     named?: (label: string) => string;
     disabled?: boolean;
@@ -68,11 +68,12 @@ interface Look {
     icons?: boolean;
 }
 
-/** Start Radio, for a song that Auralis can go on from. */
-export const radioItems = (t: Translate, track: Track, { disabled, icons = true }: Omit<Look, 'named'> = {}): Action[] =>
-    queueOwner?.hasRadio(track)
-        ? [{ label: t('auralis.queue.startRadio'), icon: icons ? 'radio' : undefined, disabled, action: () => void queueOwner.playRadio(track) }]
-        : [];
+export const startRadio = (t: Translate, { disabled, icons = true }: Omit<Look, 'named'>, action: () => void): Action =>
+    ({ label: t('auralis.queue.startRadio'), icon: icons ? 'radio' : undefined, disabled, action });
+
+/** Start Radio, for an episode or a podcast, where the server has one of those. */
+export const spokenRadio = (t: Translate, ref: MediaRef, look: Omit<Look, 'named'> = {}): Action[] =>
+    queueOwner?.takesItem() && get(session).episode_radio ? [startRadio(t, look, () => void queueOwner.playSpokenRadio(ref))] : [];
 
 /** What a menu has for the queue: Play next and Play last, which `put` does. */
 export function queueItems(t: Translate, put: (how: How) => unknown, { named = (label) => label, disabled, icons = true }: Look = {}): Action[] {

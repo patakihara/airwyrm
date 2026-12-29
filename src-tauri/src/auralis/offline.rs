@@ -606,7 +606,8 @@ impl Shelf {
         let found = self.with(me, |list, person| {
             let item = list.items.iter().find(|item| item.media == *media)?;
             let n = number_of(track)?;
-            item.whole.as_ref()?.tracks.get(n).filter(|kept| is_same_file(kept, track))?;
+            // One from a feed is as long as the advertisements put in each time it is asked for make it.
+            item.whole.as_ref()?.tracks.get(n).filter(|kept| media.is_from_feed() || is_same_file(kept, track))?;
             Some(self.folder(person, item).join(item.files.get(n)?.name.as_ref()?))
         });
         found.flatten().filter(|path| path.is_file())?.to_str().map(str::to_string)

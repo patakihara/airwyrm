@@ -61,6 +61,8 @@ const CALLBACK: &str = "auralis://auth/callback";
 /// A pause, a jump and an end are told at once. On a phone each report wakes the radio, which then stays awake for
 /// seconds. The server forgets a play it has not heard of for 10 minutes.
 const REPORT_EVERY: Duration = Duration::from_secs(if cfg!(target_os = "android") { 2 * 60 } else { 15 });
+/// For how long an answer about what the server can do holds, unless it was not there meanwhile, as when it is updated.
+const HEALTH_KEEPS: Duration = Duration::from_secs(60 * 60);
 const MAX_REQUEST_HEAD: usize = 16 * 1024;
 
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -83,6 +85,8 @@ struct Saved {
     songs_private: bool,
     /// Whether the server, when last asked, was of a version without a queue.
     lacks_queue: bool,
+    /// Whether the server, when last asked, had a radio of an episode or a show.
+    episode_radio: bool,
     /// Whether the person has Autoplay on for music, as the server last said it. None until it has.
     autoplays: Option<bool>,
     /// The page's, for when something plays without it.
@@ -124,6 +128,8 @@ pub(crate) struct Auralis {
     db: Database,
     file: PathBuf,
     saved: Mutex<Saved>,
+    /// When the server was asked what it can do. None when it is to be asked once it is there.
+    health: Mutex<Option<Instant>>,
     api: Client,
     media: Client,
     tracker: Mutex<Tracker>,
@@ -163,6 +169,7 @@ pub struct Status {
     owns_queue: bool,
     /// Whether the server is too old to have one.
     needs_update: bool,
+    episode_radio: bool,
     /// What to put before an `/api/media/...` path to load it.
     media_base: String,
 }
@@ -191,6 +198,7 @@ impl Auralis {
             learns: !saved.songs_private,
             owns_queue: saved.owns_queue(),
             needs_update: saved.token.is_some() && saved.lacks_queue,
+            episode_radio: saved.episode_radio,
             server: saved.server,
             username: saved.username,
         }
@@ -237,10 +245,18 @@ impl Auralis {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let response = request.send().await.map_err(unreachable_server)?;
+        let gone = |e| {
+            *self.health.lock().unwrap() = None;
+            unreachable_server(e)
+        };
+        let response = request.send().await.map_err(gone)?;
         let status = response.status();
-        let text = response.text().await.map_err(unreachable_server)?;
+        let text = response.text().await.map_err(gone)?;
         let answer: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        if status.is_server_error() && answer["error"].is_null() {
+            // Something on the way to it says that it is not there.
+            *self.health.lock().unwrap() = None;
+        }
         // A refused token never works again, unless a new sign-in has replaced it meanwhile.
         let saved = self.saved();
         if is_refused(status.as_u16(), &answer) && saved.token.as_deref() == Some(&token) {
@@ -255,7 +271,19 @@ impl Auralis {
         Ok((status.as_u16(), answer))
     }
 
-    /// Takes from an answer what the queue needs of it: that the server is there and has one, and whether Autoplay is on.
+    /// Asks what the server can do, unless that was asked lately. Only as it answered something else, so that nothing
+    /// wakes the phone for this.
+    fn ask_health(&self) {
+        let Some(me) = AURALIS.get() else { return };
+        let mut asked = self.health.lock().unwrap();
+        if asked.is_none_or(|at| at.elapsed() >= HEALTH_KEEPS) {
+            *asked = Some(Instant::now());
+            tauri::async_runtime::spawn(me.call(Method::GET, HEALTH, None));
+        }
+    }
+
+    /// Takes from an answer what the queue needs of it: that the server is there and has one, what it can do, and whether
+    /// Autoplay is on.
     fn heard_of(&self, path: &str, status: u16, answer: &Value) {
         if let Some(lacks) = lacks_queue(path, status, answer).filter(|lacks| *lacks != self.saved().lacks_queue) {
             self.update(|s| s.lacks_queue = lacks);
@@ -267,6 +295,15 @@ impl Auralis {
         let autoplays = if path == SETTINGS { autoplays_in(answer) } else { None };
         if autoplays.is_some() && self.saved().autoplays != autoplays {
             self.update(|s| s.autoplays = autoplays);
+        }
+        if path == HEALTH {
+            let can = answer["episodeRadio"] == true;
+            if answer["status"] == "ok" && self.saved().episode_radio != can {
+                self.update(|s| s.episode_radio = can);
+                self.emit("auralis-status", self.status());
+            }
+        } else {
+            self.ask_health();
         }
         // What the queue itself asks, it hears of anyway.
         if !path.starts_with("/api/sessions") {
@@ -341,6 +378,7 @@ fn is_refused(status: u16, answer: &Value) -> bool {
 }
 
 const SETTINGS: &str = "/api/settings";
+const HEALTH: &str = "/api/health";
 
 /// Whether music goes on by itself, as the answer about the person's settings has it.
 fn autoplays_in(answer: &Value) -> Option<bool> {
@@ -432,6 +470,7 @@ pub fn start(dir: PathBuf, db: Database) {
         db,
         file,
         saved: Mutex::new(saved),
+        health: Mutex::default(),
         api: client().timeout(Duration::from_secs(40)).build().expect("an HTTP client"),
         media: client().read_timeout(Duration::from_secs(60)).build().expect("an HTTP client"),
         tracker: Mutex::new(Tracker::default()),
@@ -519,7 +558,9 @@ async fn exchange(me: &Auralis, pending: Pending, code: Option<String>) -> Resul
         s.person = None;
         s.autoplays = None;
         s.lacks_queue = false;
+        s.episode_radio = false;
     });
+    *me.health.lock().unwrap() = None;
     if let Ok((200, who)) = me.call(Method::GET, "/api/auth/me", None).await {
         me.update(|s| s.username = who["username"].as_str().map(str::to_string));
     }

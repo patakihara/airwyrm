@@ -30,14 +30,23 @@ impl Player {
     /// The server is there: it plays what was chosen. Should it be gone before it says so, this device does.
     pub(super) fn tells_of_chosen(&mut self, world: &mut dyn World) {
         let Some(asked) = &mut self.asked else { return };
-        let plays = asked.plays;
+        let (plays, is_on, is_passed) = (asked.plays, asked.is_on, asked.is_passed);
         let Some(chosen) = asked.chosen.take_if(|chosen| chosen.told.is_none()) else { return };
         let id = self.asks_for_item(chosen.clone(), world);
         let Some(asked) = &mut self.asked else { return };
-        asked.plays = plays;
+        (asked.plays, asked.is_on, asked.is_passed) = (plays, is_on, is_passed);
         if chosen.is_the_servers() {
             asked.picks = true;
-            self.picked = Some(Picked { id, media: chosen.listen.map(|listen| listen.media) });
+            let refused = if chosen.is_mix() {
+                Notice::MixDone
+            } else if chosen.is_radio() {
+                // The show whose page the episode was played on would take the radio's place.
+                self.page = None;
+                Notice::NoRadio
+            } else {
+                Notice::Gone
+            };
+            self.picked = Some(Picked { id, media: chosen.listen.map(|listen| listen.media), refused });
             return;
         }
         asked.chosen = Some(Chosen { told: Some(id), ..chosen });

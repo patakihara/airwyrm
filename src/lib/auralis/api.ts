@@ -63,6 +63,7 @@ export interface Item extends Card {
     seed?: number;
     /** Of a book or a podcast, the one heard last first and without the latest. An older server leaves it out. */
     listens?: Listen[];
+    /** `show` is the episode itself where that plays from the feed of a podcast that has no page. */
     episode?: { show: MediaRef; description: string | null; publishedAt: number | null; finished: boolean; played?: boolean };
 }
 
@@ -90,12 +91,14 @@ export interface Session {
     owns_queue: boolean;
     /** Whether the server is too old to have one. */
     needs_update: boolean;
+    /** Whether the server, when last asked, had a radio of an episode or a podcast. */
+    episode_radio: boolean;
     username: string | null;
     media_base: string;
 }
 
 export const session = writable<Session>({
-    server: '', signed_in: false, learns: true, owns_queue: false, needs_update: false, username: null, media_base: '',
+    server: '', signed_in: false, learns: true, owns_queue: false, needs_update: false, episode_radio: false, username: null, media_base: '',
 });
 export const signInError = writable<string | null>(null);
 /** Settings is being opened for its Auralis section, which then brings itself into view. */

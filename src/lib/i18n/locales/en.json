@@ -1647,6 +1647,7 @@
       "playNext": "Play Next",
       "playLast": "Play Last",
       "startRadio": "Start Radio",
+      "noRadio": "Auralis couldn’t start a radio from that",
       "named": "“{title}”",
       "songs": "{n, plural, one {# song} other {# songs}}",
       "said": {

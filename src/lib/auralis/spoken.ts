@@ -13,7 +13,7 @@ import { tellSorts, underWay as begunOf, wasPlayed } from './episodes';
 import { queueOwned, queueOwner } from './owner';
 import { playItem } from './play';
 import type { OfShow } from './player';
-import { putItemInQueue, queueItems } from './put';
+import { putItemInQueue, queueItems, spokenRadio } from './put';
 
 export type Spoken = 'books' | 'podcasts';
 
@@ -134,6 +134,7 @@ export function itemMenu(card: Keepable & { again?: () => void; progress?: numbe
             addToast(e instanceof Error ? e.message : String(e), 'error');
         }
     }) : [];
+    const radio = card.kind === 'episode' || card.kind === 'show' ? spokenRadio(t, card.ref) : [];
     const page: ContextMenuItem = {
         label: { book: t('auralis.goToBook'), show: t('auralis.goToPodcast'), episode: t('auralis.goToEpisode'), album: t('contextMenu.goToAlbum', { default: 'Go to album' }) }[card.kind],
         icon: card.kind === 'book' ? 'headphones' : 'mic-2',
@@ -149,5 +150,5 @@ export function itemMenu(card: Keepable & { again?: () => void; progress?: numbe
         ...(marks.played ? [{ label: t('auralis.markUnplayed'), icon: 'x', action: () => marks.set(false) } as ContextMenuItem] : []),
     ];
     if (card.again) return [{ label: t('auralis.startAgain'), icon: 'rotate-ccw', action: card.again }, ...queue];
-    return [play, ...queue, ...mark, ...mixItems(card, t), ...downloadItems(card, t), { type: 'separator' }, page, ...show];
+    return [play, ...queue, ...radio, ...mark, ...mixItems(card, t), ...downloadItems(card, t), { type: 'separator' }, page, ...show];
 }

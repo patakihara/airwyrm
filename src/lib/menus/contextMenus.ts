@@ -42,7 +42,8 @@ import { canDownload, downloadTrack, needsDownloadLocation } from '$lib/services
 import { pluginStore } from '$lib/stores/plugin-store';
 import { HEARTS } from '$lib/hearts';
 import { keepStreamed, streamsOnly } from '$lib/auralis/keep';
-import { putInQueue, queueItems, radioItems } from '$lib/auralis/put';
+import { putInQueue, queueItems } from '$lib/auralis/put';
+import { radioItems } from '$lib/auralis/radio';
 import type { How } from '$lib/auralis/owner';
 import { likedTrackIds, isLiked, toggleLike, unlikeAll } from '$lib/stores/liked';
 import { multiSelect } from '$lib/stores/multiselect';

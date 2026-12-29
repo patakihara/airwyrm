@@ -11,6 +11,8 @@
   import Icon from '$lib/components/Icon.svelte';
   import { playFromQueue, queue, removeFromQueue } from '$lib/stores/player';
   import { contextMenu } from '$lib/stores/ui';
+  import { refKey } from './api';
+  import { isBook } from './by';
   import { besides, layersOf, leftBehind, moveTo, stepOf, type Placed } from './layers';
   import OtherQueue from './OtherQueue.svelte';
   import { snapshot } from './owner';
@@ -33,7 +35,8 @@
   function menu({ row, index }: Placed, e: MouseEvent) {
     if (row.queue === 'music') return onMenu(e, $queue[index], index, $queue);
     e.preventDefault();
-    const kind = row.chapter === undefined ? 'episode' : 'book';
+    // One without chapters is a single entry too.
+    const kind = row.chapter === undefined && !isBook(refKey(row.ref)) ? 'episode' : 'book';
     contextMenu.set({ visible: true, x: e.clientX, y: e.clientY, items: itemMenu({ ref: row.ref, kind }, $_) });
   }
 

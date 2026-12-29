@@ -20,6 +20,8 @@ export interface QueueOwner {
     playRadio(track: Track): Promise<void>;
     /** Whether Auralis knows the song, and has the queue or takes it back to play it. */
     hasRadio(track: Track): boolean;
+    /** Plays the episode, or what comes next of the show, or goes on with it, and then episodes of shows like it without end. */
+    playSpokenRadio(ref: MediaRef): Promise<void>;
     playFromQueue(index: number, startTime: number): Promise<void>;
     togglePlay(): Promise<void>;
     pause(): Promise<void>;
@@ -66,7 +68,7 @@ export const snapshot = writable<Snapshot | null>(null);
 /** All of the book or episode that Auralis's queue plays, and where its current chapter ends. */
 export const whole = writable<Whole | null>(null);
 export const chapterEnd = writable<number | null>(null);
-/** The book, the episode or the mix that was asked for and is still to play. */
+/** The book, the episode, the show or the mix that was asked for and is still to play. */
 export const opening = writable<string | null>(null);
 
 export let queueOwner: QueueOwner;

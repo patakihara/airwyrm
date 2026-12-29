@@ -1,7 +1,8 @@
 <script lang="ts">
   import { HEARTS } from "$lib/hearts";
   import { keepStreamed, streamsOnly } from "$lib/auralis/keep";
-  import { putInQueue, queueItems, radioItems } from "$lib/auralis/put";
+  import { putInQueue, queueItems } from "$lib/auralis/put";
+  import { radioItems } from "$lib/auralis/radio";
   import { _ } from "svelte-i18n";
   import { createEventDispatcher, onDestroy } from "svelte";
   import { fly, slide } from "svelte/transition";

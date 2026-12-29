@@ -54,6 +54,8 @@ const PLAYS_WELL: f64 = 5.0;
 const NO_SOUND: &str = "gave no sound";
 /// The server works Autoplay's picks out after the change that called for them.
 const LOOK_AGAIN: Duration = Duration::from_secs(4);
+/// It has the first of an episode's radio within three seconds, and all of them within eight.
+const LOOK_AGAIN_RADIO: Duration = Duration::from_secs(3);
 const MOST_LOOKS: u32 = 4;
 /// For how many milliseconds the server may still say what plays now. Nobody expects music to start after that.
 const ANSWER_WITHIN: i64 = 30_000;
@@ -169,6 +171,11 @@ pub enum Tap {
     PlayNow { song: Song },
     /// Plays a song, or goes on with it, and then songs like it without end.
     PlayRadio { song: Song },
+    /// Plays an episode, or what comes next of a show, or goes on with it, and then episodes of shows like it without end.
+    PlaySpokenRadio {
+        #[serde(rename = "ref")]
+        media: Media,
+    },
     /// Play next.
     PlayNext {
         songs: Vec<Song>,
@@ -472,6 +479,8 @@ pub enum Notice {
     Gone,
     /// The mix has nothing left to play, or is gone.
     MixDone,
+    /// The server would not start a radio from this episode or show.
+    NoRadio,
     /// This book or episode cannot play on, `for_good` when it never will here. Its place is kept.
     Halted { title: String, for_good: bool },
     /// So many seconds of this episode were passed over, up to the second `to`.
@@ -581,18 +590,24 @@ struct Asked {
     chosen: Option<Chosen>,
     /// Whether it is for the player's `picked`.
     picks: bool,
+    /// Whether that is on already, as an episode may be whose radio was asked for. It plays on meanwhile.
+    is_on: bool,
+    /// Whether it came to its end since, or was to be passed over. What follows it plays then.
+    is_passed: bool,
 }
 
-/// A listen or a mix that the server was told to play, and has not answered for.
+/// A listen, a mix or an episode's radio that the server was told to play, and has not answered for.
 struct Picked {
     /// The command's.
     id: String,
-    /// The book or episode it plays. None for a mix, of which only the server knows that.
+    /// The book or episode it plays. None for a mix or a radio, of which only the server knows that.
     media: Option<Media>,
+    /// What is said when the server will not.
+    refused: Notice,
 }
 
 /// A book or episode that a person chose, from there or from where they are in it: a downloaded one, or a `listen`. Or
-/// the mix that it is `of`.
+/// the mix or the radio that it is `of`.
 #[derive(Clone, Debug, PartialEq)]
 struct Chosen {
     /// None for a mix from the title whose turn it is.
@@ -609,9 +624,13 @@ impl Chosen {
         self.of.as_ref().is_some_and(|of| of.kind == OfKind::List)
     }
 
+    fn is_radio(&self) -> bool {
+        self.of.as_ref().is_some_and(|of| of.kind == OfKind::Radio)
+    }
+
     /// Whether only the server can play it. Told late, it would take the person from where they went on since.
     fn is_the_servers(&self) -> bool {
-        self.listen.is_some() || self.is_mix()
+        self.listen.is_some() || self.is_mix() || self.is_radio()
     }
 }
 
@@ -1137,7 +1156,7 @@ impl Player {
             playing: self.playing && !self.lent,
             loading: !self.lent
                 && (self.playing && matches!(stage, Some(Stage::Opening | Stage::Waiting | Stage::Asking))
-                    || self.waits_for_item()),
+                    || self.waits_for_item() && !(self.playing && self.asked.as_ref().is_some_and(|asked| asked.is_on))),
             position: self.now.as_ref().map_or(0.0, |now| now.position),
             whole: self.now.as_ref().and_then(|now| {
                 let Whole { title, by, chapters, .. } = self.whole_of(&now.named().media)?.clone();
@@ -1219,22 +1238,18 @@ impl Player {
             Tap::PlayList { songs, from, page, shuffle } => self.play_list(songs, from, page, shuffle, world),
             Tap::PlayNow { song } => self.start(world, |change, world| change.add(vec![song], How::Now, world)),
             Tap::PlayRadio { song } => self.play_radio(song, world),
+            Tap::PlaySpokenRadio { media } => self.play_spoken_radio(media, world),
             Tap::PlayNext { songs, page } => self.add(songs, page, How::Next, world),
             Tap::AddToQueue { songs, page } => self.add(songs, page, How::End, world),
             Tap::PlayItem { media, from, of } => self.play_item(media, from, of, world),
             Tap::PlayMix { list, start } => self.play_mix(list, start, world),
             Tap::PlayListen { media, listen } => self.play_listen(media, listen, world),
             Tap::QueueItem { item, chapters, how } => self.queue_item(item, chapters, how, world),
-            Tap::Next => {
-                if self.goes_on_somehow(world) {
-                    self.playing = true;
-                    self.begin(world);
-                } else if self.ends_here() {
-                    self.run_out(false, world);
-                } else {
-                    self.ask(Wanted::Next, true, world);
-                }
+            Tap::Next if self.waits_for_item() && self.asked.as_ref().is_some_and(|asked| asked.is_on) => {
+                // On into the radio, once the server has it.
+                self.asked.iter_mut().for_each(|asked| asked.is_passed = true);
             }
+            Tap::Next => self.goes_next(world),
             Tap::Back => self.back(world),
             Tap::Jump { id, again } => {
                 let playing = self.now.as_ref().map(|now| now.named().clone());
@@ -1298,6 +1313,17 @@ impl Player {
                 self.take_list(songs, at, shuffle, repeat, world)
             }
             Tap::GoOn => self.go_on_after_audion(world),
+        }
+    }
+
+    fn goes_next(&mut self, world: &mut dyn World) {
+        if self.goes_on_somehow(world) {
+            self.playing = true;
+            self.begin(world);
+        } else if self.ends_here() {
+            self.run_out(false, world);
+        } else {
+            self.ask(Wanted::Next, true, world);
         }
     }
 
@@ -1864,6 +1890,7 @@ impl Player {
             if let Some(now) = &mut self.now {
                 now.stage = Stage::Ended;
             }
+            self.asked.iter_mut().for_each(|asked| asked.is_passed = asked.is_on);
             return self.effects.push(Effect::Stop);
         }
         if self.lent {
@@ -2093,8 +2120,8 @@ impl Player {
             (Some(now), Some(current)) if now.entry.id() == current.id() => {
                 now.entry = current;
                 if self.waits_for_item() {
-                    self.asked = None;
-                    return self.play(world);
+                    let is_passed = self.asked.take().is_some_and(|asked| asked.is_passed);
+                    return if is_passed { self.goes_next(world) } else { self.play(world) };
                 }
                 self.takes_place(theirs, ours, world);
             }
@@ -2149,7 +2176,7 @@ impl Player {
             self.begin(world);
         } else if asked.looks < MOST_LOOKS {
             self.asked = Some(Asked { looks: asked.looks + 1, ..asked });
-            self.effects.push(Effect::ReadSession { after: LOOK_AGAIN });
+            self.effects.push(Effect::ReadSession { after: self.look_again() });
         } else if self.notice.is_none() {
             self.notice = Some(Notice::RanOut { title: self.title() });
         }
@@ -2158,7 +2185,7 @@ impl Player {
     /// Has the server say what this device cannot know.
     fn ask(&mut self, what: Wanted, plays: bool, world: &dyn World) {
         let reads = what == Wanted::Next;
-        self.asked = Some(Asked { what, plays, since: world.now(), looks: 0, chosen: None, picks: false });
+        self.asked = Some(Asked { what, plays, since: world.now(), looks: 0, chosen: None, picks: false, is_on: false, is_passed: false });
         if reads {
             self.effects.push(Effect::ReadSession { after: Duration::ZERO });
         }
@@ -2166,11 +2193,16 @@ impl Player {
 
     /// Reads the session again when its picks are still to come.
     fn look_for_picks(&mut self) {
-        let lacks = self.session.as_ref().is_some_and(Session::lacks_more);
+        let lacks = self.session.as_ref().is_some_and(|session| session.lacks_more() || session.lacks_picks());
         if lacks && self.asked.is_none() && self.looks < MOST_LOOKS {
             self.looks += 1;
-            self.effects.push(Effect::ReadSession { after: LOOK_AGAIN });
+            self.effects.push(Effect::ReadSession { after: self.look_again() });
         }
+    }
+
+    fn look_again(&self) -> Duration {
+        let is_radio = self.session.as_ref().is_some_and(Session::plays_spoken_radio);
+        if is_radio { LOOK_AGAIN_RADIO } else { LOOK_AGAIN }
     }
 
     fn sign_in(&mut self, kept: Option<Box<Kept>>, world: &mut dyn World) {

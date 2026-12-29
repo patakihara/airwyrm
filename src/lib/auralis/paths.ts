@@ -22,6 +22,9 @@ export function streamUrl(path: string): string {
 /** Whether it is a book's or an episode's ref, and no song's. */
 export const isSpokenKey = (key: string) => !/^(jellyfin|ytmusic):/.test(key);
 
+/** Whether it is an episode of a podcast that is not followed, which plays from that one's feed. The podcast has no page. */
+export const isFromFeed = (key: string) => key.startsWith('abs:feed-');
+
 export const trackPath = (item: string) => `${TRACK}${item}`;
 
 /** Whether `track` is an episode put in Audion's queue, which is asked for once it is reached. */

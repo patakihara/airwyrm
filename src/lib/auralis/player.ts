@@ -70,8 +70,8 @@ export type Notice =
     | { kind: 'noOutput'; message: string }
     /** Auralis can't be reached, and this song is not on this device: it waits, or with `offline` so does all that follows it. */
     | { kind: 'waits' | 'offline'; title: string }
-    /** Auralis could not be asked for what is to play, or has it no more, or the mix has nothing left. */
-    | { kind: 'unreached' | 'gone' | 'mixDone' }
+    /** Auralis could not be asked for what is to play, or has it no more, or the mix has nothing left, or there is no radio of that. */
+    | { kind: 'unreached' | 'gone' | 'mixDone' | 'noRadio' }
     /** A book or an episode that cannot play on, `forGood` when it never will here. */
     | { kind: 'halted'; title: string; forGood: boolean }
     /** Part of a YouTube episode was passed over, up to the second `to`. */
@@ -133,6 +133,8 @@ export type Tap =
     | { type: 'playNow'; song: Song }
     /** The song, and then songs like it without end. */
     | { type: 'playRadio'; song: Song }
+    /** The episode, or what comes next of the show, and then episodes of shows like it without end. */
+    | { type: 'playSpokenRadio'; ref: MediaRef }
     | { type: 'playNext' | 'addToQueue'; songs: Song[]; page?: Page }
     /** With `of` the show itself, the server picks the episode. */
     | { type: 'playItem'; ref: MediaRef; from?: number; of?: OfShow }

@@ -3,7 +3,8 @@
     import type { TrackWithCount } from "$lib/api/tauri";
     import { playTracks, togglePlay } from "$lib/stores/player";
     import { contextMenu } from "$lib/stores/ui";
-    import { putInQueue, queueItems, radioItems } from "$lib/auralis/put";
+    import { putInQueue, queueItems } from "$lib/auralis/put";
+    import { radioItems } from "$lib/auralis/radio";
     import { getTrackAlbumCover } from "$lib/stores/library";
     import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
     import { _ } from "svelte-i18n";

@@ -7,6 +7,7 @@
  * can name is played. `src-tauri/src/auralis/shell.rs` decides which of the two has it, and here `queueOwned` follows
  * that: it changes only once the engine is let go of, and what is asked for until then waits.
  */
+import { _ } from 'svelte-i18n';
 import { get } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import { isAndroid, submitLastfmNowPlaying, submitListenbrainzListen, type Track } from '$lib/api/tauri';
@@ -547,6 +548,7 @@ function say({ notice, stopsAfterThis, playing }: Snapshot, before: Snapshot | n
     else if (notice.kind === 'unreached') addToast('Can’t reach Auralis to play that', 'error');
     else if (notice.kind === 'gone') addToast('Auralis no longer has that', 'error');
     else if (notice.kind === 'mixDone') addToast('Nothing left to play in that mix');
+    else if (notice.kind === 'noRadio') addToast(get(_)('auralis.queue.noRadio'), 'error');
     else if (notice.kind === 'halted') {
         addToast(`Can’t play “${notice.title}”${notice.forGood ? '' : ' right now'}. Your place is kept.`, 'error');
     } else if (notice.kind === 'passed' && before) {
@@ -726,6 +728,17 @@ const auralis: QueueOwner = {
         opening.set(list);
         await tap({ type: 'playMix', list, ...(start && { start }) });
     },
+    async playSpokenRadio(ref) {
+        if (!get(queueOwned)) {
+            setOwnAside();
+            takeBack(false);
+        }
+        playHere();
+        const now = shown && currentOf(shown);
+        // What is on plays on, and is not opened.
+        if (!now || refKey(now.ref) !== refKey(ref)) opening.set(refKey(ref));
+        await tap({ type: 'playSpokenRadio', ref });
+    },
     async queueItem({ ref, title, sub, duration, art, chapters }, how) {
         await tap({ type: 'queueItem', item: { ref, title, sub, duration, art }, chapters, how });
     },
@@ -834,6 +847,7 @@ const LATER: Asked = {
         await goOn(() => (listen ? playItem(refKey(listen.ref), { at: from.at }) : playItem(key, from)));
     },
     playMix: (list, start) => () => (auralis.takesItem() ? auralis.playMix(list, start) : addToast('Can’t reach Auralis to play that', 'error')),
+    playSpokenRadio: (ref) => () => (auralis.takesItem() ? auralis.playSpokenRadio(ref) : addToast('Can’t reach Auralis to play that', 'error')),
     queueItem: (...given) => async () => void (await (await import('./play')).queueItem(...given)),
     dismissPlayer: () => dismissPlayer,
     toggleShuffle: () => toggleShuffle,
@@ -852,7 +866,7 @@ const LATER: Asked = {
     stopAfterThis: () => () => {},
     later: (then) => then,
 };
-const PLAYS = ['playTrack', 'playTracks', 'playRadio', 'playFromQueue', 'playItem', 'playMix'];
+const PLAYS = ['playTrack', 'playTracks', 'playRadio', 'playFromQueue', 'playItem', 'playMix', 'playSpokenRadio'];
 
 const owner = new Proxy(auralis, {
     get(_, name: keyof QueueOwner) {
