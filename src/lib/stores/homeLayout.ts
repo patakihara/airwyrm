@@ -12,7 +12,7 @@ export interface HomeSection {
 /** The order until the server's is known, which also says where a section goes that a list lacks. */
 const DEFAULT = [
     'stats', 'pinned', 'quickplay', 'continue', 'recent', 'quickPicks', 'features1', 'because', 'topTracks', 'newAlbums',
-    'features2', 'topAlbums', 'upNext', 'added', 'features3', 'audiobooks', 'podcasts', 'moreBooks', 'morePodcasts', 'lucky', 'charts',
+    'features2', 'topAlbums', 'upNext', 'mixes', 'added', 'features3', 'audiobooks', 'podcasts', 'moreBooks', 'morePodcasts', 'lucky', 'charts',
 ];
 /** v1's order, its sections in the order they always had. */
 const OLD_DEFAULT = [

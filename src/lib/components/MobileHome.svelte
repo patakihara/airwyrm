@@ -79,6 +79,9 @@
     import { books, following, itemMenu, playCard, podcasts, underWay } from "$lib/auralis/spoken";
     import { actionIcon, actionWords, features, isFeatures, isSection, loadPicks, picks, shelfTitle, whyWords, type Shelf } from "$lib/auralis/picks";
     import { forgotten, inJumpBackIn, loadHome, madeHere, quick, tileIcon, tileWords, type Tile } from "$lib/auralis/home";
+    import { goToMix, goToMixes } from "$lib/stores/view";
+    import { loadMixes, mixMenu, mixOn, mixShelf, mixWords, toggleMix } from "$lib/auralis/mixes";
+    import MixCover from "$lib/auralis/MixCover.svelte";
     import Cover from "$lib/auralis/Cover.svelte";
     import Features from "$lib/auralis/Features.svelte";
     import HomeNotice from "$lib/auralis/HomeNotice.svelte";
@@ -110,6 +113,7 @@
     onMount(async () => {
         void loadPicks();
         void loadHome();
+        void loadMixes();
         loadActivityData();
         try {
             charts = await getCachedCharts();
@@ -406,6 +410,48 @@
                         </div>
                         <span class="card-title truncate-text" class:accent={here}>{card.title}</span>
                         <span class="card-subtitle truncate-text">{card.sub ?? ""}</span>
+                    </div>
+                {/each}
+            </div>
+        </section>
+    {/if}
+{/snippet}
+
+{#snippet mixesShelf()}
+    {#if $mixShelf.length > 0}
+        <section class="carousel-section">
+            <div class="section-title-row">
+                <h2 class="section-title">{$_("auralis.mixes")}</h2>
+                <button type="button" class="section-link" on:click={goToMixes}>{$_("home.viewAll")}</button>
+            </div>
+            <div class="carousel-container">
+                {#each $mixShelf.slice(0, 16) as mix (mix.id)}
+                    {@const here = $mixOn === mix.id}
+                    <div
+                        class="spotify-card"
+                        role="button"
+                        tabindex="0"
+                        aria-label={mix.name}
+                        use:longpress={{ onLongPress: ({ clientX, clientY }) => contextMenu.set({ visible: true, x: clientX, y: clientY, items: mixMenu(mix, $_) }) }}
+                        on:click={(e) => handleContainerClick(e, () => goToMix(mix.id))}
+                        on:keydown={(e) => handleKeydown(e, () => goToMix(mix.id))}
+                    >
+                        <div class="card-art">
+                            <MixCover covers={mix.covers} />
+                            {#if mix.count > 0}
+                                <button
+                                    type="button"
+                                    class="card-play-btn"
+                                    class:active={here}
+                                    aria-label={here && playing ? $_("common.pause") : $_("common.play")}
+                                    on:click|stopPropagation={() => toggleMix(mix.id, $_)}
+                                >
+                                    <Icon name={here && playing ? "pause" : "play"} size={18} />
+                                </button>
+                            {/if}
+                        </div>
+                        <span class="card-title truncate-text" class:accent={here}>{mix.name}</span>
+                        <span class="card-subtitle truncate-text">{mixWords(mix, $_)}</span>
                     </div>
                 {/each}
             </div>
@@ -892,6 +938,8 @@
                     {#each $picks.filter((shelf) => shelf.section === section.id) as shelf (shelf.key)}
                         {@render pickShelf(shelf)}
                     {/each}
+                {:else if section.id === "mixes"}
+                    {@render mixesShelf()}
                 {:else if section.id === "audiobooks"}
                     {@render cardShelf($_("auralis.audiobooks"), $books ?? [], goToAudiobooks)}
                 {:else if section.id === "podcasts"}

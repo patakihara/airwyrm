@@ -73,7 +73,9 @@
     import SongRows from '$lib/auralis/SongRows.svelte';
     import TopPlayed from '$lib/auralis/TopPlayed.svelte';
     import { loadTop } from '$lib/auralis/top';
-    import { goToAudiobooks, goToItem, goToPodcasts } from "$lib/stores/view";
+    import { goToAudiobooks, goToItem, goToMix, goToMixes, goToPodcasts } from "$lib/stores/view";
+    import { loadMixes, mixMenu, mixOn, mixShelf, mixWords, toggleMix } from "$lib/auralis/mixes";
+    import MixCover from "$lib/auralis/MixCover.svelte";
 
     let homeEl: HTMLDivElement;
     let scrollRestored = false;
@@ -95,6 +97,7 @@
     onMount(async () => {
         void loadPicks();
         void loadHome();
+        void loadMixes();
         loadActivityData();
         const saved = getScroll("home");
         if (saved > 0 && homeEl) {
@@ -346,6 +349,45 @@
             <div class="carousel-row">
                 {#each cards.slice(0, 16) as card (refKey(card.ref))}
                     {@render itemCard(card)}
+                {/each}
+            </div>
+        </section>
+    {/if}
+{/snippet}
+
+{#snippet mixesShelf()}
+    {#if $mixShelf.length > 0}
+        <section class="home-section">
+            <div class="section-title-row">
+                <h2 class="section-title">{$_('auralis.mixes')}</h2>
+                <button type="button" class="section-link" on:click={goToMixes}>{$_('home.viewAll')}</button>
+            </div>
+            <div class="carousel-row">
+                {#each $mixShelf.slice(0, 16) as mix (mix.id)}
+                    {@const here = $mixOn === mix.id}
+                    <!-- svelte-ignore a11y_no_static_element_interactions -->
+                    <div
+                        class="carousel-card-wrapper"
+                        role="listitem"
+                        on:contextmenu|preventDefault={(e) =>
+                            contextMenu.set({ visible: true, x: e.clientX, y: e.clientY, items: mixMenu(mix, $_) })}
+                    >
+                        <MediaCard
+                            isNowPlaying={here && playing}
+                            isPaused={here && !playing}
+                            playTooltip={$_('common.play')}
+                            resumeTooltip={$_('common.resume')}
+                            pauseTooltip={$_('common.pause')}
+                            primaryText={mix.name}
+                            secondaryText={mixWords(mix, $_)}
+                            ariaLabel={mix.name}
+                            on:play={() => (mix.count > 0 ? toggleMix(mix.id, $_) : goToMix(mix.id))}
+                            on:pause={togglePlay}
+                            on:click={() => goToMix(mix.id)}
+                        >
+                            <svelte:fragment slot="cover"><MixCover covers={mix.covers} /></svelte:fragment>
+                        </MediaCard>
+                    </div>
                 {/each}
             </div>
         </section>
@@ -747,6 +789,8 @@
                 {#each $picks.filter((shelf) => shelf.section === section.id) as shelf (shelf.key)}
                     {@render pickShelf(shelf)}
                 {/each}
+            {:else if section.id === 'mixes'}
+                {@render mixesShelf()}
             {:else if section.id === 'audiobooks'}
                 {@render cardShelf($_('auralis.audiobooks'), $books ?? [], goToAudiobooks)}
             {:else if section.id === 'podcasts'}

@@ -51,6 +51,7 @@
             case 'lucky': return $_('home.sections.lucky');
             case 'audiobooks': return $_('home.sections.audiobooks');
             case 'podcasts': return $_('home.sections.podcasts');
+            case 'mixes': return $_('home.sections.mixes');
             case 'added': return $_('home.sections.added');
             case 'topTracks': return $_('home.sections.topTracks');
             case 'topAlbums': return $_('home.sections.topAlbums');
