@@ -526,9 +526,10 @@ impl Player {
         if self.picked.as_ref().is_none_or(|picked| !ids.contains(&picked.id)) {
             return;
         }
+        let is_mix = self.picked.as_ref().is_some_and(|picked| picked.media.is_none());
         self.has_no_pick(world);
         if self.waits_for_item() && self.asked.as_ref().is_some_and(|asked| asked.picks) {
-            self.gives_up(Notice::Gone, world);
+            self.gives_up(if is_mix { Notice::MixDone } else { Notice::Gone }, world);
         }
     }
 

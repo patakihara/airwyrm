@@ -176,9 +176,11 @@ export const item = (key: string) => read<Item>(`/api/items/${encodeURIComponent
 export const followingOf = async (ref: string) =>
     said((await read<{ items: Card[] }>(`/api/items/${encodeURIComponent(ref)}/following`)).items);
 
-/** What to go on with: books and episodes under way, and the next ones. */
-export const upNext = async () =>
-    (await read<{ shelves: { id: string; items: Card[] }[] }>('/api/feed')).shelves.flatMap((s) => said(s.items));
+/** What to go on with: books and episodes under way, and the next ones, each once though two shelves have it. */
+export const upNext = async () => {
+    const { shelves } = await read<{ shelves: { id: string; items: Card[] }[] }>('/api/feed');
+    return [...new Map(shelves.flatMap((s) => said(s.items)).map((card) => [refKey(card.ref), card])).values()];
+};
 
 /** Why the server would not play a song from outside the library. */
 const REFUSED: Record<string, string> = {

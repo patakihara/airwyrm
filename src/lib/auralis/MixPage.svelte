@@ -37,10 +37,10 @@
   $: if ($session.signed_in) void load(id);
 
   // Once something else plays, the turns have moved on, which the server knows a moment later.
-  let begun: number | undefined;
+  let begun: string | undefined;
   let later: ReturnType<typeof setTimeout> | undefined;
-  $: begins($snapshot?.begun);
-  function begins(now: number | undefined) {
+  $: begins($snapshot ? `${$snapshot.begun} ${$snapshot.currents.spoken?.itemId}` : undefined);
+  function begins(now: string | undefined) {
     if (begun !== undefined && now !== begun) {
       clearTimeout(later);
       later = setTimeout(() => void load(id), 2000);

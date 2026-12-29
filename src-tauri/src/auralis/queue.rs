@@ -470,6 +470,8 @@ pub enum Notice {
     Offline { title: String },
     /// The server has no such book or episode any more.
     Gone,
+    /// The mix has nothing left to play, or is gone.
+    MixDone,
     /// This book or episode cannot play on, `for_good` when it never will here. Its place is kept.
     Halted { title: String, for_good: bool },
     /// So many seconds of this episode were passed over, up to the second `to`.

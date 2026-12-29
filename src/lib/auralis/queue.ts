@@ -546,6 +546,7 @@ function say({ notice, stopsAfterThis, playing }: Snapshot, before: Snapshot | n
     else if (notice.kind === 'offline') addToast('Can’t reach Auralis, and nothing that follows is on this device', 'warning');
     else if (notice.kind === 'unreached') addToast('Can’t reach Auralis to play that', 'error');
     else if (notice.kind === 'gone') addToast('Auralis no longer has that', 'error');
+    else if (notice.kind === 'mixDone') addToast('Nothing left to play in that mix');
     else if (notice.kind === 'halted') {
         addToast(`Can’t play “${notice.title}”${notice.forGood ? '' : ' right now'}. Your place is kept.`, 'error');
     } else if (notice.kind === 'passed' && before) {
