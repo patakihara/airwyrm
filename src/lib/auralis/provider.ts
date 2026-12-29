@@ -25,7 +25,7 @@ export function songTrack(song: FoundSong): Track {
         path: trackPath(key),
         title: song.title,
         artist: song.artists.join(', ') || null,
-        artists: song.artists,
+        artists: [...new Set(song.artists)],
         album: song.album,
         track_number: null,
         duration: song.duration,

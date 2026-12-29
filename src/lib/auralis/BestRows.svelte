@@ -6,7 +6,7 @@
   import { albums, tracks } from '$lib/stores/library';
   import { currentTrack, playTracks } from '$lib/stores/player';
   import { goToAlbumDetail, goToArtistDetail, goToItem } from '$lib/stores/view';
-  import { refKey, type Best, type Found, type SearchAnswer } from './api';
+  import { once, refKey, type Best, type Found, type SearchAnswer } from './api';
   import { rowOf } from './found';
   import { playingKey } from './play';
   import { itemMenu } from './spoken';
@@ -52,7 +52,7 @@
 </script>
 
 <div class="rows">
-  {#each rows as b (keyOf(b))}
+  {#each once(rows, keyOf) as b (keyOf(b))}
     {#if b.kind === 'result'}
       {@const r = b.result}
       <ItemRow

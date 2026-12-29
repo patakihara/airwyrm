@@ -117,11 +117,12 @@ function asking(which: Outside, from: Partial<PickShelf>, list: Request[] | null
 }
 
 export const picks = derived([feed.value, underWay, made], ([all, list, mine]): Shelf[] =>
-    (all?.shelves ?? []).filter((shelf) => ROWS[shelf.id]).map((shelf) => {
+    (all?.shelves ?? []).filter((shelf) => ROWS[shelf.id]).map((shelf, i) => {
         const asked = (which: Outside) => asking(which, shelf, list, mine);
         const others = [...asked('albums'), ...asked('books'), ...asked('podcasts')];
         return {
-            key: `${shelf.id} ${shelf.because?.title ?? ''}`, section: sectionOf(shelf), because: shelf.because,
+            // Two songs may have one title.
+            key: `${shelf.id} ${shelf.because?.title ?? ''} ${i}`, section: sectionOf(shelf), because: shelf.because,
             picks: once([...songPicks(shelf), ...others], ({ key }) => key), songs: others.length ? null : once(shelf.songs, (s) => refKey(s.ref)),
         };
     }),
