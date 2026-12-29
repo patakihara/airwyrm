@@ -12,7 +12,7 @@ import { goToAlbumDetail, goToItem } from '$lib/stores/view';
 import { byline, home, refKey, session, type Card, type HomeCard } from './api';
 import { kept } from './kept';
 import { playingKey } from './play';
-import { find, ownAlbum } from './top';
+import { openOutside, ownAlbum } from './top';
 
 type Home = { quick: HomeCard[]; forgotten: HomeCard[] };
 
@@ -80,7 +80,7 @@ const lists = derived([answer, tracks, albums], ([got, $tracks, $albums]) => {
             const id = ref && ownAlbum(ref, title, sub ?? '', $tracks, $albums);
             const album = $albums.find((a) => a.id === id);
             return album ? { ...albumTile(album), art } : {
-                key: `${title}\n${sub}`, kind, title, sub, art, progress, album: null, card: null, open: () => find(title, sub ?? undefined),
+                key: `${title}\n${sub}`, kind, title, sub, art, progress, album: null, card: null, open: () => void openOutside(title, sub ?? undefined, art),
             };
         }
         const key = refKey(ref!);
@@ -113,8 +113,8 @@ export const forgotten = derived([lists, now], ([got, isNow]): Tile[] | null =>
 export const inJumpBackIn = derived([lists, homeLayout], ([got, sections]) =>
     new Set(sections.some(({ id, visible }) => id === 'recent' && visible) ? got?.forgotten.map(({ key }) => key) : []));
 
-/** What a tile's own button does: play, pause, or look for what the library lacks. */
+/** What a tile's own button does: play, pause, or open the page of what the library lacks. */
 export const tileIcon = (tile: Tile, playing: boolean) =>
-    (!tile.album && !tile.card ? 'search' : tile.here && playing ? 'pause' : 'play');
+    (!tile.album && !tile.card ? 'disc' : tile.here && playing ? 'pause' : 'play');
 export const tileWords = (tile: Tile, playing: boolean, t: (key: string) => string) =>
-    t({ search: 'recs.searchInDiscover', pause: 'common.pause', play: 'common.play' }[tileIcon(tile, playing)]);
+    t({ disc: 'main.openAlbum', pause: 'common.pause', play: 'common.play' }[tileIcon(tile, playing)]);

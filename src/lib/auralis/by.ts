@@ -3,14 +3,13 @@
  * page, as nothing here lists an author's books.
  */
 import { get } from 'svelte/store';
-import { _ } from 'svelte-i18n';
 import type { Track } from '$lib/api/tauri';
 import { currentTrack } from '$lib/stores/player';
-import { addToast } from '$lib/stores/toast';
-import { currentView, goToArtistDetail, goToItem } from '$lib/stores/view';
+import { goToArtistDetail, goToItem } from '$lib/stores/view';
 import { item, refKey } from './api';
 import { itemOf } from './play';
 import { books } from './spoken';
+import { onceKnown, tapped } from './tap';
 
 const isBook = (key: string) => !!get(books)?.some((card) => refKey(card.ref) === key);
 
@@ -39,24 +38,12 @@ currentTrack.subscribe((track) => {
     if (key && !isBook(key)) void showOf(key);
 });
 
-/** How long a tap waits for the server before it says so. */
-const PATIENCE = 400;
-/** How long it waits at all, as a slow server's answer may take a minute. */
-const LIMIT = 5000;
-let asked = 0;
-
 /** Goes to who `track` is by, of whose artists `name` is one. */
 export async function goToBy(name: string, track: Track | null = get(currentTrack)): Promise<void> {
-    const mine = ++asked;
+    tapped();
     const key = itemOf(track);
     if (!key) return goToArtistDetail(name);
     if (isBook(key)) return goToItem(key);
-    const from = get(currentView);
     // Without an answer its own page is as near as this gets, and says what is wrong.
-    const tooLate = new Promise<undefined>((done) => setTimeout(done, LIMIT));
-    const slow = setTimeout(() => addToast(get(_)('recs.loading', { default: 'Loading…' }), 'info'), PATIENCE);
-    const show = await Promise.race([showOf(key), tooLate]);
-    clearTimeout(slow);
-    // Gone elsewhere meanwhile.
-    if (mine === asked && get(currentView) === from) goToItem(show ?? key);
+    await onceKnown(showOf(key), (show) => goToItem(show ?? key));
 }

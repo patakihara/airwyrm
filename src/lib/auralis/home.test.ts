@@ -17,7 +17,7 @@ const { session, home, homeLayout } = vi.hoisted(() => {
 });
 vi.mock('./api', () => ({ session, home, byline: () => '', refKey: (ref: { source: string; id: string }) => `${ref.source}:${ref.id}` }));
 vi.mock('./play', () => ({ playingKey: writable(null) }));
-vi.mock('./top', () => ({ find: vi.fn(), ownAlbum: () => null }));
+vi.mock('./top', () => ({ openOutside: vi.fn(), ownAlbum: () => null }));
 vi.mock('$lib/stores/player', () => ({ currentAlbumId: writable(null), currentTrack: writable(null) }));
 vi.mock('$lib/stores/activity', () => ({ topAlbums: writable([]) }));
 vi.mock('$lib/stores/library', () => ({ albums: writable([]), tracks: writable([]) }));

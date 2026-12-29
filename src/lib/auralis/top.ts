@@ -2,10 +2,12 @@
 import { derived, writable } from 'svelte/store';
 import type { Album, Track } from '$lib/api/tauri';
 import { albums, tracks } from '$lib/stores/library';
-import { goToAlbumDetail, goToDiscover } from '$lib/stores/view';
-import { refKey, topPlayed, type MediaRef, type TopAlbum, type TopPeriod, type TopSong } from './api';
+import { goToAlbumDetail, goToDiscover, goToOutsideAlbum } from '$lib/stores/view';
+import { artUrl, refKey, search, topPlayed, type FoundAlbum, type MediaRef, type TopAlbum, type TopPeriod, type TopSong } from './api';
+import { folded } from './artist';
 import { kept } from './kept';
 import { songTrack } from './provider';
+import { onceKnown } from './tap';
 
 const KEY = 'airwyrm_top_period';
 const stored = typeof localStorage === 'undefined' ? null : localStorage.getItem(KEY);
@@ -39,6 +41,25 @@ export interface PlayedAlbum extends TopAlbum {
 const plain = (s: string) => s.toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').trim();
 export const find = (title: string, artist: string | undefined) => goToDiscover([artist, title].filter(Boolean).join(' '));
 
+/** The album outside the library of that title and artist; the title as it is written goes before one that names an edition. */
+async function outsideAlbumOf(title: string, artist: string): Promise<FoundAlbum | undefined> {
+    const who = folded(artist);
+    const { albums } = await search(`${artist} ${title}`.trim(), { quiet: true, from: ['albums'] });
+    const theirs = albums.filter((a) => {
+        const by = folded(a.artist ?? a.ref.target.creator ?? '');
+        return !who || (by !== '' && (by.includes(who) || who.includes(by)));
+    });
+    return theirs.find((a) => folded(a.title) === folded(title)) ?? theirs.find((a) => folded(plain(a.title)) === folded(plain(title)));
+}
+
+/** Opens the page of an album the library lacks, or searches for it when it is not found. */
+export const openOutside = (title: string, artist: string | undefined, art: string | null) =>
+    onceKnown(outsideAlbumOf(title, artist ?? ''), (found) => {
+        const id = found?.ref.target.ids.youtubeAlbumId ?? found?.ref.target.ids.mbid;
+        if (!found || !id) return find(title, artist);
+        goToOutsideAlbum({ id, title: found.title, artist: found.ref.target.creator ?? artist ?? '', cover_url: artUrl(art ?? found.art) ?? undefined });
+    });
+
 /** The id here of an album of the server's library. */
 export const ownAlbum = (ref: MediaRef, title: string, artist: string, $tracks: Track[], $albums: Album[]) =>
     $tracks.find((t) => t.album_id && t.cover_url === `auralis-cover://${refKey(ref)}`)?.album_id ??
@@ -61,7 +82,7 @@ export const top = derived(
                 const mine = album.ref && ownAlbum(album.ref, album.title, album.artist, $tracks, $albums);
                 return {
                     ...album, key: `${album.title}\n${album.artist}`,
-                    open: () => (mine ? goToAlbumDetail(mine) : find(album.title, album.artist)),
+                    open: () => (mine ? goToAlbumDetail(mine) : void openOutside(album.title, album.artist, album.art)),
                 };
             }),
         };
