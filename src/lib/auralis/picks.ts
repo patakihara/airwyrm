@@ -38,7 +38,7 @@ const ROWS: Record<string, string> = {
     pinned: 'pinned', quickPlay: 'quickplay', forgotten: 'recent', continue: 'continue', 'quick-picks': 'quickPicks', because: 'because',
     topSongs: 'topTracks', albums: 'newAlbums', topAlbums: 'topAlbums', upNext: 'upNext', added: 'added',
     features1: 'features1', features2: 'features2', features3: 'features3',
-    ownBooks: 'audiobooks', ownShows: 'podcasts', books: 'moreBooks', podcasts: 'morePodcasts', lucky: 'lucky',
+    ownBooks: 'audiobooks', ownShows: 'podcasts', ownPodcasts: 'podcasts', books: 'moreBooks', podcasts: 'morePodcasts', lucky: 'lucky',
 };
 const SHELVES = ['quickPicks', 'because', 'newAlbums', 'moreBooks', 'morePodcasts', 'lucky'] as const;
 export type Section = (typeof SHELVES)[number];
