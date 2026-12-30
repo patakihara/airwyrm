@@ -81,8 +81,8 @@ Steps 8 and 10 wait for a yes.
 - **The app's side is `src/lib/auralis/`,** and the Rust side `src-tauri/src/auralis.rs`, which holds the token and never
   gives it to the pages.
 - **Signing in is in Settings, under Library,** next to Subsonic. An empty Home, Library or Discover offers it too.
-  It opens the browser, which returns through an `auralis://auth/callback` link. That is the old app's link too, so
-  with both installed Android asks which one opens it.
+  It opens the browser, which returns through an `airwyrm://auth/callback` link. The server knows the app by its own id,
+  `airwyrm`, since Auralis 0.25.0.
 - **Music is copied into Audion's own database** (`auralis/library.rs`), so it is in every list with the phone's own files. It
   is copied after sign-in, at start, on a return after ten minutes and when a request arrives. A song that left the
   server leaves here, and signing out removes them all. A song's path is `auralis://<ref>`, made an address only when it plays.

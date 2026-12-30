@@ -57,7 +57,7 @@ use crate::db::Database;
 
 /// The server a build signs in to unless another is typed in, given at build time.
 const DEFAULT_SERVER: Option<&str> = option_env!("AURALIS_SERVER");
-const CALLBACK: &str = "auralis://auth/callback";
+const CALLBACK: &str = "airwyrm://auth/callback";
 /// A pause, a jump and an end are told at once. On a phone each report wakes the radio, which then stays awake for
 /// seconds. The server forgets a play it has not heard of for 10 minutes.
 const REPORT_EVERY: Duration = Duration::from_secs(if cfg!(target_os = "android") { 2 * 60 } else { 15 });
@@ -591,7 +591,7 @@ pub fn auralis_sign_in(server: String) -> Result<String, String> {
     let challenge = base64url(&Sha256::digest(verifier.as_bytes()));
     let mut page = url::Url::parse(&format!("{server}/api/auth/login")).map_err(|e| e.to_string())?;
     page.query_pairs_mut()
-        .append_pair("client", "android")
+        .append_pair("client", "airwyrm")
         .append_pair("code_challenge", &challenge)
         .append_pair("app_state", &state);
     let saved = me.saved();

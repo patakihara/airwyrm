@@ -210,14 +210,14 @@
       "desktop": {
         "schemes": [
           "audion",
-          "auralis"
+          "airwyrm"
         ]
       },
       "mobile": [
         {
           "scheme": [
             "audion",
-            "auralis"
+            "airwyrm"
           ],
           "appLink": false
         }
