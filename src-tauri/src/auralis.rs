@@ -255,7 +255,8 @@ impl Auralis {
         let response = request.send().await.map_err(gone)?;
         let status = response.status();
         let text = response.text().await.map_err(gone)?;
-        let answer: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let mut answer: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        in_own_words(&mut answer);
         if status.is_server_error() && answer["error"].is_null() {
             // Something on the way to it says that it is not there.
             *self.health.lock().unwrap() = None;
@@ -372,6 +373,34 @@ fn lacks_queue(path: &str, status: u16, answer: &Value) -> Option<bool> {
     match person_in(status, answer) {
         Ok(person) if path == SESSION => Some(person.is_none()),
         _ => None,
+    }
+}
+
+/// Auralis says `podcast` from the version after 0.26.0 on where it said `show`. Everything here, and what is kept on the
+/// phone, has the older word, which is also what is sent: a server of either kind takes that.
+fn in_own_words(answer: &mut Value) {
+    match answer {
+        Value::Array(all) => all.iter_mut().for_each(in_own_words),
+        Value::Object(fields) => {
+            // The best answer of a search has been of the kind `podcast` all along, and holds that by the same name.
+            let is_best = fields.contains_key("kind") && fields.contains_key("podcast");
+            if !is_best {
+                if fields.get("kind").is_some_and(|kind| kind == "podcast") {
+                    fields.insert("kind".into(), "show".into());
+                }
+                if let Some(show) = fields.remove("podcast") {
+                    fields.insert("show".into(), show);
+                }
+            }
+            // A shelf of what is recommended. In the answer of a search `podcasts` was always the name.
+            if fields.contains_key("because") {
+                if let Some(shows) = fields.remove("podcasts") {
+                    fields.insert("shows".into(), shows);
+                }
+            }
+            fields.values_mut().for_each(in_own_words);
+        }
+        _ => {}
     }
 }
 
