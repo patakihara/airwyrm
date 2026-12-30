@@ -135,7 +135,7 @@ pub enum List {
 }
 
 /// How near its end, in seconds, a chapter or an episode is as good as over.
-const NEARLY_OVER: f64 = 30.0;
+pub(super) const NEARLY_OVER: f64 = 30.0;
 
 const LISTS: [List; 3] = [List::User, List::Context, List::Line];
 
@@ -821,7 +821,7 @@ fn join_again(s: &mut Session, queue: QueueType, item: &Item) {
     let q = s.queues.of_mut(queue);
     let named = Named { again: Some(item.named.again.unwrap_or(0) + 1), ..item.named.clone() };
     let mut back = Item::new(named, item.title.clone(), item.sub.clone(), item.duration, item.youtube);
-    back.group = item.group.clone();
+    (back.parent, back.group) = (item.parent.clone(), item.group.clone());
     let from = q.from().filter(|_| style != Style::Youtube).cloned();
     if from.is_some() && item.group == from {
         match q.list(List::Context).iter().rposition(|one| one.group == from) {

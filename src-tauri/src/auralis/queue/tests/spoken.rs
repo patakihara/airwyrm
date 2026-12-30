@@ -21,6 +21,7 @@ pub(super) fn book() -> Whole {
         by: Some("Ann".into()),
         art: None,
         youtube: None,
+        parent: None,
         tracks: vec![track(0.0, 100.0), track(100.0, 80.0)],
         chapters: vec![
             chapter("one", 0.0, 40.0),

@@ -30,6 +30,8 @@ export interface Row extends Song {
     /** Which round of a repeated queue it is there for. */
     again?: number;
     youtube?: boolean;
+    /** The show an episode is of, or the album a song is on. An older server leaves it out. */
+    parent?: { ref: MediaRef } | null;
     queue: QueueType;
     /** Picked by Autoplay. */
     autoplay: boolean;

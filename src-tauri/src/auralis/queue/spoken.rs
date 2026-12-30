@@ -114,10 +114,10 @@ fn block_of(whole: &Whole, id: &str) -> Option<Block> {
 /// As `block_of`, and an episode, or a book without chapters, as the one entry it is.
 pub(super) fn block_or_episode(whole: Whole, duration: Option<f64>, id: &str) -> Block {
     block_of(&whole, id).unwrap_or_else(|| {
-        let Whole { media, title, by: sub, art, youtube, .. } = whole;
+        let Whole { media, title, by: sub, art, youtube, parent, .. } = whole;
         let mut entries = entries_of(vec![Song { media, title, sub, duration, art }], id);
         for entry in &mut entries {
-            (entry.queue, entry.item.youtube) = (QueueType::Spoken, youtube);
+            (entry.queue, entry.item.youtube, entry.item.parent) = (QueueType::Spoken, youtube, parent.clone());
         }
         Block::loose(Kind::Episode, entries)
     })
@@ -127,7 +127,7 @@ pub(super) fn block_or_episode(whole: Whole, duration: Option<f64>, id: &str) ->
 pub(super) fn left_at(entry: &Entry, position: f64) -> f64 {
     let end = entry.end_at.or_else(|| last_end(entry.tracks.as_deref()?));
     let start = entry.begins();
-    if end.is_none_or(|end| position >= end - NEAR_START) { start } else { position }
+    if end.is_none_or(|end| position >= end - rules::NEARLY_OVER) { start } else { position }
 }
 
 fn last_end(tracks: &[Track]) -> Option<f64> {
@@ -612,7 +612,7 @@ impl Player {
         let id = world.new_id();
         let refs = vec![Added { media: song.media.clone(), item_id: None }];
         let Song { media, title, sub, duration, art } = song;
-        let whole = Whole { media, title, by: sub, art, youtube: None, tracks: vec![], chapters, speed: None };
+        let whole = Whole { media, title, by: sub, art, youtube: None, parent: None, tracks: vec![], chapters, speed: None };
         let block = block_or_episode(whole, duration, &id);
         let to = rules::added(session, how, &id, block, world.now(), world);
         let told = Told::Add { refs, how, start: None, from: None, of: None, shuffle: None, listen: None };

@@ -95,6 +95,13 @@ pub enum Put {
     Last,
 }
 
+/// The show an episode is of, or the album a song is on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Parent {
+    #[serde(rename = "ref")]
+    pub media: Media,
+}
+
 /// An entry with what a list shows of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,6 +114,9 @@ pub struct Item {
     pub duration: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub youtube: Option<bool>,
+    /// None too where it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Parent>,
     /// The whole thing it came with, one of its queue's `groups`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
@@ -270,6 +280,8 @@ pub struct Whole {
     pub by: Option<String>,
     pub art: Option<String>,
     pub youtube: Option<bool>,
+    #[serde(default)]
+    pub parent: Option<Parent>,
     pub tracks: Vec<Track>,
     pub chapters: Vec<Chapter>,
     #[serde(default)]
@@ -287,6 +299,7 @@ impl Whole {
             by: text("sub"),
             art: text("art"),
             youtube: meta["youtube"].as_bool(),
+            parent: Parent::deserialize(&meta["parent"]).ok(),
             tracks: Vec::deserialize(&plan["tracks"]).ok().filter(|tracks: &Vec<Track>| !tracks.is_empty())?,
             chapters: Vec::deserialize(&plan["chapters"]).unwrap_or_default(),
             speed: Speed::deserialize(&plan["speed"]).ok(),
@@ -649,8 +662,8 @@ impl Answer {
 
 impl Item {
     pub fn new(named: Named, title: String, sub: Option<String>, duration: Option<f64>, youtube: Option<bool>) -> Item {
-        let (group, asked, known) = (None, None, Known::default());
-        Item { named, title, sub, duration, youtube, group, asked, called: false, paused: false, back: false, known }
+        let (parent, group, asked, known) = (None, None, None, Known::default());
+        Item { named, title, sub, duration, youtube, parent, group, asked, called: false, paused: false, back: false, known }
     }
 
     pub fn id(&self) -> &str {

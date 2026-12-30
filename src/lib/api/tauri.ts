@@ -175,6 +175,7 @@ export interface Track {
     external_id?: string | null;  // Source-specific ID
     local_src?: string | null; // Local file path for offline playback
     spoken?: boolean; // A book or an episode: no lyrics are looked for
+    show?: string; // The podcast an episode is of, as Auralis names it, where that is known
     disc_number?: number | null;
     genre?: string | null;
     metadata_json?: string | null;

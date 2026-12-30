@@ -25,7 +25,7 @@ export function wordOfBy(track: Track | null): string {
     return isBook(key) ? 'auralis.goToBook' : 'auralis.goToPodcast';
 }
 
-/** The show of each episode asked about, or the answer on its way, by the episodes' keys. */
+/** The show of each episode asked about, as its track did not say, or the answer on its way, by the episodes' keys. */
 const shows = new Map<string, Promise<string | undefined>>();
 
 function showOf(key: string): Promise<string | undefined> {
@@ -40,7 +40,7 @@ function showOf(key: string): Promise<string | undefined> {
 // Asked for as an episode starts, so that a tap on it goes there at once.
 currentTrack.subscribe((track) => {
     const key = itemOf(track);
-    if (key && !hasOwnPage(key)) void showOf(key);
+    if (key && !track?.show && !hasOwnPage(key)) void showOf(key);
 });
 
 /** Goes to who `track` is by, of whose artists `name` is one. */
@@ -49,6 +49,7 @@ export async function goToBy(name: string, track: Track | null = get(currentTrac
     const key = itemOf(track);
     if (!key) return goToArtistDetail(name);
     if (hasOwnPage(key)) return goToItem(key);
+    if (track?.show) return goToItem(track.show);
     // Without an answer its own page is as near as this gets, and says what is wrong.
     await onceKnown(showOf(key), (show) => goToItem(show ?? key));
 }

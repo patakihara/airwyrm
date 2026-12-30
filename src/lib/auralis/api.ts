@@ -74,7 +74,8 @@ export interface Speed { of: MediaRef; rate: number }
 export const keepSpeed = (speed: Speed) => invoke<void>('auralis_speed', { speed });
 
 export interface Plan {
-    meta: { title: string; sub: string | null; art: string | null; youtube?: boolean };
+    /** `parent` is the show an episode is of. An older server leaves it out. */
+    meta: { title: string; sub: string | null; art: string | null; youtube?: boolean; parent?: { ref: MediaRef } | null };
     tracks: { url: string; mime: string; duration: number; offset: number; title?: string; sub?: string }[];
     chapters: Chapter[];
     startAt: number;

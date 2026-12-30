@@ -43,6 +43,7 @@ function tracksOf(key: string, p: Plan): Track[] {
             source_type: AURALIS,
             spoken: true,
             external_id: `${key}#${i}`,
+            show: p.meta.parent ? refKey(p.meta.parent.ref) : undefined,
         } as Track;
     });
 }
@@ -182,6 +183,7 @@ export async function queueItem(it: Item, how: How): Promise<void> {
         source_type: AURALIS,
         spoken: true,
         external_id: `${key}#0`,
+        show: it.episode && refKey(it.episode.show),
     } as Track], how);
 }
 

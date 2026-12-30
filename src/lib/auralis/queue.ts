@@ -78,7 +78,7 @@ function trackOf(row: Row): Track {
         availability: { kind: 'streamable' },
     });
     // As `play.ts` names a file of a book or an episode, all of which this is.
-    return spoken ? { ...bare, spoken, external_id: `${refKey(row.ref)}#0` } : bare;
+    return spoken ? { ...bare, spoken, external_id: `${refKey(row.ref)}#0`, show: row.parent ? refKey(row.parent.ref) : undefined } : bare;
 }
 
 /** What plays. Of a book that is the whole book, whichever chapter it is in, once all of it is known. */
