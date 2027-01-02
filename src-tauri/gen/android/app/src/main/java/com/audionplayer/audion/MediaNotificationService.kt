@@ -148,6 +148,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
     private var wakeLock: PowerManager.WakeLock? = null
     private var hasAudioFocus = false
     private var pausedByFocusLoss = false
+    private var lacksFocusForNow = false
     private var isDucked = false
     private var showedAuralis = false
 
@@ -187,25 +188,14 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
             AudioManager.AUDIOFOCUS_GAIN -> {
-                AuralisPlayer.takes("unduck")
-                if (AuralisPlayer.takes("focusGained")) pausedByFocusLoss = false
-                if (isDucked) {
-                    isDucked = false
-                    evaluateJs("window.__audionAudioFocus?.('unduck', 1.0)")
-                }
-                if (pausedByFocusLoss) {
-                    pausedByFocusLoss = false
-                    if (webViewRef != null) {
-                        evaluateJs("window.__audionMediaAction?.('play')")
-                    } else {
-                        AudionLibraryBridge.resume()
-                    }
-                    lastKnownIsPlaying = true
-                }
+                lacksFocusForNow = false
+                // between the ringing and the call, or by mistake in the middle of one
+                if (!isCalled()) goOn()
             }
             AudioManager.AUDIOFOCUS_LOSS -> {
                 pausedByFocusLoss = false
                 hasAudioFocus = false
+                lacksFocusForNow = false
                 if (!AuralisPlayer.takes("focusLost") && lastKnownIsPlaying) {
                     if (webViewRef != null) {
                         evaluateJs("window.__audionMediaAction?.('pause')")
@@ -217,17 +207,11 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 abandonAppAudioFocus()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                if (!AuralisPlayer.takes("focusLost forNow") && lastKnownIsPlaying) {
-                    pausedByFocusLoss = true
-                    if (webViewRef != null) {
-                        evaluateJs("window.__audionMediaAction?.('pause')")
-                    } else {
-                        AudionLibraryBridge.pause()
-                    }
-                    lastKnownIsPlaying = false
-                }
+                lacksFocusForNow = true
+                pauseForNow()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                lacksFocusForNow = true
                 if (lastKnownIsPlaying && !isDucked && !AuralisPlayer.takes("duck")) {
                     isDucked = true
                     evaluateJs("window.__audionAudioFocus?.('duck', 0.3)")
@@ -235,6 +219,59 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
             }
         }
     }
+
+    private fun pauseForNow() {
+        if (!AuralisPlayer.takes("focusLost forNow") && lastKnownIsPlaying) {
+            pausedByFocusLoss = true
+            if (webViewRef != null) {
+                evaluateJs("window.__audionMediaAction?.('pause')")
+            } else {
+                AudionLibraryBridge.pause()
+            }
+            lastKnownIsPlaying = false
+        }
+    }
+
+    /** Plays on what [pauseForNow] paused, as loud as before. */
+    private fun goOn() {
+        AuralisPlayer.takes("unduck")
+        if (AuralisPlayer.takes("focusGained")) pausedByFocusLoss = false
+        if (isDucked) {
+            isDucked = false
+            evaluateJs("window.__audionAudioFocus?.('unduck', 1.0)")
+        }
+        if (pausedByFocusLoss) {
+            pausedByFocusLoss = false
+            if (webViewRef != null) {
+                evaluateJs("window.__audionMediaAction?.('play')")
+            } else {
+                AudionLibraryBridge.resume()
+            }
+            lastKnownIsPlaying = true
+        }
+    }
+
+    /**
+     * Android mutes what plays during a call, but gives the focus back in the middle of some. So the call itself
+     * counts too, or a podcast runs on unheard.
+     */
+    private var callListener: AudioManager.OnModeChangedListener? = null
+
+    private fun listenForCalls() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val listener = AudioManager.OnModeChangedListener { mode ->
+            when (mode) {
+                AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION -> pauseForNow()
+                AudioManager.MODE_NORMAL -> if (!lacksFocusForNow) goOn()
+            }
+        }
+        audioManager.addOnModeChangedListener(mainExecutor, listener)
+        callListener = listener
+    }
+
+    /** Whether the phone rings or is in a call. Never so where its end would not be heard of. */
+    private fun isCalled() = callListener != null && audioManager.mode in
+        listOf(AudioManager.MODE_RINGTONE, AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION)
 
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -335,6 +372,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         registerReceiver(becomingNoisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, android.os.Handler(android.os.Looper.getMainLooper()))
+        listenForCalls()
         createNotificationChannel()
         setupMediaSession()
         // exposes the session to browsing clients, required for MediaBrowserServiceCompat
@@ -1034,6 +1072,9 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         try {
             unregisterReceiver(becomingNoisyReceiver)
         } catch (_: IllegalArgumentException) {}
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            callListener?.let { audioManager.removeOnModeChangedListener(it) }
+        }
         try {
             audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
         } catch (_: Exception) {}
