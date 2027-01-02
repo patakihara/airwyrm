@@ -402,7 +402,7 @@
               <button class="row" on:click={() => toChapter(c.start)}>
                 <span class="no">{i + 1}</span>
                 <span class="name"><span class="truncate">{c.title}</span></span>
-                <span class="time">{clock(c.end - c.start)}</span>
+                <span class="time">{clock(lasts(c.end - c.start)!)}</span>
               </button>
             </li>
           {/each}
