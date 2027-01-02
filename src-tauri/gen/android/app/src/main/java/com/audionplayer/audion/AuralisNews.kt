@@ -18,8 +18,8 @@ import org.json.JSONObject
 
 /**
  * Notifications of new episodes, which src-tauri/src/auralis/news.rs finds. Android runs the app for that about once an
- * hour, at a time that suits it. The person turns them off where Android has all notifications: nothing is asked of the
- * server then. All of this but `Page` is on the main thread.
+ * hour, at a time that suits it. The person turns them off where Android has all notifications, and then the server is
+ * asked only what the queue plays next, to download it. All of this but `Page` is on the main thread.
  */
 object AuralisNews {
     private const val JOB = 7302

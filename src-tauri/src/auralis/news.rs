@@ -11,11 +11,13 @@ use serde_json::{Value, json};
 
 use super::files::{file_of, read_kept, write_private};
 use super::library::Ref;
-use super::{AURALIS, Auralis, car, outside};
+use super::{AURALIS, Auralis, car, offline, outside};
 
 const NEW: &str = "/api/feed/new";
 /// How long the covers may take, which are shown where they come in time.
 const COVERS_TAKE: Duration = Duration::from_secs(15);
+/// How long the server may take to say what the queue plays next.
+const QUEUE_TAKES: Duration = Duration::from_secs(60);
 /// For how long it is kept what was told of: longer than the server names an episode, in milliseconds.
 const KEPT_FOR: i64 = 30 * 24 * 60 * 60 * 1000;
 
@@ -114,6 +116,8 @@ pub(super) fn check(tells: bool) -> bool {
     let Some(me) = AURALIS.get() else { return false };
     tauri::async_runtime::spawn(async move {
         let found = if tells { look(me).await } else { None };
+        // The queue may have moved on elsewhere, and what was heard may be due to go.
+        let _ = tokio::time::timeout(QUEUE_TAKES, offline::ahead::look(me)).await;
         outside::tell(json!({ "type": "news", "found": found }));
     });
     true
