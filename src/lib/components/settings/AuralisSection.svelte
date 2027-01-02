@@ -4,7 +4,7 @@
   import Icon from "$lib/components/Icon.svelte";
   import { tracks as libraryTracks } from "$lib/stores/library";
   import { session, signIn, signInError, signInWanted, signOut } from "$lib/auralis/api";
-  import { downloadOnAnyNetwork, downloads, followDownloads } from "$lib/auralis/downloads";
+  import { downloadAhead, downloadOnAnyNetwork, downloads, followDownloads, letGoOfHeard } from "$lib/auralis/downloads";
   import { setLearns } from "$lib/auralis/queue";
   import SettingRow from "./SettingRow.svelte";
   import SettingToggle from "./SettingToggle.svelte";
@@ -88,6 +88,22 @@
             on:change={(e) => setLearns(e.detail)}
           />
         </SettingRow>
+        {#if $session.owns_queue}
+          <SettingRow id="setting-auralis-ahead" label={$_("auralis.ahead")} description={$_("auralis.aheadDesc")}>
+            <SettingToggle
+              checked={$downloads.ahead}
+              label={$_("auralis.toggleAhead")}
+              on:change={(e) => downloadAhead(e.detail)}
+            />
+          </SettingRow>
+          <SettingRow id="setting-auralis-let-go" label={$_("auralis.letGo")} description={$_("auralis.letGoDesc")}>
+            <SettingToggle
+              checked={$downloads.letsGo}
+              label={$_("auralis.toggleLetGo")}
+              on:change={(e) => letGoOfHeard(e.detail)}
+            />
+          </SettingRow>
+        {/if}
         {#if isAndroid}
           <SettingRow id="setting-auralis-wifi" label={$_("auralis.wifiOnly")} description={$_("auralis.wifiOnlyDesc")}>
             <SettingToggle

@@ -41,11 +41,15 @@ interface Listed {
     anyNetwork: boolean;
     /** Whether nothing is fetched until there is Wi-Fi. */
     waitsForWifi: boolean;
+    /** Whether what the spoken queue plays next is fetched by itself. */
+    ahead: boolean;
+    /** Whether a book or an episode goes a day after it was finished. */
+    letsGo: boolean;
 }
 
 interface SongDone { track: number; path: string | null; error: string | null }
 
-export const downloads = writable<Listed>({ items: [], held: false, anyNetwork: false, waitsForWifi: false });
+export const downloads = writable<Listed>({ items: [], held: false, anyNetwork: false, waitsForWifi: false, ahead: true, letsGo: true });
 
 const keyOf = (ref: MediaRef) => `${ref.source}:${ref.id}`;
 
@@ -104,6 +108,12 @@ export const holdDownloads = (on: boolean) => invoke<void>('auralis_downloads_ho
 
 /** Has things be fetched over a metered network too, or not. */
 export const downloadOnAnyNetwork = (on: boolean) => invoke<void>('auralis_downloads_any_network', { on });
+
+/** Has what the spoken queue plays next be fetched by itself, or not. */
+export const downloadAhead = (on: boolean) => invoke<void>('auralis_downloads_ahead', { on });
+
+/** Has what was heard go a day later, or stay. */
+export const letGoOfHeard = (on: boolean) => invoke<void>('auralis_downloads_let_go', { on });
 
 /** The ref of a song of Auralis's in the library, by its path. */
 export function songRef(path: string | null | undefined): MediaRef | null {

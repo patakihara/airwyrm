@@ -88,6 +88,8 @@ pub(crate) trait Listens: Server {
     }
     /// The server took what was told.
     fn has_told(&self) {}
+    /// The server answered with this queue.
+    fn has_queue(&self, _session: &super::line::Session) {}
 }
 
 #[derive(Default, Serialize)]

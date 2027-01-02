@@ -359,6 +359,10 @@ impl Listens for Auralis {
     fn has_told(&self) {
         self.shelf.has_told(self);
     }
+
+    fn has_queue(&self, session: &line::Session) {
+        self.shelf.hears_of(session);
+    }
 }
 
 /// Whose session the server answered with. None when it has no word of that, as one of an older version.
@@ -522,6 +526,7 @@ pub fn start(dir: PathBuf, db: Database) {
     tauri::async_runtime::spawn(plays::keep(me, told, dir.clone()));
     tauri::async_runtime::spawn(offline::run(me));
     tauri::async_runtime::spawn(offline::refresh(me));
+    tauri::async_runtime::spawn(offline::ahead::run(me));
     let (player, talk) = shell::new(outside::Here::new(me), dir, way);
     std::thread::spawn(move || player.run());
     tauri::async_runtime::spawn(talk.run(me));

@@ -5,7 +5,11 @@
 //! files as they are, its chapters, its cover, what to pass over, and where the person is in it. A song goes to the
 //! folder downloads always went to, with its tags, and the library knows it from then on, so nothing of it stays here.
 //!
+//! What the spoken queue plays next is kept without being asked for, and what was heard goes again (`ahead.rs`).
+//!
 //! Each person has a list of their own, which stays when they sign out. Who is signed in sees and plays only theirs.
+
+pub(super) mod ahead;
 
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -165,6 +169,15 @@ struct Item {
     has_cover: bool,
     #[serde(default)]
     song: Option<Tagged>,
+    /// Whether nobody asked for it: the queue was to play it.
+    #[serde(default)]
+    auto: bool,
+    /// When the person finished it, until they are in it again.
+    #[serde(default)]
+    finished_at: Option<i64>,
+    /// Since when the queue no longer comes to it, of one nobody asked for.
+    #[serde(default)]
+    left_at: Option<i64>,
 }
 
 /// A file of an item, or what there is of it.
@@ -187,6 +200,14 @@ struct List {
     held: bool,
     /// Whether that is done over a metered network too.
     any_network: bool,
+    /// Whether what the queue plays next waits to be asked for.
+    no_ahead: bool,
+    /// Whether what was heard stays.
+    keeps_heard: bool,
+    /// What the spoken queue plays now and next, as far as the server last said.
+    ahead: Vec<Media>,
+    /// Those of them that the person took off this device.
+    spurned: Vec<Media>,
     person: Option<String>,
     /// What is being fetched, and how many bytes there are of its current file.
     loading: Option<(Media, u64)>,
@@ -240,6 +261,10 @@ pub struct Listed {
     any_network: bool,
     /// Whether nothing is fetched before there is another network than now.
     waits_for_wifi: bool,
+    /// Whether what the queue plays next is fetched by itself.
+    ahead: bool,
+    /// Whether what was heard goes a day later.
+    lets_go: bool,
 }
 
 /// Why an item is left.
@@ -264,6 +289,10 @@ pub(super) struct Shelf {
     list: Mutex<List>,
     wake: Notify,
     online: Notify,
+    /// The queue may have another thing next, or what goes may be due.
+    turns: Notify,
+    /// What was in the spoken queue when the server was last heard of it.
+    queued: Mutex<Vec<String>>,
     told: Mutex<Option<Instant>>,
     /// What Android was last told.
     said: Mutex<Value>,
@@ -337,6 +366,32 @@ impl List {
 }
 
 impl Item {
+    fn of(wish: Wish, auto: bool) -> Item {
+        let Wish { media, title, sub, art, kind, song } = wish;
+        Item {
+            files: if song.is_some() { vec![Part::default()] } else { vec![] },
+            folder: uuid::Uuid::new_v4().to_string(),
+            added_at: shell::now(),
+            step: Step::Waiting,
+            error: None,
+            whole: None,
+            skips: vec![],
+            place: None,
+            apart: None,
+            also: None,
+            kind,
+            has_cover: false,
+            media,
+            title,
+            sub,
+            art,
+            song,
+            auto,
+            finished_at: None,
+            left_at: None,
+        }
+    }
+
     fn is_done(&self) -> bool {
         self.step == Step::Done
     }
@@ -366,8 +421,27 @@ impl Item {
         let is_newer = self.place.is_none_or(|old| place.taken_at > old.taken_at);
         if is_newer {
             self.place = Some(place);
+            let length = self.whole.as_ref().map_or(f64::MAX, Whole::length);
+            if place.ms as f64 / 1000.0 >= length - OVER {
+                self.finished_at = Some(place.taken_at);
+            } else if place.ms > 0 {
+                self.finished_at = None;
+            }
         }
         is_newer
+    }
+
+    /// Takes in where the server has the person in it, and since when it has it finished.
+    fn is_told(&mut self, answer: &Value) -> bool {
+        let Ok(place) = Position::deserialize(&answer["place"]) else { return false };
+        let is_known = self.place.is_some_and(|old| old.taken_at > place.taken_at);
+        let moved = self.is_at(place);
+        let finished = answer["finishedAt"].as_i64();
+        if is_known || finished == self.finished_at {
+            return moved;
+        }
+        self.finished_at = finished;
+        true
     }
 
     /// How much of it was heard, from 0 to 1.
@@ -416,6 +490,8 @@ impl Shelf {
             list: Mutex::default(),
             wake: Notify::new(),
             online: Notify::new(),
+            turns: Notify::new(),
+            queued: Mutex::default(),
             told: Mutex::default(),
             said: Mutex::default(),
         }
@@ -448,7 +524,10 @@ impl Shelf {
         let Some(person) = &list.person else { return };
         let items = list.items.iter().filter_map(|item| serde_json::to_value(item).ok());
         let items: Vec<Value> = items.chain(list.odd.iter().cloned()).collect();
-        let kept = json!({ "items": items, "held": list.held, "any_network": list.any_network });
+        let kept = json!({
+            "items": items, "held": list.held, "any_network": list.any_network, "no_ahead": list.no_ahead,
+            "keeps_heard": list.keeps_heard, "ahead": list.ahead, "spurned": list.spurned,
+        });
         let saved = std::fs::create_dir_all(&self.dir)
             .and_then(|()| write_private(&file_of(&self.dir, "downloads", person), &kept));
         if let Err(e) = saved {
@@ -476,6 +555,9 @@ impl Shelf {
         }
         let mut list =
             List { held: kept["held"] == true, any_network: kept["any_network"] == true, ..List::default() };
+        (list.no_ahead, list.keeps_heard) = (kept["no_ahead"] == true, kept["keeps_heard"] == true);
+        let medias = |name: &str| Vec::deserialize(&kept[name]).unwrap_or_default();
+        (list.ahead, list.spurned) = (medias("ahead"), medias("spurned"));
         for one in kept["items"].as_array().into_iter().flatten() {
             match Item::deserialize(one) {
                 Ok(item) => list.items.push(item),
@@ -563,6 +645,8 @@ impl Shelf {
                 held: list.held,
                 any_network: list.any_network,
                 waits_for_wifi: list.waits_for_wifi(),
+                ahead: !list.no_ahead,
+                lets_go: !list.keeps_heard,
             }
         });
         listed.unwrap_or_default()
@@ -641,8 +725,12 @@ impl Shelf {
             Noted::Skips(skips) => std::mem::replace(&mut item.skips, skips.to_vec()) != skips,
             Noted::Place(at) => {
                 let length = item.whole.as_ref().map_or(f64::MAX, Whole::length);
-                let at = if at >= length - OVER { 0.0 } else { at };
+                let is_over = at >= length - OVER;
+                let at = if is_over { 0.0 } else { at };
                 let place = Position { ms: (at * 1000.0).round() as u64, taken_at: shell::now() };
+                if is_over {
+                    item.finished_at = Some(place.taken_at);
+                }
                 if let Some(apart) = &mut item.apart {
                     apart.here = place;
                 }
@@ -728,34 +816,17 @@ impl Shelf {
     fn add(&self, me: &Auralis, wishes: Vec<Wish>) -> Result<(), String> {
         let added = self.with(me, |list, _| {
             for wish in wishes {
-                let Wish { media, title, sub, art, kind, song } = wish;
-                if let Some(item) = list.items.iter_mut().find(|item| item.media == media) {
+                list.spurned.retain(|media| *media != wish.media);
+                if let Some(item) = list.items.iter_mut().find(|item| item.media == wish.media) {
+                    item.auto = false;
                     list.rests.remove(&item.folder);
                     if item.step == Step::Failed {
                         (item.step, item.error) = (Step::Waiting, None);
                     }
-                    item.song = song.or(item.song.take());
+                    item.song = wish.song.or(item.song.take());
                     continue;
                 }
-                list.items.push(Item {
-                    files: if song.is_some() { vec![Part::default()] } else { vec![] },
-                    folder: uuid::Uuid::new_v4().to_string(),
-                    added_at: shell::now(),
-                    step: Step::Waiting,
-                    error: None,
-                    whole: None,
-                    skips: vec![],
-                    place: None,
-                    apart: None,
-                    also: None,
-                    kind,
-                    has_cover: false,
-                    media,
-                    title,
-                    sub,
-                    art,
-                    song,
-                });
+                list.items.push(Item::of(wish, false));
             }
             self.save(list);
         });
@@ -767,6 +838,11 @@ impl Shelf {
 
     /// Takes `gone` off this device, as a person asks. A page that waits for a song of them waits no longer.
     fn remove(&self, me: &Auralis, gone: &[Media]) {
+        // First, or the queue would have it back.
+        let _ = self.with(me, |list, _| {
+            let List { ahead, spurned, .. } = list;
+            spurned.extend(ahead.iter().filter(|media| gone.contains(media)).cloned());
+        });
         let songs = self.take_off(me, |item| gone.contains(&item.media));
         me.gives_up_songs(songs, "The download was removed");
     }
@@ -835,11 +911,13 @@ impl Shelf {
         self.list.lock().unwrap().rests.clear();
         self.wake.notify_one();
         self.online.notify_one();
+        self.turns.notify_one();
     }
 
     /// Someone signed in or out.
     pub(super) fn looks_again(&self, me: &Auralis) {
         self.wake.notify_one();
+        self.turns.notify_one();
         self.tell(me, true);
     }
 
@@ -854,7 +932,8 @@ impl Shelf {
             let now = Instant::now();
             let until = |item: &Item| list.rests.get(&item.folder).map(|(_, until)| *until).filter(|until| *until > now);
             let waiting = || list.items.iter().filter(|item| item.step == Step::Waiting);
-            match waiting().find(|item| until(item).is_none()) {
+            // What somebody asked for comes first.
+            match waiting().filter(|item| until(item).is_none()).min_by_key(|item| item.auto) {
                 Some(item) => Ok(item.clone()),
                 None => Err(waiting().filter_map(until).min().map(|until| until - now)),
             }
@@ -900,7 +979,6 @@ impl Shelf {
     async fn describe(&self, me: &Auralis, item: Item, folder: &Path) -> Result<Item, Stop> {
         let answer = ask(me, &item.media).await?;
         let Some((named, whole)) = read(&answer) else { return Err(Stop::Later("Auralis sent an odd answer".into())) };
-        let place = Position::deserialize(&answer["place"]).ok();
         let skips = if whole.youtube == Some(true) { skips_of(me, &named).await } else { vec![] };
         let has_cover = item.has_cover || match whole.art.as_deref() {
             Some(art) => save_cover(me, art, &folder.join("cover")).await,
@@ -924,9 +1002,7 @@ impl Shelf {
             if !skips.is_empty() {
                 item.skips = skips;
             }
-            if let Some(place) = place {
-                item.is_at(place);
-            }
+            item.is_told(&answer);
             described = Some(item.clone());
             true
         });
@@ -1233,7 +1309,6 @@ pub(super) async fn refresh(me: &'static Auralis) {
                 Err(_) => break,
             };
             let Some((named, whole)) = read(&answer) else { continue };
-            let place = Position::deserialize(&answer["place"]).ok();
             let skips = if whole.youtube == Some(true) { skips_of(me, &named).await } else { vec![] };
             me.shelf.change(me, &folder, |item| {
                 let mut changed = item.media != named;
@@ -1241,7 +1316,7 @@ pub(super) async fn refresh(me: &'static Auralis) {
                     item.rename(named);
                 }
                 changed |= item.renew(whole);
-                changed |= place.is_some_and(|place| item.is_at(place));
+                changed |= item.is_told(&answer);
                 if !skips.is_empty() && item.skips != skips {
                     item.skips = skips;
                     changed = true;
@@ -1385,5 +1460,21 @@ pub fn auralis_downloads_hold(on: bool) -> Result<(), String> {
 pub fn auralis_downloads_any_network(on: bool) -> Result<(), String> {
     let me = auralis()?;
     me.shelf.use_any_network(me, on);
+    Ok(())
+}
+
+/// Has what the queue plays next be fetched by itself, or not.
+#[tauri::command]
+pub fn auralis_downloads_ahead(on: bool) -> Result<(), String> {
+    let me = auralis()?;
+    me.shelf.keeps_ahead(me, on);
+    Ok(())
+}
+
+/// Has what was heard go a day later, or stay.
+#[tauri::command]
+pub fn auralis_downloads_let_go(on: bool) -> Result<(), String> {
+    let me = auralis()?;
+    me.shelf.drops_heard(me, on);
     Ok(())
 }

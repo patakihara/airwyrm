@@ -1041,6 +1041,7 @@ impl Talk {
             if !dropped.is_empty() {
                 let _ = self.say.send(Message::Answered { visit, event: Event::Dropped(dropped) });
             }
+            answer.session.iter().for_each(|session| server.has_queue(session));
             self.answer(visit, &log, answer.session, asked);
         }
     }
@@ -1137,7 +1138,9 @@ impl Talk {
         if person != log::locked(&log).person() {
             return self.is_other(visit, person.into());
         }
-        self.answer(visit, &log, Session::deserialize(&body).ok(), asked);
+        let session = Session::deserialize(&body).ok();
+        session.iter().for_each(|session| server.has_queue(session));
+        self.answer(visit, &log, session, asked);
     }
 
     fn answer(&mut self, visit: u64, log: &Mutex<Log>, session: Option<Session>, asked: u64) {
