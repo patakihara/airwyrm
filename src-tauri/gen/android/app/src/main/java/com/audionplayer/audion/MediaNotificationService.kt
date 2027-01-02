@@ -700,6 +700,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() {
                     if (AuralisPlayer.takes("play")) return
+                    pausedByFocusLoss = false
                     if (webViewRef != null) {
                         evaluateJs("window.__audionMediaAction?.('play')")
                     } else {
@@ -709,6 +710,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 }
                 override fun onPause() {
                     if (AuralisPlayer.takes("pause")) return
+                    pausedByFocusLoss = false
                     if (webViewRef != null) {
                         evaluateJs("window.__audionMediaAction?.('pause')")
                     } else {
