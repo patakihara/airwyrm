@@ -133,6 +133,8 @@ pub(crate) struct Auralis {
     saved: Mutex<Saved>,
     /// When the server was asked what it can do. None when it is to be asked once it is there.
     health: Mutex<Option<Instant>>,
+    /// What the person has passed over, as the server last said it.
+    skips: Mutex<Option<Value>>,
     api: Client,
     media: Client,
     tracker: Mutex<Tracker>,
@@ -301,6 +303,13 @@ impl Auralis {
         let autoplays = if path == SETTINGS { autoplays_in(answer) } else { None };
         if autoplays.is_some() && self.saved().autoplays != autoplays {
             self.update(|s| s.autoplays = autoplays);
+        }
+        if path == SETTINGS {
+            let skips = answer.get("skips").cloned();
+            let before = std::mem::replace(&mut *self.skips.lock().unwrap(), skips.clone());
+            if before.is_some() && before != skips {
+                self.tell_queue(Message::SkipsChosen);
+            }
         }
         if path == HEALTH {
             let can = answer["episodeRadio"] == true;
@@ -510,6 +519,7 @@ pub fn start(dir: PathBuf, db: Database) {
         file,
         saved: Mutex::new(saved),
         health: Mutex::default(),
+        skips: Mutex::default(),
         api: client().timeout(Duration::from_secs(40)).build().expect("an HTTP client"),
         media: client().read_timeout(Duration::from_secs(60)).build().expect("an HTTP client"),
         tracker: Mutex::new(Tracker::default()),

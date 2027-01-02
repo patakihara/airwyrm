@@ -123,6 +123,8 @@ pub enum Message {
     Reached,
     /// The server's session changed by something else asked of it.
     Changed,
+    /// The person chose anew what to pass over.
+    SkipsChosen,
     /// The server does not answer, also not to who is there.
     Unreached,
     /// Something else was shown outside the page.
@@ -173,6 +175,8 @@ enum Word {
     Plan(Media),
     /// Read the session after this long, in the place of a read still to come.
     Read { after: Duration },
+    /// Ask again what to pass over in the episode that was planned last.
+    SkipsChosen,
     /// The server may be reached again.
     Online,
     /// It was, by something else.
@@ -248,6 +252,12 @@ struct Skipping {
     tries: u32,
 }
 
+impl Skipping {
+    fn new(media: Media) -> Self {
+        Self { media, at: Some(Instant::now()), tries: 0 }
+    }
+}
+
 /// The task that speaks with the server, before it runs.
 pub struct Talk {
     words: mpsc::UnboundedReceiver<Word>,
@@ -257,6 +267,8 @@ pub struct Talk {
     reads: bool,
     finds: bool,
     plan: Option<Media>,
+    /// The episode last asked for that.
+    spoken: Option<Media>,
     skips: Option<Skipping>,
     read: Option<Instant>,
     /// The server is left alone until then.
@@ -321,6 +333,7 @@ pub fn new<O: Outside>(
         reads: false,
         finds: false,
         plan: None,
+        spoken: None,
         skips: None,
         read: None,
         rests: None,
@@ -411,6 +424,7 @@ impl<O: Outside> Shell<O> {
             }
             Message::Unreached => self.unreached(),
             Message::Changed => self.tell(Word::Read { after: Duration::ZERO }),
+            Message::SkipsChosen => self.tell(Word::SkipsChosen),
             Message::ShowAgain => self.board.forget(),
             Message::OutOfSight(on) => self.is_unseen = on,
             Message::Engine(event) => {
@@ -944,7 +958,8 @@ impl Talk {
                 self.finds = true;
             }
             Word::Logged => {}
-            Word::Plan(media) => (self.plan, self.skips) = (Some(media), None),
+            Word::Plan(media) => (self.plan, self.spoken, self.skips) = (Some(media), None, None),
+            Word::SkipsChosen => self.skips = self.spoken.clone().map(Skipping::new),
             Word::Read { after } => self.read = Some(Instant::now() + after),
             Word::Online => self.tries_anew(),
             Word::Reached if self.rests.is_some() => self.tries_anew(),
@@ -964,7 +979,7 @@ impl Talk {
     }
 
     fn close(&mut self) {
-        (self.to, self.finds, self.plan, self.skips, self.read) = (None, false, None, None, None);
+        (self.to, self.finds, self.plan, self.spoken, self.skips, self.read) = (None, false, None, None, None, None);
         self.answered();
     }
 
@@ -1052,8 +1067,9 @@ impl Talk {
         let asked = server.ask(Method::POST, "/api/play", Some(json!({ "ref": media })));
         let plan = match self.patiently(asked).await {
             Ok((200, plan)) => {
-                self.skips = (plan["meta"]["youtube"] == true || plan["meta"]["kind"] == "episode")
-                    .then(|| Skipping { media: media.clone(), at: Some(Instant::now()), tries: 0 });
+                let has_parts = plan["meta"]["youtube"] == true || plan["meta"]["kind"] == "episode";
+                self.spoken = has_parts.then(|| media.clone());
+                self.skips = self.spoken.clone().map(Skipping::new);
                 Whole::read(media.clone(), &plan).map_or(Planned::Refused, |whole| Planned::Whole(Box::new(whole)))
             }
             Ok((400 | 403 | 404 | 422, body)) if body["error"].is_string() => Planned::Refused,
@@ -2431,6 +2447,25 @@ mod tests {
         bench.asks(&server);
         server.asked();
         (bench, server)
+    }
+
+    #[test]
+    fn what_to_pass_over_is_asked_again_once_the_person_chose_anew() {
+        let folder = Folder::new();
+        let (mut bench, mut server) = planned_tale(&folder);
+        server.skips = Some((200, json!({ "skips": [] })));
+        bench.asks(&server);
+        bench.hears_the_server();
+        server.asked();
+        bench.asks(&server);
+        assert_eq!(server.asked(), [""; 0]);
+        server.skips = Some((200, json!({ "skips": [{ "kind": "sponsor", "start": 40, "end": 55 }] })));
+        bench.shell.hear(Message::SkipsChosen);
+        bench.asks(&server);
+        assert_eq!(server.asked(), [format!("GET /api/skips/{}", listed("tale").media.key())]);
+        bench.hears_the_server();
+        bench.app.done();
+        assert_eq!(bench.hears("tale@0", 41.0), ["seek(55.0)"]);
     }
 
     #[test]
