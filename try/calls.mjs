@@ -41,12 +41,27 @@ await scene('silent', 'an answered call with the ringer off', async () => {
   dial('cancel'); await sounds('after the call');
   adb('shell', 'cmd', 'audio', 'set-ringer-mode', 'NORMAL');
 });
-await scene('back', 'the sound given back in the middle of a call', async () => {
-  dial('call'); await wait(2500); dial('accept'); await wait(2000);
-  // Play by hand takes the focus from the call, as a stray gain would.
-  key('play'); await wait(2500); log('played by hand', phone(), mode());
-  key('pause'); await wait(1500); await through('paused by hand');
-  dial('cancel'); await wait(4000);
+const app = async (steps) => { adb('shell', 'am', 'start', '-n', 'test.call/.Call', '--es', 'do', steps); await wait(1500); };
+/** What the phone says it is in, and whom by. */
+const modes = () => adb('shell', 'dumpsys', 'audio').split('\n').filter((l) => /\bmode\b.*(NORMAL|CALL|COMMUNICATION|RING)/i.test(l)).slice(0, 6).map((l) => l.trim());
+await scene('app', 'a call in an app that gives the sound back at once', async () => {
+  log(adb('install', '-g', 'try/call.apk').trim());
+  await app('focus,mode'); log('mode', modes());
+  await through('the call begins');
+  await app('unfocus'); log('mode', modes());
+  await through('the sound is given back in the call');
+  await app('end'); await sounds('after the call');
+});
+await scene('no focus', 'a call in an app that never asks for the sound', async () => {
+  await app('mode'); await through('in the call');
+  await app('end'); await sounds('after the call');
+});
+await scene('hand', 'played and paused by hand during an app call', async () => {
+  await app('focus,mode');
+  key('play'); await sounds('played by hand');
+  key('pause'); await wait(1500);
+  await app('unfocus'); await through('paused by hand');
+  await app('end'); await wait(4000);
   result('what was paused by hand stays so after the call', phone().state !== 'PLAYING', phone());
   key('play'); await sounds('played again');
 });

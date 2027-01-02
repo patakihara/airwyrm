@@ -112,6 +112,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/try/mkqueue.py"
           ); done
           try/serve.sh "$(ls -d auralis* | tail -1)"
+      - run: try/call/build.sh
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
