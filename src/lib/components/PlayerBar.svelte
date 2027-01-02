@@ -43,7 +43,8 @@
         activeInspectorTab,
         toggleInspectorTab,
     } from "$lib/stores/inspector";
-    import { formatDuration, getAlbum, getIsLinux } from "$lib/api/tauri";
+    import { getAlbum, getIsLinux } from "$lib/api/tauri";
+    import { shownTime } from "$lib/auralis/speeds";
     import { resolveTrackCover } from "$lib/stores/library";
     import { customArtworks } from "$lib/stores/customArtwork";
     import { uiSlotManager } from "$lib/plugins/ui-slots";
@@ -647,10 +648,10 @@
                         </div>
                     </div>
                     <span class="time live-time"
-                        >{formatDuration($currentTime)}</span
+                        >{$shownTime($currentTime)}</span
                     >
                 {:else}
-                    <span class="time">{formatDuration(displayCurrentTime)}</span>
+                    <span class="time">{$shownTime(displayCurrentTime)}</span>
                     <div
                         class="progress-bar"
                         class:seeking={isSeeking}
@@ -674,7 +675,7 @@
                                 class="scrubber-tooltip"
                                 style="left: clamp(36px, {displayHoverRatio * 100}%, calc(100% - 36px));"
                             >
-                                {formatDuration(hoverTime)}
+                                {$shownTime(hoverTime)}
                             </div>
                         {/if}
                         <div class="progress-track" class:loading={$isTrackLoading}>
@@ -704,7 +705,7 @@
                             style="left: {displayProgress * 100}%"
                         ></div>
                     </div>
-                    <span class="time">{formatDuration($duration)}</span>
+                    <span class="time">{$shownTime($duration)}</span>
                 {/if}
             </div>
 

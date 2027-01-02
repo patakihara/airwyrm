@@ -25,7 +25,7 @@
   } from "$lib/stores/player";
   import Icon from "$lib/components/Icon.svelte";
   import SpeedButton from "$lib/components/SpeedButton.svelte";
-  import { formatDuration } from "$lib/api/tauri";
+  import { shownTime } from "$lib/auralis/speeds";
   import { appSettings } from "$lib/stores/settings";
 
   let isSeeking = false;
@@ -184,7 +184,7 @@
           class="scrubber-tooltip"
           style="left: clamp(28px, {displayHoverRatio * 100}%, calc(100% - 28px));"
         >
-          {formatDuration(hoverTime)}
+          {$shownTime(hoverTime)}
         </div>
       {/if}
       <div class="progress-track" class:loading={$isTrackLoading}>
@@ -215,8 +215,8 @@
       ></div>
     </div>
     <div class="time-row">
-      <span>{formatDuration(displayCurrentTime)}</span>
-      <span>{formatDuration($duration)}</span>
+      <span>{$shownTime(displayCurrentTime)}</span>
+      <span>{$shownTime($duration)}</span>
     </div>
   </div>
 

@@ -41,7 +41,7 @@
     } from "$lib/stores/player";
     import { albums, resolveTrackCover } from "$lib/stores/library";
     import { customArtworks } from "$lib/stores/customArtwork";
-    import { formatDuration } from "$lib/api/tauri";
+    import { shownLength } from "$lib/auralis/speeds";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import { goToBy } from "$lib/auralis/by";
     import { onMount, onDestroy } from "svelte";
@@ -587,7 +587,7 @@
                                 />
                             </div>
                             <span class="track-duration"
-                                >{formatDuration($currentTrack.duration)}</span
+                                >{$shownLength($currentTrack)}</span
                             >
                         </div>
                     </div>
@@ -690,7 +690,7 @@
                                             </div>
                                         </button>
                                         <span class="track-duration"
-                                            >{formatDuration(item.track.duration)}</span
+                                            >{$shownLength(item.track)}</span
                                         >
                                         <button
                                             class="remove-btn"
@@ -786,7 +786,7 @@
                                             </div>
                                         </button>
                                         <span class="track-duration"
-                                            >{formatDuration(item.track.duration)}</span
+                                            >{$shownLength(item.track)}</span
                                         >
                                     </div>
                                 {/each}

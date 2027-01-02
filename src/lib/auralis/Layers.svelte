@@ -6,7 +6,7 @@
   import { onDestroy, tick } from 'svelte';
   import { _ } from 'svelte-i18n';
   import { longpress } from '$lib/actions/longpress';
-  import { formatDuration, type Track } from '$lib/api/tauri';
+  import type { Track } from '$lib/api/tauri';
   import ArtistLinks from '$lib/components/ArtistLinks.svelte';
   import Icon from '$lib/components/Icon.svelte';
   import { playFromQueue, queue, removeFromQueue } from '$lib/stores/player';
@@ -18,6 +18,7 @@
   import { snapshot } from './owner';
   import { tap } from './player';
   import { resumable } from './resume';
+  import { shownLength } from './speeds';
   import { itemMenu } from './spoken';
 
   /** A song's cover, its menu, and where its artist leads, as the queue around this has them. */
@@ -207,7 +208,7 @@
                   {/if}
                 </span>
               </div>
-              {#if track.duration}<span class="length">{formatDuration(track.duration)}</span>{/if}
+              {#if track.duration}<span class="length">{$shownLength(track)}</span>{/if}
               <button
                 type="button"
                 class="remove"

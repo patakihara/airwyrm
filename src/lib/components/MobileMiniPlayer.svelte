@@ -38,7 +38,8 @@
   import { likedTrackIds, toggleLike } from "$lib/stores/liked";
   import { openFullScreen } from "$lib/stores/ui";
   import { isWideMobile, isTV } from "$lib/stores/mobile";
-  import { formatDuration, getAlbum } from "$lib/api/tauri";
+  import { getAlbum } from "$lib/api/tauri";
+  import { shownTime } from "$lib/auralis/speeds";
   import { resolveTrackCover } from "$lib/stores/library";
   import { customArtworks } from "$lib/stores/customArtwork";
   import Icon from "$lib/components/Icon.svelte";
@@ -798,9 +799,9 @@
             <div class="wide-slider-track">
               <div class="wide-slider-fill live"></div>
             </div>
-            <span class="wide-time">{formatDuration($currentTime)}</span>
+            <span class="wide-time">{$shownTime($currentTime)}</span>
           {:else}
-            <span class="wide-time">{formatDuration(displayCurrentTime)}</span>
+            <span class="wide-time">{$shownTime(displayCurrentTime)}</span>
             <div
               class="wide-slider wide-seek-bar"
               class:dragging={isSeeking}
@@ -830,7 +831,7 @@
                 style="left: {displayProgress * 100}%"
               ></div>
             </div>
-            <span class="wide-time">{formatDuration($duration)}</span>
+            <span class="wide-time">{$shownTime($duration)}</span>
           {/if}
         </div>
 

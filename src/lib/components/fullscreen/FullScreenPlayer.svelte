@@ -54,7 +54,8 @@
     type LineSyncState,
   } from "$lib/stores/lyrics";
   import { LYRICS_SOURCES } from "$lib/lyrics";
-  import { formatDuration, getIsLinux } from "$lib/api/tauri";
+  import { getIsLinux } from "$lib/api/tauri";
+  import { shownTime } from "$lib/auralis/speeds";
   import { resolveTrackCover } from "$lib/stores/library";
   import { customArtworks } from "$lib/stores/customArtwork";
   import { onMount, onDestroy, tick } from "svelte";
@@ -794,7 +795,7 @@
             </div>
           {/if}
           <div class="progress-bar-container">
-            <span class="time">{formatDuration(displayCurrentTime)}</span>
+            <span class="time">{$shownTime(displayCurrentTime)}</span>
             <div
               class="progress-bar hairline-scrubber"
               class:active-seeking={isSeeking}
@@ -831,7 +832,7 @@
                 style="left: {displayProgress * 100}%"
               ></div>
             </div>
-            <span class="time">{formatDuration($duration)}</span>
+            <span class="time">{$shownTime($duration)}</span>
           </div>
 
           <div class="buttons">

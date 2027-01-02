@@ -15,6 +15,7 @@
   import { opening, snapshot } from './owner';
   import { playingKey } from './play';
   import { itemMenu } from './spoken';
+  import { askSpeeds, takes } from './speeds';
   import ItemRow from './ItemRow.svelte';
   import MixCover from './MixCover.svelte';
 
@@ -26,6 +27,7 @@
   /** Reads the mix `wanted`. What is shown stays when that fails. */
   async function load(wanted: string) {
     error = '';
+    void askSpeeds();
     if (mix && mix.id !== wanted) mix = null;
     try {
       const answer = await listOf(wanted);
@@ -59,15 +61,16 @@
   const isOn = (it: MixItem, here: boolean, now: string | null) =>
     here && now !== null && [refKey(it.ref), it.next && refKey(it.next.ref)].includes(now);
 
-  function rowWords(it: MixItem, now: boolean): string {
+  $: rowWords = (it: MixItem, now: boolean): string => {
     if (it.kind === 'episode') {
-      const left = it.duration && it.progress ? $_('auralis.left', { values: { time: length(it.duration * (1 - it.progress)) } }) : length(it.duration);
+      const time = length($takes(it.duration && it.duration * (1 - (it.progress ?? 0)), it.parent?.ref));
+      const left = it.duration && it.progress ? $_('auralis.left', { values: { time } }) : time;
       return [it.sub, day(it.publishedAt), left].filter(Boolean).join(' • ');
     }
     if (it.next && now) return it.next.title;
     if (it.next) return $_('auralis.mix.next', { values: { title: it.next.title } });
     return isLeft(it) ? (it.sub ?? '') : $_('auralis.mix.nothingLeft');
-  }
+  };
 
   function rowMenu(it: MixItem): ContextMenuItem[] {
     const [, ...rest] = itemMenu({ ...it, marks: null }, $_);

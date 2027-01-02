@@ -25,6 +25,7 @@
   import EpisodeBar from './EpisodeBar.svelte';
   import EpisodeTools from './EpisodeTools.svelte';
   import { choiceOf, underWay, wasPlayed } from './episodes';
+  import { askSpeeds, episodeRate, takes } from './speeds';
   import { addToast } from '$lib/stores/toast';
 
   export let key: string;
@@ -87,6 +88,7 @@
   /** Reads the item `wanted`. Read `again`, what is shown stays when that fails, so the caller hears of it. */
   async function load(wanted: string, again = false) {
     error = '';
+    void askSpeeds();
     if (it && refKey(it.ref) !== wanted) it = null;
     try {
       const answer = await item(wanted);
@@ -117,13 +119,17 @@
   $: running = here && $isPlaying;
   $: chapter = here && it ? chapterAt(it.chapters, $itemTime) : -1;
   $: left = it?.duration && it.progress ? it.duration * (1 - it.progress) : 0;
+  /** The podcast whose speed the times go by. A book has none. */
+  $: of = it && (show ? it.ref : it.episode?.show);
+  // What plays knows its own, as one from the feed of a podcast not followed does.
+  $: lasts = (seconds: number | null) => (here && !show ? seconds && seconds / $episodeRate : $takes(seconds, of));
   $: about = outside ? (page?.description ?? '') : words(it?.episode?.description);
   $: kindName = it ? $_({ book: 'auralis.audiobook', show: 'auralis.podcast', episode: 'auralis.episode', album: 'album.type' }[it.kind]) : '';
   $: facts = !it ? [] : [it.youtube ? 'YouTube' : '', ...(
     outside ? [found?.episodes ? $_('auralis.episodeCount', { values: { count: found.episodes } }) : ''] : show
       ? [$_('auralis.episodeCount', { values: { count: it.episodes.length } })]
-      : [day(it.episode?.publishedAt ?? null), length(it.duration),
-         here && it.duration ? `${clock($itemTime)} / ${clock(it.duration)}` : left && it.progress! < 1 ? $_('auralis.left', { values: { time: length(left) } }) : '']
+      : [day(it.episode?.publishedAt ?? null), length(lasts(it.duration)),
+         here && it.duration ? `${clock(lasts($itemTime)!)} / ${clock(lasts(it.duration)!)}` : left && it.progress! < 1 ? $_('auralis.left', { values: { time: length(lasts(left)) } }) : '']
   )].filter(Boolean);
   $: playWord = running ? $_('common.pause') : !show && it?.progress && it.progress < 1 ? $_('common.resume') : $_('common.play');
 
@@ -323,7 +329,7 @@
                 <span class="no"><Icon name="clock" size={18} /></span>
                 <span class="name">
                   <span class="truncate">{listen.title ?? it.title}</span>
-                  <small>{$_('auralis.listenAt', { values: { time: clock(listen.position), day: day(listen.heardAt) } })}</small>
+                  <small>{$_('auralis.listenAt', { values: { time: clock(lasts(listen.position)!), day: day(listen.heardAt) } })}</small>
                 </span>
               </button>
             </li>
@@ -364,8 +370,8 @@
                   <small>
                     {#if wasPlayed(e)}<span class="check" role="img" aria-label={$_('auralis.played')}><Icon name="check-circle" size={14} /></span>{/if}
                     <span class="truncate">
-                      {[day(e.publishedAt), length(e.duration),
-                        !now && underWay(e) && e.duration ? $_('auralis.left', { values: { time: length(e.duration * (1 - underWay(e)!)) } }) : '']
+                      {[day(e.publishedAt), length(lasts(e.duration)),
+                        !now && underWay(e) && e.duration ? $_('auralis.left', { values: { time: length(lasts(e.duration * (1 - underWay(e)!))) } }) : '']
                         .filter(Boolean).join(' • ')}
                     </span>
                   </small>

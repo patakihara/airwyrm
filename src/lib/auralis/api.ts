@@ -70,6 +70,9 @@ export interface Item extends Card {
 /** How fast the person plays a book, or the episodes of a show, on every device. */
 export interface Speed { of: MediaRef; rate: number }
 
+/** Every speed the person chose. */
+export const readSpeeds = async () => (await read<{ speeds: Speed[] }>('/api/speeds')).speeds;
+
 /** Keeps that, and sends it once Auralis can be reached. */
 export const keepSpeed = (speed: Speed) => invoke<void>('auralis_speed', { speed });
 
@@ -423,6 +426,8 @@ export interface MixItem {
     kind: 'book' | 'show' | 'episode';
     title: string;
     sub: string | null;
+    /** The podcast an episode is of. */
+    parent?: { ref: MediaRef } | null;
     art: string | null;
     publishedAt: number | null;
     duration: number | null;

@@ -22,7 +22,8 @@
         volume,
         setVolume,
     } from "$lib/stores/player";
-    import { getAlbum, formatDuration, isTauri } from "$lib/api/tauri";
+    import { getAlbum, isTauri } from "$lib/api/tauri";
+    import { shownTime } from "$lib/auralis/speeds";
     import { resolveTrackCover } from "$lib/stores/library";
     import { isBackgroundFrozen } from "$lib/stores/offstage";
     import { customArtworks } from "$lib/stores/customArtwork";
@@ -245,7 +246,7 @@
     // ── Time remaining string ───────────────────────────────
     $: remaining =
         $duration > 0
-            ? "-" + formatDuration($duration - $currentTime)
+            ? "-" + $shownTime($duration - $currentTime)
             : "-0:00";
 
     // ── Window & State Actions ──────────────────────────────
@@ -544,7 +545,7 @@
 
                     <!-- Middle: Scrubber -->
                     <div class="exp-seek">
-                        <span class="time-label">{formatDuration($currentTime)}</span>
+                        <span class="time-label">{$shownTime($currentTime)}</span>
 
                         <div
                             class="scrubber-track"
