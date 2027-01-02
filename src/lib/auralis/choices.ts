@@ -1,5 +1,5 @@
 /**
- * How the person wants the queue: its style, and whether it goes on by itself. Both are kept by the server, for every
+ * How the person wants the queue: its style, whether it goes on by itself, and what it passes over. Both are kept by the server, for every
  * device, so Audion's own Autoplay counts only for who has no queue there.
  */
 import { get, writable } from 'svelte/store';
@@ -20,8 +20,8 @@ let known: QueueSettings | null = null;
 
 function has(answer: QueueSettings): void {
     if (!answer?.autoplay || !answer.queueStyle) return;
-    const { queueStyle, autoplay } = answer;
-    known = { queueStyle, autoplay };
+    const { queueStyle, autoplay, skips } = answer;
+    known = { queueStyle, autoplay, ...(skips && { skips }) };
     choices.set(known);
     localStorage.setItem(LAST, JSON.stringify({ username: get(session).username, music: autoplay.music }));
 }
@@ -45,7 +45,7 @@ let last: Promise<unknown> = Promise.resolve();
 /** Tells the server, and shows it as chosen meanwhile. When that fails it stays as it was, and this answers false. */
 export async function choose(change: Parameters<typeof changeQueueSettings>[0]): Promise<boolean> {
     const ask = ++asks;
-    choices.update((now) => now && { queueStyle: change.queueStyle ?? now.queueStyle, autoplay: { ...now.autoplay, ...change.autoplay } });
+    choices.update((now) => now && { queueStyle: change.queueStyle ?? now.queueStyle, autoplay: { ...now.autoplay, ...change.autoplay }, ...(now.skips && { skips: { ...now.skips, ...change.skips } }) });
     try {
         const told = last.then(() => changeQueueSettings(change));
         last = told.catch(() => {});

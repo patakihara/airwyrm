@@ -249,7 +249,7 @@ pub struct Chapter {
     pub end: f64,
 }
 
-/// What kind of part of a YouTube episode is passed over.
+/// What kind of part of a YouTube episode it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SkipKind {
@@ -257,14 +257,38 @@ pub enum SkipKind {
     SelfPromo,
     /// To like, or to subscribe.
     Reminder,
+    Intro,
+    Outro,
+    /// Of what comes, or came before.
+    Preview,
+    /// A greeting or a teaser.
+    Hook,
+    /// Tangents and jokes.
+    Filler,
+    /// What is no music in a music video.
+    OffTopic,
 }
 
-/// A part of an episode that the player passes over by itself, in seconds from the episode's start.
+/// A part of an episode that the player passes over, in seconds from the episode's start.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Skip {
     pub kind: SkipKind,
     pub start: f64,
     pub end: f64,
+    /// Only once the person taps the button that it has the page show. Otherwise by itself.
+    #[serde(default)]
+    pub asks: bool,
+}
+
+impl Skip {
+    /// The parts in the server's answer, without those of a kind this app has never heard of.
+    pub fn read(answer: &Value) -> Vec<Skip> {
+        let of = |list: &str, asks: bool| {
+            let parts = answer[list].as_array().cloned().unwrap_or_default();
+            parts.into_iter().filter_map(move |part| Some(Skip { asks, ..Skip::deserialize(part).ok()? }))
+        };
+        of("skips", false).chain(of("asks", true)).collect()
+    }
 }
 
 /// How far a chapter's edge may miss that of the file it falls on, by rounding.

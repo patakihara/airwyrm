@@ -19,6 +19,7 @@
   import { loadLibrary, loadPlaylists, getTrackByIdSync } from "$lib/stores/library";
   import { startLibraryWatcherSync } from "$lib/stores/libraryWatcher";
   import ToastContainer from "$lib/components/ToastContainer.svelte";
+  import SkipButton from "$lib/auralis/SkipButton.svelte";
   import { isTauri, getIsLinux } from "$lib/api/tauri";
   import { invoke } from "@tauri-apps/api/core";
   import {
@@ -252,6 +253,7 @@
       <KeyboardShortcutsHelp />
       <PluginDrawer />
       <ToastContainer />
+      <SkipButton />
       {#if $pluginStore.pendingUpdates.length > 0}
         <PluginUpdateDialog
           on:close={() => pluginStore.clearPendingUpdates()}

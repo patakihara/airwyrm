@@ -19,7 +19,7 @@ const frame = (more: Partial<Frame> = {}): Frame => ({
 });
 const shown = ({ frames, ...more }: Partial<Omit<Snapshot, 'frames'>> & { frames?: Partial<Snapshot['frames']> } = {}): Snapshot => ({
     active: 'music', style: 'auralis', currents: { music: row('now'), spoken: null }, begun: 1, heard: [], following: [],
-    shuffle: false, repeat: 'off', stopsAfterThis: false, playing: true, loading: false, position: 0, whole: null, ends: null, speed: null,
+    shuffle: false, repeat: 'off', stopsAfterThis: false, playing: true, loading: false, position: 0, whole: null, ends: null, speed: null, asks: [],
     notice: null, ...more, frames: { music: frame(), spoken: frame(), ...frames },
 });
 const music = (more: Partial<Frame>) => ({ music: frame({ from: { kind: 'album', title: 'Blue' }, groups: [album('g1', 'Blue')], ...more }) });

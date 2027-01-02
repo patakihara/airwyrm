@@ -37,7 +37,7 @@ import { currentView } from '$lib/stores/view';
 import { byline, refKey, session, setLearning, type MediaRef, type Session } from './api';
 import { loadChoices } from './choices';
 import { aside, bringOwnBack, dropFromAside, dropFromOwn, dropOwnAside, hold, ownAside, putInOwn, setOwnAside, toPlay, type OwnQueue } from './own';
-import { chapterEnd, opening, queueOwned, registerQueueOwner, snapshot as onPage, whole, type QueueOwner } from './owner';
+import { asks, chapterEnd, opening, queueOwned, registerQueueOwner, snapshot as onPage, whole, type QueueOwner } from './owner';
 import { coverPath, isCover, trackPath } from './paths';
 import {
     handedOver, handOver, libraryTracks, onBroke, onGivesUp, onSnapshot, onTaken, ownPlays, readSnapshot, sayOnline, setAside, setElsewhere, setLoudness, setOutOfSight,
@@ -451,6 +451,7 @@ function draw(): void {
     dismissed = false;
     whole.set(shown.whole);
     chapterEnd.set(shown.ends);
+    asks.set(shown.asks);
     spokenSpeed.set(shown.speed);
     if (drawn !== shown.begun || isNewOf(shown, row)) {
         drawn = shown.begun;
@@ -531,6 +532,7 @@ function hide(): void {
     bufferedProgress.set(0);
     whole.set(null);
     chapterEnd.set(null);
+    asks.set([]);
     updateMediaSessionPlaybackState('none');
     updateSmtcPlaybackState('paused');
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) navigator.mediaSession.metadata = null;
@@ -552,11 +554,9 @@ function say({ notice, stopsAfterThis, playing }: Snapshot, before: Snapshot | n
     else if (notice.kind === 'halted') {
         addToast(`Can’t play “${notice.title}”${notice.forGood ? '' : ' right now'}. Your place is kept.`, 'error');
     } else if (notice.kind === 'passed' && before) {
-        addToast(`Skipped ${PASSED[notice.what]} (${notice.seconds} s)`);
+        addToast(get(_)('auralis.skips.passed', { values: { what: get(_)(`auralis.skips.named.${notice.what}`), seconds: notice.seconds } }));
     }
 }
-
-const PASSED = { sponsor: 'a sponsor', selfpromo: 'self-promotion', reminder: 'a reminder to subscribe' };
 
 // ── What Audion does with each song heard ───────────────────────────────────
 

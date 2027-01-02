@@ -156,7 +156,7 @@ impl Player {
         if is_known && has_skips {
             return;
         }
-        let Some(Downloaded { whole, place, skips }) = world.downloaded(media) else { return };
+        let Some(Downloaded { whole, place, skips, .. }) = world.downloaded(media) else { return };
         if !has_skips && !skips.is_empty() {
             self.has_skips(media.clone(), skips);
         }

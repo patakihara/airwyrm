@@ -873,8 +873,8 @@ fn talks(at: f64, parts: &[(f64, f64)]) -> Bench {
     let mut bench = begun(session);
     bench.taps(Tap::Play);
     bench.goes(at);
-    let skips = parts.iter().map(|&(start, end)| Skip { kind: SkipKind::Sponsor, start, end }).collect();
-    bench.does(Event::Skips { media, skips });
+    let skips = parts.iter().map(|&(start, end)| Skip { kind: SkipKind::Sponsor, start, end, asks: false }).collect();
+    bench.does(Event::Skips { media, skips, size: None });
     bench
 }
 
@@ -896,6 +896,16 @@ fn a_part_is_passed_over_as_the_episode_comes_to_it_and_the_server_hears_the_pla
     assert_eq!(bench.goes(161.0), [""; 0]);
     // Not worth a jump.
     assert_eq!(bench.goes(300.2), [""; 0]);
+}
+
+#[test]
+fn a_part_that_asks_plays_until_the_person_says_so_and_the_page_has_it() {
+    let mut bench = talks(90.0, &[]);
+    let media = bench.player.now.as_ref().unwrap().named().media.clone();
+    let part = Skip { kind: SkipKind::Sponsor, start: 100.0, end: 160.0, asks: true };
+    bench.does(Event::Skips { media, skips: vec![part], size: Some(7) });
+    assert_eq!(bench.goes(100.1), [""; 0]);
+    assert_eq!(bench.player.snapshot().unwrap().asks, [part]);
 }
 
 #[test]
@@ -957,8 +967,8 @@ fn a_part_gone_back_into_plays_also_when_the_engine_is_slow_to_go_there() {
 /// The book plays from 35, in its first chapter, with a part to pass over from 38 to 50. The chapter ends at 40.
 fn reads_over_an_end(next: Vec<Entry>) -> Bench {
     let mut bench = Bench::reads(0, 35.0, next);
-    let skips = vec![Skip { kind: SkipKind::Sponsor, start: 38.0, end: 50.0 }];
-    bench.does(Event::Skips { media: book().media, skips });
+    let skips = vec![Skip { kind: SkipKind::Sponsor, start: 38.0, end: 50.0, asks: false }];
+    bench.does(Event::Skips { media: book().media, skips, size: None });
     bench
 }
 
@@ -991,7 +1001,7 @@ fn nothing_is_passed_over_while_paused_or_in_another_episode() {
     bench.taps(Tap::Pause);
     assert_eq!(bench.does(Event::Position { path: address("talk"), at: 110.0, listened: 0.0 }), [""; 0]);
     let mut bench = talks(90.0, &[(100.0, 160.0)]);
-    let skips = vec![Skip { kind: SkipKind::Sponsor, start: 100.0, end: 200.0 }];
-    bench.does(Event::Skips { media: episode("other").item.named.media, skips });
+    let skips = vec![Skip { kind: SkipKind::Sponsor, start: 100.0, end: 200.0, asks: false }];
+    bench.does(Event::Skips { media: episode("other").item.named.media, skips, size: None });
     assert_eq!(bench.goes(110.0), [""; 0]);
 }

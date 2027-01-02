@@ -13,6 +13,7 @@
   } from "$lib/api/tauri";
   import { session } from "$lib/auralis/api";
   import QueueChoices from "$lib/auralis/QueueChoices.svelte";
+  import SkipChoices from "$lib/auralis/SkipChoices.svelte";
   import { addToast } from "$lib/stores/toast";
   import { confirm } from "$lib/stores/dialogs";
   import SettingRow from "./SettingRow.svelte";
@@ -88,6 +89,7 @@
   <div class="settings-card">
     {#if $session.signed_in && !$session.needs_update}
       <QueueChoices />
+      <SkipChoices />
     {:else}
     <SettingRow
       id="setting-autoplay"

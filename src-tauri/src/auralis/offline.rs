@@ -52,6 +52,8 @@ const DATED_LATER: i64 = 30_000;
 /// How long to wait for where the person got to elsewhere, with what was heard here still to be told.
 const PLACE_TAKES: Duration = Duration::from_secs(5);
 const TELL_EVERY: Duration = Duration::from_millis(500);
+/// How long after an episode was fetched the server is asked for the adverts in it, and then again.
+const ADVERTS_WAITS: [Duration; 3] = [Duration::ZERO, Duration::from_secs(15), Duration::from_secs(30)];
 /// How often what is kept is compared with what the server has.
 const REFRESH_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -366,6 +368,16 @@ impl List {
 }
 
 impl Item {
+    /// How many bytes its files have.
+    fn size(&self) -> u64 {
+        self.files.iter().filter_map(|part| part.size).sum()
+    }
+
+    /// Whether it is an episode whose adverts the server looks for, and no YouTube one.
+    fn is_podcast(&self) -> bool {
+        self.kind.as_deref() == Some("episode") && self.whole.as_ref().is_some_and(|whole| whole.youtube != Some(true))
+    }
+
     fn of(wish: Wish, auto: bool) -> Item {
         let Wish { media, title, sub, art, kind, song } = wish;
         Item {
@@ -681,7 +693,7 @@ impl Shelf {
         let found = self.with(me, |list, _| {
             let item = list.items.iter().find(|item| item.media == *media && item.is_done())?;
             let whole = item.whole.clone()?;
-            Some(Downloaded { place: item.place, skips: item.skips.clone(), whole })
+            Some(Downloaded { place: item.place, skips: item.skips.clone(), size: item.size(), whole })
         });
         found.flatten()
     }
@@ -971,15 +983,32 @@ impl Shelf {
             (item.step, item.error) = (Step::Done, None);
             true
         });
+        self.find_adverts(me, &item).await;
         car::tell_changed(car::DOWNLOADS);
         Ok(())
+    }
+
+    /// Has the server say where the adverts are in the file of an episode that was just fetched. It may have begun to look
+    /// only as that was asked for, and is asked again when it does not know yet.
+    async fn find_adverts(&self, me: &Auralis, item: &Item) {
+        if !item.is_podcast() {
+            return;
+        }
+        let size = self.with(me, |list, _| list.items.iter().find(|one| one.folder == item.folder).map(Item::size)).flatten();
+        for wait in ADVERTS_WAITS {
+            tokio::time::sleep(wait).await;
+            if let Some(skips) = skips_of(me, &item.media, size).await {
+                self.change(me, &item.folder, |item| std::mem::replace(&mut item.skips, skips.clone()) != skips);
+                return;
+            }
+        }
     }
 
     /// Has the server say what there is of a book or an episode.
     async fn describe(&self, me: &Auralis, item: Item, folder: &Path) -> Result<Item, Stop> {
         let answer = ask(me, &item.media).await?;
         let Some((named, whole)) = read(&answer) else { return Err(Stop::Later("Auralis sent an odd answer".into())) };
-        let skips = if whole.youtube == Some(true) { skips_of(me, &named).await } else { vec![] };
+        let skips = if whole.youtube == Some(true) { skips_of(me, &named, None).await } else { None }.unwrap_or_default();
         let has_cover = item.has_cover || match whole.art.as_deref() {
             Some(art) => save_cover(me, art, &folder.join("cover")).await,
             None => false,
@@ -1299,9 +1328,9 @@ pub(super) async fn refresh(me: &'static Auralis) {
         tokio::time::sleep(Duration::from_secs(30)).await;
         let kept = me.shelf.with(me, |list, _| {
             let done = list.items.iter().filter(|item| item.is_done());
-            done.map(|item| (item.folder.clone(), item.media.clone())).collect::<Vec<_>>()
+            done.map(|item| (item.folder.clone(), item.media.clone(), item.is_podcast(), item.size())).collect::<Vec<_>>()
         });
-        for (folder, media) in kept.unwrap_or_default() {
+        for (folder, media, is_episode, size) in kept.unwrap_or_default() {
             let answer = match ask(me, &media).await {
                 Ok(answer) => answer,
                 // Gone from the server, it plays from here still.
@@ -1309,7 +1338,7 @@ pub(super) async fn refresh(me: &'static Auralis) {
                 Err(_) => break,
             };
             let Some((named, whole)) = read(&answer) else { continue };
-            let skips = if whole.youtube == Some(true) { skips_of(me, &named).await } else { vec![] };
+            let skips = if whole.youtube == Some(true) || is_episode { skips_of(me, &named, Some(size)).await } else { None }.unwrap_or_default();
             me.shelf.change(me, &folder, |item| {
                 let mut changed = item.media != named;
                 if changed {
@@ -1346,11 +1375,15 @@ fn read(answer: &Value) -> Option<(Media, Whole)> {
     Some((media.clone(), Whole::read(media, answer)?))
 }
 
-/// What to pass over in an episode. Without a word of that, it plays whole.
-async fn skips_of(me: &Auralis, media: &Media) -> Vec<Skip> {
+/// What to pass over in an episode of which `size` bytes are here. None while the server cannot say: it plays whole.
+/// The adverts of a podcast are those of one file, and in a file of another size they are elsewhere.
+async fn skips_of(me: &Auralis, media: &Media, size: Option<u64>) -> Option<Vec<Skip>> {
     match me.call(Method::GET, &format!("/api/skips/{}", media.key()), None).await {
-        Ok((200, answer)) => Vec::deserialize(&answer["skips"]).unwrap_or_default(),
-        _ => vec![],
+        Ok((200, answer)) => {
+            let is_of_this = answer["size"].as_u64().is_none_or(|theirs| Some(theirs) == size);
+            Some(if is_of_this { Skip::read(&answer) } else { vec![] })
+        }
+        _ => None,
     }
 }
 
