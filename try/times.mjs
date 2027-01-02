@@ -1,5 +1,5 @@
 /** An episode's times follow its podcast's speed: `node try/times.mjs times`. */
-import { api, again, begin, click, closeAll, end, js, log, openPlayer, openQueue, openSpoken, phone, refs, result, rows, scene, shot, signIn, start, until, wait } from './lib.mjs';
+import { api, again, begin, click, closeAll, end, js, log, openPlayer, openQueue, openSpoken, phone, refs, result, rows, scene, shot, signIn, until, wait } from './lib.mjs';
 
 /** As the app writes a length. */
 const words = (s) => { const m = Math.max(1, Math.round(s / 60)); const h = Math.floor(m / 60); return [h && `${h} h`, m % 60 && `${m % 60} min`].filter(Boolean).join(' '); };
@@ -15,8 +15,9 @@ const choose = async (rate) => {
 
 begin();
 await signIn('try/new.apk');
-await start();
 const show = refs().show;
+await api('PUT', `/api/subscriptions/${show}`).catch((e) => log(e.message));
+await again();
 const page = await api('GET', `/api/items/${show}`);
 const { episodes } = page;
 const open = () => openSpoken('Podcasts', page.title);
