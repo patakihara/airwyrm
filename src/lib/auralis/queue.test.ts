@@ -1,7 +1,12 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
+import { addMessages, locale } from 'svelte-i18n';
+import en from '$lib/i18n/locales/en.json';
 import type { Track } from '$lib/api/tauri';
 import type { Adopted, Frame, Handed, Row, Snapshot, Tap } from './player';
+
+addMessages('en', en);
+void locale.set('en');
 
 const { rust, spies, network } = vi.hoisted(() => {
     const none = () => vi.fn(async () => {});
@@ -162,7 +167,7 @@ const snapshot = (more: Partial<Snapshot> = {}): Snapshot => ({
     active: 'music', style: 'youtube', frames: { music: frame(3), spoken: frame(0) },
     currents: { music: row('s3'), spoken: null }, begun: 3, heard: [row('s1'), row('s2')],
     following: [row('s4'), row('s5'), row('s6')], shuffle: false, repeat: 'off', stopsAfterThis: false, playing: true,
-    loading: false, position: 12, whole: null, ends: null, speed: null, notice: null, ...more,
+    loading: false, position: 12, whole: null, ends: null, speed: null, asks: [], notice: null, ...more,
 });
 const playing = (id: string, begun: number, more: Partial<Snapshot> = {}) =>
     snapshot({ currents: { music: row(id), spoken: null }, begun, position: 0, ...more });

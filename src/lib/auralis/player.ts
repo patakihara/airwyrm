@@ -66,6 +66,12 @@ export interface Frame {
     place: number | null;
 }
 
+/** What a part of a YouTube episode is, as SponsorBlock's viewers marked it. */
+export type SkipKind = 'sponsor' | 'selfpromo' | 'reminder' | 'intro' | 'outro' | 'preview' | 'hook' | 'filler' | 'offtopic';
+
+/** A part of an episode, in seconds from its start. */
+export interface Skip { kind: SkipKind; start: number; end: number }
+
 export type Notice =
     | { kind: 'skipped' | 'stopped'; title: string; inARow: number }
     | { kind: 'ranOut'; title: string }
@@ -77,7 +83,7 @@ export type Notice =
     /** A book or an episode that cannot play on, `forGood` when it never will here. */
     | { kind: 'halted'; title: string; forGood: boolean }
     /** Part of a YouTube episode was passed over, up to the second `to`. */
-    | { kind: 'passed'; what: 'sponsor' | 'selfpromo' | 'reminder'; seconds: number; to: number };
+    | { kind: 'passed'; what: SkipKind; seconds: number; to: number };
 
 /** A whole book or episode. */
 export interface Whole {
@@ -126,6 +132,8 @@ export interface Snapshot {
     ends: number | null;
     /** Of the current book or episode, whether or not it is what plays. */
     speed: Speed | null;
+    /** The parts of the episode that plays which a button passes over. */
+    asks: Skip[];
     notice: Notice | null;
 }
 

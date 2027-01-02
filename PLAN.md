@@ -102,6 +102,10 @@ Steps 8 and 10 wait for a yes.
   so Discover and Library's Requests always say the same. Podcasts on their way (`subscribing`) show on their rows alone. The number on Requests counts those that wait for a choice.
 - **A YouTube channel is a podcast here.** Discover finds and follows it, Auralis makes its feed, and only the word YouTube
   beside its name tells it apart. When YouTube turns the server away, Discover and the player say so.
+- **SponsorBlock's parts of a YouTube episode** are skipped, have a Skip button (`SkipButton.svelte`) or play, as the person
+  chose for each kind in Settings under Playback (`SkipChoices.svelte`). The server keeps that, and answers what to do.
+- **Ads that a podcast's host put into its file** count as sponsors there. The server finds them, in its own file: a download
+  asks once it is whole, and heeds only what is said of a file of its size.
 - **A podcast or channel opens before it is followed:** `ItemPage.svelte` shows what the server says of it, with its latest episodes.
 - **Auralis's playlists are Audion's playlists** (`auralis/lists.rs`), copied with the music, so every page and Android Auto
   play them. The server is the truth: an edit is made there first, and here once it succeeded. While signed in a new

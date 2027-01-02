@@ -8,7 +8,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { isTauri } from '$lib/api/tauri';
 import { goToSettings } from '$lib/stores/view';
-import type { QueueType, Style } from './player';
+import type { QueueType, SkipKind, Style } from './player';
 
 export type Medium = 'music' | 'podcasts' | 'books';
 
@@ -318,9 +318,12 @@ async function send<T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string
 }
 
 /** The person's own, the same on every device. */
-export interface QueueSettings { queueStyle: Style; autoplay: Record<QueueType, boolean> }
+/** Passed over by itself, with a button, or not at all. */
+export type SkipMode = 'skip' | 'ask' | 'off';
+/** `skips` is missing from a server that is too old to ask about them. */
+export interface QueueSettings { queueStyle: Style; autoplay: Record<QueueType, boolean>; skips?: Record<SkipKind, SkipMode> }
 export const queueSettings = () => read<QueueSettings>('/api/settings');
-export const changeQueueSettings = (change: { queueStyle?: Style; autoplay?: Partial<Record<QueueType, boolean>> }) =>
+export const changeQueueSettings = (change: { queueStyle?: Style; autoplay?: Partial<Record<QueueType, boolean>>; skips?: Partial<Record<SkipKind, SkipMode>> }) =>
     send<QueueSettings>('PUT', '/api/settings', change);
 
 export interface Why { title: string; heard: boolean }

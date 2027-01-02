@@ -94,6 +94,8 @@ pub struct Downloaded {
     /// Where the person was in it, as far as this device knows.
     pub place: Option<Position>,
     pub skips: Vec<Skip>,
+    /// How many bytes its files have.
+    pub size: u64,
 }
 
 pub enum Noted<'a> {
@@ -293,7 +295,8 @@ pub enum Event {
     /// What came of a `Plan`.
     Planned { media: Media, plan: Planned },
     /// What to pass over in this episode, as a `Plan` of it finds out too.
-    Skips { media: Media, skips: Vec<Skip> },
+    /// `size` is that of the one file they are in, as another fetch of a podcast has other adverts. None when any will do.
+    Skips { media: Media, skips: Vec<Skip>, size: Option<u64> },
     /// The time a `Wake` asked for has passed.
     Woken { turn: u64 },
     /// The person chose how fast a book or a show plays, whichever queue it plays in.
@@ -388,6 +391,8 @@ pub struct Snapshot {
     pub ends: Option<f64>,
     /// How fast the current book or episode plays, whether or not it is the one that plays now.
     pub speed: Option<Speed>,
+    /// The parts of the episode that plays which are passed over only once the person says so.
+    pub asks: Vec<Skip>,
     /// Stays until the next tap, or until a song has ended well.
     pub notice: Option<Notice>,
 }
@@ -1058,9 +1063,13 @@ impl Player {
                 return vec![];
             }
             Event::Planned { media, plan } => self.is_planned(media, plan, world),
-            Event::Skips { media, skips } => {
-                world.notes(&media, Noted::Skips(&skips));
-                self.has_skips(media, skips);
+            Event::Skips { media, skips, size } => {
+                // A file on this device that is another has its own.
+                let is_of_another = size.is_some() && world.downloaded(&media).is_some_and(|kept| Some(kept.size) != size);
+                if !is_of_another {
+                    world.notes(&media, Noted::Skips(&skips));
+                    self.has_skips(media, skips);
+                }
             }
             Event::PlayAt(speed) => self.play_at(speed, world),
             Event::Kept => self.goes_on(world),
@@ -1167,6 +1176,7 @@ impl Player {
                 Some(now) => now.entry.speed.clone(),
                 None => session.current_entry(QueueType::Spoken).and_then(|entry| entry.speed),
             },
+            asks: self.asks(),
             notice: self.notice.clone(),
         })
     }
@@ -4020,6 +4030,7 @@ mod tests {
             json!({
                 "active": "music",
                 "currents": { "music": row("a", json!(1)), "spoken": null },
+                "asks": [],
                 "begun": 2,
                 "heard": [row("a", json!(null))],
                 "following": [listed_as("user", row("b", json!(1))), row("a", json!(2))],

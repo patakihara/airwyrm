@@ -1720,6 +1720,45 @@
       "autoplaySpokenDesc": "The next episode or book plays when your queue ends",
       "away": "Can’t reach Auralis. This can be changed once it is back.",
       "notChanged": "Can’t reach Auralis, so that was not changed"
+    },
+    "skips": {
+      "title": "SponsorBlock",
+      "desc": "What happens at marked parts of YouTube episodes, and at ads added to podcasts",
+      "modes": { "skip": "Skip", "ask": "Show a button", "off": "Play" },
+      "kinds": {
+        "sponsor": "Sponsors and podcast ads",
+        "selfpromo": "Self-promotion",
+        "reminder": "Reminders to subscribe",
+        "intro": "Intros and pauses",
+        "outro": "Credits",
+        "preview": "Previews and recaps",
+        "hook": "Greetings and teasers",
+        "filler": "Tangents and jokes",
+        "offtopic": "Talking in music videos"
+      },
+      "named": {
+        "sponsor": "a sponsor",
+        "selfpromo": "self-promotion",
+        "reminder": "a reminder to subscribe",
+        "intro": "an intro",
+        "outro": "the credits",
+        "preview": "a preview",
+        "hook": "a greeting",
+        "filler": "a tangent",
+        "offtopic": "talking"
+      },
+      "passed": "Skipped {what} ({seconds} s)",
+      "button": {
+        "sponsor": "Skip sponsor",
+        "selfpromo": "Skip promotion",
+        "reminder": "Skip reminder",
+        "intro": "Skip intro",
+        "outro": "Skip credits",
+        "preview": "Skip preview",
+        "hook": "Skip greeting",
+        "filler": "Skip tangent",
+        "offtopic": "Skip talking"
+      }
     }
   }
 }

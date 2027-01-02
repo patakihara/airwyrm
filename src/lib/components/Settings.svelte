@@ -348,6 +348,15 @@
     // Playback Tab
     {
       sectionId: "playback",
+      targetElementId: "setting-sponsorblock",
+      tab: "playback",
+      tabLabel: "Playback",
+      title: "SponsorBlock",
+      subtitle: "Skip ads in podcasts and marked parts of YouTube episodes",
+      keywords: ["sponsorblock", "sponsor", "ads", "skip", "intro", "credits", "youtube", "podcasts"],
+    },
+    {
+      sectionId: "playback",
       targetElementId: "setting-autoplay",
       tab: "playback",
       tabLabel: "Playback",

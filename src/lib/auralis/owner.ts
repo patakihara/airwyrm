@@ -6,7 +6,7 @@ import { get, writable } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
 import { activeBackend, type PlaybackContext } from '$lib/stores/player/stores';
 import type { Item, Listen, MediaRef } from './api';
-import type { OfShow, QueueType, Snapshot, Whole } from './player';
+import type { OfShow, QueueType, Skip, Snapshot, Whole } from './player';
 
 /** Play next, or Play last. */
 export type How = 'next' | 'end';
@@ -68,6 +68,8 @@ export const snapshot = writable<Snapshot | null>(null);
 /** All of the book or episode that Auralis's queue plays, and where its current chapter ends. */
 export const whole = writable<Whole | null>(null);
 export const chapterEnd = writable<number | null>(null);
+/** The parts of that episode which a button passes over. */
+export const asks = writable<Skip[]>([]);
 /** The book, the episode, the show or the mix that was asked for and is still to play. */
 export const opening = writable<string | null>(null);
 

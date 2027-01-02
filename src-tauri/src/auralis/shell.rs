@@ -51,9 +51,10 @@ const LONGEST_REST: Duration = Duration::from_secs(60);
 const CHANGE_TAKES: Duration = Duration::from_secs(6);
 /// How long the server may take for an answer before the player goes on as if it were away. The answer still counts.
 const SLOW: Duration = Duration::from_secs(15);
-/// How long the server may take to say what to pass over in an episode, how often it is asked, and the wait between.
+/// How long the server may take to say what to pass over in an episode, how often it is asked, and the wait between. It
+/// looks for the adverts in a podcast's file only once all of that is there.
 const SKIPS_TAKE: Duration = Duration::from_secs(10);
-const SKIPS_TRIES: u32 = 3;
+const SKIPS_TRIES: u32 = 6;
 const SKIPS_REST: Duration = Duration::from_secs(30);
 /// How soon the page is to have its queue ready.
 const PAGE_TAKES: Duration = Duration::from_secs(10);
@@ -1051,7 +1052,7 @@ impl Talk {
         let asked = server.ask(Method::POST, "/api/play", Some(json!({ "ref": media })));
         let plan = match self.patiently(asked).await {
             Ok((200, plan)) => {
-                self.skips = (plan["meta"]["youtube"] == true)
+                self.skips = (plan["meta"]["youtube"] == true || plan["meta"]["kind"] == "episode")
                     .then(|| Skipping { media: media.clone(), at: Some(Instant::now()), tries: 0 });
                 Whole::read(media.clone(), &plan).map_or(Planned::Refused, |whole| Planned::Whole(Box::new(whole)))
             }
@@ -1078,8 +1079,9 @@ impl Talk {
         };
         match answer {
             Ok(Ok((200, answer))) => {
-                let (media, parts) = (skips.media.clone(), Vec::<Skip>::deserialize(&answer["skips"]).unwrap_or_default());
-                let _ = self.say.send(Message::Answered { visit: *visit, event: Event::Skips { media, skips: parts } });
+                let (media, size) = (skips.media.clone(), answer["size"].as_u64());
+                let event = Event::Skips { media, skips: Skip::read(&answer), size };
+                let _ = self.say.send(Message::Answered { visit: *visit, event });
                 self.skips = None;
             }
             // An older server has none to say.

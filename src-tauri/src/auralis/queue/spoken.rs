@@ -53,9 +53,9 @@ struct Let {
 }
 
 impl Skips {
-    /// Which part `at` is in, more or less by `off`.
+    /// Which of the parts passed over by themselves `at` is in, more or less by `off`.
     fn part_at(&self, at: f64, off: f64) -> Option<Skip> {
-        self.parts.iter().find(|part| part.start - off <= at && at < part.end + off).copied()
+        self.parts.iter().filter(|part| !part.asks).find(|part| part.start - off <= at && at < part.end + off).copied()
     }
 
     fn lets(&self, part: &Skip) -> bool {
@@ -321,6 +321,13 @@ impl Player {
 
     pub(super) fn has_skips_of(&self, media: &Media) -> bool {
         self.skips.as_ref().is_some_and(|skips| skips.media == *media)
+    }
+
+    /// The parts of what plays that the page shows a button for.
+    pub(super) fn asks(&self) -> Vec<Skip> {
+        let now = self.now.as_ref().map(|now| &now.named().media);
+        let skips = self.skips.as_ref().filter(|skips| Some(&skips.media) == now);
+        skips.map_or(vec![], |skips| skips.parts.iter().filter(|part| part.asks).copied().collect())
     }
 
     /// Goes to the end of the part to pass over that has come. Whether there was one.
