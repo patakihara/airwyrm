@@ -318,6 +318,13 @@ export function goToItem(itemKey: string): void {
     currentView.set({ type: 'item', itemKey });
 }
 
+/** Turns the page of a podcast the library lacked into its page there, in its place, so Back skips the first. */
+export function becomeItem(itemKey: string): void {
+    const view: ViewState = { type: 'item', itemKey };
+    history[currentIndex] = view;
+    currentView.set(view);
+}
+
 /** The page of a podcast or channel the library lacks. */
 export function goToShow(show: FoundShow): void {
     currentView.set({ type: 'item', itemKey: JSON.stringify(show.ref.target.ids), show });

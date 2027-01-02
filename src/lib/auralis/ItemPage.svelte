@@ -9,7 +9,7 @@
   import { isMobile } from '$lib/stores/mobile';
   import { activeBackend, isPlaying, togglePlay } from '$lib/stores/player';
   import { contextMenu } from '$lib/stores/ui';
-  import { goBack, goToDownloads, goToItem } from '$lib/stores/view';
+  import { becomeItem, goBack, goToDownloads, goToItem } from '$lib/stores/view';
   import { artUrl, item, markPlayed, refKey, session, showPage, startSignIn, type Episode, type EpisodeSort, type FoundShow, type Item, type Listen, type ShowPage } from './api';
   import { askFor, made, outside as rowsOf, rowWords } from './found';
   import { asked, watchRequests } from './requests';
@@ -43,19 +43,29 @@
 
   async function look() {
     error = '';
-    it ??= asItem(outside!);
+    const wanted = outside!;
+    it ??= asItem(wanted);
     try {
-      page = await showPage(outside!.ref);
-      it = { ...asItem(page.show), art: page.show.art ?? outside!.art };
+      const answer = await showPage(wanted.ref);
+      // It can have become the library's own page meanwhile.
+      if (wanted !== outside) return;
+      page = answer;
+      it = { ...asItem(page.show), art: page.show.art ?? wanted.art };
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      if (wanted === outside) error = e instanceof Error ? e.message : String(e);
     }
   }
-  // On its way before and not now: it arrived, so the page says where it is.
+  // The library has it: a followed podcast has one page.
+  $: if (outside && row?.item) inLibrary(refKey(row.item));
+  function inLibrary(itemKey: string) {
+    page = null;
+    becomeItem(itemKey);
+  }
+  // On its way before and not now: it arrived, so the page becomes its own.
   let going = false;
   $: arriving(!!outside && !!$asked?.some((r) => r.id === $made[key]));
   function arriving(now: boolean) {
-    if (going && !now) void look();
+    if (going && !now && outside) void look();
     going = now;
   }
   async function subscribe() {
@@ -272,9 +282,7 @@
           </div>
           <div class="actions" bind:this={actions}>
             {#if outside}
-              {#if row?.item}
-                <button class="btn-primary play" on:click={() => goToItem(refKey(row!.item!))}>{$_('auralis.goToPodcast')}</button>
-              {:else if row?.status && row.status !== 'failed'}
+              {#if row?.status && row.status !== 'failed'}
                 <span class="state" role="status">{rowWords(row)}</span>
               {:else}
                 <button class="btn-primary play" disabled={asking} on:click={subscribe}>{$_(row?.status ? 'auralis.tryAgain' : 'auralis.subscribe')}</button>
