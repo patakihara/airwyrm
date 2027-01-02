@@ -23,6 +23,7 @@ class AudionApplication : Application() {
             AudionLibraryBridge.initDatabase(this)
             // see initAudioContext's doc comment
             AudionLibraryBridge.initAudioContext(applicationContext)
+            AuralisNews.start(applicationContext)
         } catch (e: Exception) {
             // if this fails the app is broken regardless (audion_lib is the
             // whole rust core, not just the auto bridge) . MainActivity's own

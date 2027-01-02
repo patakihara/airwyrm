@@ -476,6 +476,15 @@ async fn save_covers(me: &Auralis, rows: &[Row]) -> bool {
     saved > 0
 }
 
+/// The file of the picture `art`, fetched if it is not here. None when it does not come.
+pub(super) async fn cover_of(me: &Auralis, art: &str) -> Option<String> {
+    let file = cover_file(&dir()?, art);
+    if !file.exists() {
+        save_cover(me, &file, art).await?;
+    }
+    Some(file.to_string_lossy().into_owned())
+}
+
 async fn save_cover(me: &Auralis, file: &Path, art: &str) -> Option<()> {
     let saved = me.saved();
     let request = if art.starts_with("/api/") {

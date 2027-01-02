@@ -27,7 +27,7 @@ const SHAPE: &str = "4";
 
 pub(super) static SYNCING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(super) struct Ref {
     source: String,
     id: String,

@@ -34,6 +34,9 @@ object AuralisPlayer {
     /** Has downloads go on, `opened` when the person opened the app. False when they can't. */
     external fun resume(opened: Boolean): Boolean
 
+    /** Has the app look for new episodes, and say so to `AuralisNews` if it `tells` of them. False when it can't. */
+    external fun news(tells: Boolean): Boolean
+
     /** What to show, which counts on from when it was said. */
     class Sign(json: JSONObject) {
         private val since = SystemClock.elapsedRealtime()
@@ -109,6 +112,7 @@ object AuralisPlayer {
             val said = JSONObject(json)
             when (said.getString("type")) {
                 "downloads" -> AuralisDownloads.hear(app, said)
+                "news" -> AuralisNews.hear(app, said.optJSONObject("found"))
                 "show" -> show(Sign(said.getJSONObject("sign")))
                 "children" -> menu?.notifyChildrenChanged(said.getString("id"))
                 "hide" -> {

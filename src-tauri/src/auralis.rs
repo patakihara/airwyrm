@@ -38,6 +38,8 @@ pub mod library;
 mod line;
 pub mod lists;
 mod log;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod news;
 pub mod offline;
 pub mod outside;
 pub mod plays;

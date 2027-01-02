@@ -41,6 +41,10 @@ class MainActivity : TauriActivity() {
     // initAudioContext guards against re initializing on the rust side
     initAudioContext()
 
+    // A start from the list of recent apps has the intent of the start before it.
+    val isAnew = savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+    if (isAnew) AuralisNews.tapped(this, intent)
+
     // so rust's delete_lyrics_by_token can delete sidecar files through the
     // SAF tree permission instead of needing MANAGE_EXTERNAL_STORAGE
     AudionLibraryBridge.registerSafDeleteCallback(object : AudionLibraryBridge.SafDeleteCallback {
@@ -83,6 +87,11 @@ class MainActivity : TauriActivity() {
     })
   }
 
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (AuralisNews.tapped(this, intent)) webViewRef?.evaluateJavascript("window.__auralisOpenNews?.()", null)
+  }
+
   override fun onResume() {
     super.onResume()
     AuralisDownloads.opened()
@@ -110,6 +119,7 @@ class MainActivity : TauriActivity() {
     webViewRef = webView
     MediaNotificationService.webViewRef = webView
     webView.addJavascriptInterface(AudioInterface(this), "AndroidMediaNotification")
+    webView.addJavascriptInterface(AuralisNews.Page, "AndroidNews")
     webView.addJavascriptInterface(FolderPickerInterface(this), "AndroidFolderPicker")
     webView.addJavascriptInterface(FileSaverInterface(this), "AndroidFileSaver")
   }

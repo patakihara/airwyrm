@@ -74,6 +74,7 @@
   import { initSubsonic } from "$lib/stores/subsonic";
   import { initAuralis } from "$lib/auralis/api";
   import { initAuralisLibrary } from "$lib/auralis/library";
+  import { initNews } from "$lib/auralis/news";
   import { initAuralisPlayback } from "$lib/auralis/play";
   import { initAuralisProvider } from "$lib/auralis/provider";
   import { browser } from "$app/environment";
@@ -326,6 +327,7 @@
     initAuralisPlayback();
     initAuralisLibrary();
     initAuralisProvider();
+    initNews();
 
     // forward console output into the backend's unified log file
     // (no-ops outside Tauri)

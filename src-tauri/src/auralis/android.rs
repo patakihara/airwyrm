@@ -60,6 +60,16 @@ pub extern "system" fn Java_com_audionplayer_audion_AuralisPlayer_resume(
     super::offline::resume(opened != 0).into()
 }
 
+/// Has the app look for what is new, of which the person hears if `tells`. False when it can't.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_audionplayer_audion_AuralisPlayer_news(
+    _env: JNIEnv,
+    _player: JObject,
+    tells: jboolean,
+) -> jboolean {
+    super::news::check(tells != 0).into()
+}
+
 pub(super) fn tell(what: &str) {
     let Some((vm, player)) = PLAYER.get() else { return };
     let told = vm.attach_current_thread().and_then(|mut env| {
